@@ -167,7 +167,10 @@ Audio flows from the host or standalone audio device through the signal chain: i
 
 ## Open-source scope
 
-The Spectra plugin and standalone application are open source under [GPLv3 or later](LICENCE.md). See the [open-source scope and rationale](docs/open-source-scope.md) for the public components, private services, and technical boundaries.
+- **Public.** The Spectra plugin and standalone application are open source under [GPLv3 or later](LICENCE.md). The public repository includes the audio processing code, the local impulse response (IR) capture workflow, the Marketplace client, the NAM training script, and the build, test, and packaging files.
+- **Private.** The Marketplace web application and backend, the production training service on Modal, and the profile decryption library.
+
+See the [open-source scope and rationale](docs/open-source-scope.md) for the reasons behind these choices and how the private components are isolated.
 
 ## Tests
 
