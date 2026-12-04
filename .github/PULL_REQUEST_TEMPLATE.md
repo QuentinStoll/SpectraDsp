@@ -1,5 +1,5 @@
-<!-- Write the description yourself, as required by contributing.md. -->
-<!-- Target branch: main. Branch name: feature/, fix/, docs/, or chore/. -->
+<!-- Write the description yourself, as required by CONTRIBUTING.md. -->
+<!-- Target branch: Main. Branch name: feature/, fix/, docs/, or chore/. -->
 <!-- Use a PR title accepted by CI: feat:, fix:, docs:, chore:, or refactor:. -->
 
 ## Summary
@@ -22,7 +22,7 @@ Describe documentation updates, breaking changes, or migration steps. Include be
 
 ## Checklist
 
-- [ ] I read the repository's contributing.md and kept the change focused.
+- [ ] I read the repository's CONTRIBUTING.md and kept the change focused.
 - [ ] I wrote this description and can explain and reproduce the validation.
 - [ ] Relevant automated tests pass and affected targets build.
 - [ ] I manually checked affected behavior, where applicable.

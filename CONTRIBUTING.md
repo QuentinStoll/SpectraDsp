@@ -5,6 +5,7 @@ Contributions to code, tests, documentation, and compatibility testing are welco
 ## Contents
 
 - [Plan your contribution](#plan-your-contribution)
+- [Contribution scope](#contribution-scope)
 - [Open an issue](#open-an-issue)
 - [Set up the project](#set-up-the-project)
 - [Create a branch](#create-a-branch)
@@ -19,6 +20,12 @@ Contributions to code, tests, documentation, and compatibility testing are welco
 Check existing issues and pull requests to avoid duplicate work. The [project board](https://github.com/users/QuentinStoll/projects/5) tracks ongoing priorities; new proposals are welcome too.
 
 Discuss significant features, breaking changes, and architectural decisions in an issue or an early draft pull request. Keep each contribution focused so it is practical to review and test.
+
+## Contribution scope
+
+We welcome bug fixes, small features, and improvements to the plugin, standalone application, public Marketplace client, build tooling, tests, and documentation. Reproducible compatibility reports for audio devices, operating systems, and plugin hosts are also welcome.
+
+The production Marketplace backend, deployed training service, and separate profile decryption library are private components outside the scope of this repository. For issues that affect the public client, describe the behavior you can observe and include sanitized logs when useful. Use the [security policy](SECURITY.md) for private vulnerability reports.
 
 ## Open an issue
 
@@ -75,10 +82,10 @@ bash ./install.sh all default
 
 ## Create a branch
 
-`main` is the only long-lived branch. Start from an up-to-date `main`, do the work on a short-lived branch, and open the pull request against `main`. There is no integration branch.
+Start from an up-to-date `Main`, the default branch, and do the work on a short-lived branch. If you work from a fork, sync its `Main` with the upstream repository first.
 
 ```sh
-git switch main
+git switch Main
 git pull
 git switch -c feature/profile-export
 ```
@@ -94,7 +101,7 @@ After the prefix, use only lowercase letters, digits, hyphens, underscores, or d
 
 The pull request title still uses [Conventional Commits](#write-commit-messages) (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`). The branch prefix `feature/` and the title prefix `feat:` are the same kind of change.
 
-The [branch-name workflow](.github/workflows/check-branch.yml) rejects a pull request whose base is not `main`. Existing branches named `feat/…` or `poc/…` are still accepted so older work can be merged. New feature work uses `feature/`.
+The [branch-name workflow](.github/workflows/check-branch.yml) accepts `Main` and `main` as base branch names. Target `Main` in this repository. The check also accepts legacy `feat/` and `poc/` branch prefixes. Use `feature/` for new feature work.
 
 ## Make and validate changes
 
@@ -150,7 +157,7 @@ docs: clarify Windows installation
 ## Submit a pull request
 
 1. Push your branch to your fork or the repository you have access to.
-2. Open a pull request against `main`.
+2. Open a pull request against `Main` in the upstream repository.
 3. Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) to describe the change and its validation.
 4. For work in progress, select **Create draft pull request** from the creation dropdown.
 5. Address feedback, then mark the PR **Ready for review** when complete.
@@ -169,12 +176,14 @@ AI-assisted contributions are welcome only when a qualified human reviewer verif
 
 ## Review and merge
 
+Allow one to two weeks for an initial response to an issue or a pull request marked ready for review, depending on maintainer availability.
+
 At least one founder-team member must approve the change before it can be merged. Maintainers may request revisions or decline changes that do not fit the project's direction or quality expectations.
 
 Missing information may result in a PR being closed. The final decision to merge rests with the maintainers.
 
 ## Publish a release
 
-Merging to `main` does not publish a build. The pull request runs formatting, tests, coverage, and the plugin builds. That is the test of the branch.
+The pull request runs formatting checks, tests, coverage, and the plugin builds.
 
-To publish, run **CI/CD Pipeline** manually from the Actions tab, with the branch set to `main`. The workflow then creates a GitHub Release with one installer per OS (`Spectra-windows-x64.exe`, `Spectra-windows-arm64.exe`, `Spectra-macos-arm64.pkg`, `Spectra-linux-x64.run`) plus the portable zip/tar archives. spectradsp.com fetches those installer names from the latest release. Running the same workflow on a feature branch repeats the checks and does not publish. The macOS package is not notarized.
+To publish, run **CI/CD Pipeline** manually from the Actions tab, with the branch set to `Main`. The workflow then creates a GitHub Release with one installer per OS (`Spectra-windows-x64.exe`, `Spectra-windows-arm64.exe`, `Spectra-macos-arm64.pkg`, `Spectra-linux-x64.run`) plus the portable zip/tar archives. spectradsp.com fetches those installer names from the latest release. Running the same workflow on a feature branch repeats the checks and does not publish. The macOS package is not notarized.
