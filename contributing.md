@@ -122,7 +122,7 @@ Verify that affected application and plugin targets still build. Manually check 
 
 For documentation-only changes, verify links, examples, and claims against the repository. Explain any build or audio checks you did not run and why.
 
-Your contribution must comply with the project's [GPLv3-or-later notice](LICENCE.md), and you must have the right to contribute any included code or assets.
+By submitting your original work, you license it under the project's [GPLv3-or-later notice](LICENCE.md) with the [GPLv3 section 7 linking permission](LICENSE). Confirm that you hold the necessary rights or have authorization from the rights holder. For third-party code or assets, identify the upstream source and license in the PR and preserve the required notices.
 
 ## Write commit messages
 
