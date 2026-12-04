@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: build-pkg.sh --output FILE [--version VER] [--standalone APP] [--vst3 BUNDLE] [--au BUNDLE]
+Usage: build-pkg.sh --output FILE [--version VER] [--standalone APP] [--vst3 BUNDLE] [--au BUNDLE] [--licenses ZIP]
 EOF
 }
 
@@ -15,6 +15,7 @@ OUTPUT=""
 STANDALONE=""
 VST3=""
 AU=""
+LICENSES=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -36,6 +37,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --au)
             AU="${2:?}"
+            shift 2
+            ;;
+        --licenses)
+            LICENSES="${2:?}"
             shift 2
             ;;
         -h|--help)
@@ -76,6 +81,23 @@ copy_bundle() {
 
 CHOICES=""
 OUTLINE=""
+
+if [[ -n "$LICENSES" ]]; then
+    mkdir -p "$ROOTS/licenses"
+    cp "$LICENSES" "$ROOTS/licenses/Spectra-Licenses.zip"
+    pkgbuild \
+        --root "$ROOTS/licenses" \
+        --install-location "/Library/Application Support/Spectra" \
+        --identifier com.spectradsp.spectra.licenses \
+        --version "$VERSION" \
+        "$PKGS/licenses.pkg"
+    OUTLINE='<line choice="licenses"/>'
+    CHOICES='
+    <choice id="licenses" title="License notices" visible="false" start_selected="true">
+        <pkg-ref id="com.spectradsp.spectra.licenses"/>
+    </choice>
+    <pkg-ref id="com.spectradsp.spectra.licenses">licenses.pkg</pkg-ref>'
+fi
 
 if [[ -n "$STANDALONE" ]]; then
     copy_bundle "$STANDALONE" "$ROOTS/standalone/$(basename "$STANDALONE")"

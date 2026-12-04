@@ -14,6 +14,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
+LICENSE_ARCHIVE = "Spectra-Licenses.zip"
 
 
 def detect_os_arch(value: str | None) -> str:
@@ -156,6 +157,9 @@ def build_macos(args: argparse.Namespace, standalone: Path | None, vst3: Path | 
         command.extend(["--vst3", str(vst3)])
     if au:
         command.extend(["--au", str(au)])
+    licenses = args.plugin_root / LICENSE_ARCHIVE
+    if licenses.is_file():
+        command.extend(["--licenses", str(licenses)])
     args.output_dir.mkdir(parents=True, exist_ok=True)
     run(command)
     return output
