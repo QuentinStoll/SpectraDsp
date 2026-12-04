@@ -67,9 +67,9 @@ jobs:
             !build/coverage
             !**/*.pdb
             !**/*.ilk
-          key: cmake-test-${{ runner.os }}-${{ matrix.name }}-${{ github.run_id }}
+          key: cmake-test-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-${{ github.run_id }}
           restore-keys: |
-            cmake-test-${{ runner.os }}-${{ matrix.name }}-
+            cmake-test-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -277,9 +277,9 @@ jobs:
             !build/coverage
             !**/*.pdb
             !**/*.ilk
-          key: cmake-coverage-${{ runner.os }}-${{ github.run_id }}
+          key: cmake-coverage-${{ runner.os }}-${{ github.workspace }}-${{ github.run_id }}
           restore-keys: |
-            cmake-coverage-${{ runner.os }}-
+            cmake-coverage-${{ runner.os }}-${{ github.workspace }}-
 
       - name: Install OpenCppCoverage
         shell: cmd
@@ -336,9 +336,9 @@ jobs:
             !build/coverage
             !**/*.pdb
             !**/*.ilk
-          key: cmake-build-${{ runner.os }}-${{ matrix.name }}-${{ github.run_id }}
+          key: cmake-build-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-${{ github.run_id }}
           restore-keys: |
-            cmake-build-${{ runner.os }}-${{ matrix.name }}-
+            cmake-build-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-
 
       - name: Setup Python
         uses: actions/setup-python@v5
