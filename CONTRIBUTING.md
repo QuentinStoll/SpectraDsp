@@ -52,21 +52,7 @@ A bug report needs the environment, the steps, and both the expected and actual 
 
 ## Set up the project
 
-Follow the [README installation instructions](README.md#installation) for prerequisites and the [usage examples](README.md#usage) to try the application.
-
-From the repository root, configure and build with the script for your platform:
-
-**Windows**
-
-```powershell
-.\install.bat all default
-```
-
-**Linux and macOS**
-
-```sh
-bash ./install.sh all default
-```
+Install the [prerequisites](README.md#prerequisites), follow the [build steps for your operating system](README.md#build-from-source), and use the [launch instructions](README.md#launch) to try the standalone app or plugin.
 
 ### Repository structure
 
@@ -111,17 +97,7 @@ Add or update tests for meaningful behavior changes. Update documentation whenev
 
 ### Automated tests
 
-**Windows**
-
-```powershell
-.\install.bat test
-```
-
-**Linux and macOS**
-
-```sh
-bash ./install.sh test
-```
+Follow the [automated test instructions in the README](README.md#tests).
 
 ### Build and manual checks
 
@@ -129,7 +105,7 @@ Verify that affected application and plugin targets still build. Manually check 
 
 For documentation-only changes, verify links, examples, and claims against the repository. Explain any build or audio checks you did not run and why.
 
-Your contribution must comply with the project's [GPLv3-or-later notice](LICENCE.md), and you must have the right to contribute any included code or assets.
+By submitting your original work, you license it under the project's [GPLv3-or-later notice](LICENCE.md) with the [GPLv3 section 7 linking permission](LICENSE). Confirm that you hold the necessary rights or have authorization from the rights holder. For third-party code or assets, identify the upstream source and license in the PR and preserve the required notices.
 
 ## Write commit messages
 
