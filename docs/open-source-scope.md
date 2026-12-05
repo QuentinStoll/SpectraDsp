@@ -1,6 +1,6 @@
 # Open-source scope and rationale
 
-The Spectra plugin and standalone application are open source under [GPLv3 or later](../LICENCE.md). The public repository contains the [application and audio processing code](../Source), including the Marketplace client and the local impulse response (IR) capture workflow, as well as the [build files](../CMakeLists.txt), [tests](../Tests), [packaging](../packaging), and [NAM training script](../scripts/train_nam_modal.py). Publishing the application code lets users build the software and contributors inspect, test, and improve it.
+The Spectra plugin and standalone application are open source under [GPLv3 or later](../LICENCE.md). The public repository contains the [application and audio processing code](../Source), including the Marketplace client and the local impulse response (IR) capture workflow, as well as the [build files](../CMakeLists.txt), [tests](../Tests), and[packaging](../packaging). Publishing the application code lets users build the software and contributors inspect, test, and improve it.
 
 | Private component | Why it stays private | How it is isolated |
 | --- | --- | --- |
