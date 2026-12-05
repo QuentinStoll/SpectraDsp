@@ -17,6 +17,7 @@ SpectraDSP is free guitar software for PC, Mac, and Linux. The standalone applic
 
 - [Why this project](#why-this-project)
 - [Features and current limitations](#features-and-current-limitations)
+- [Studio preview](#studio-preview)
 - [Getting started](#getting-started)
 - [Usage](#usage)
 - [Architecture](#architecture)
@@ -40,18 +41,25 @@ SpectraDSP is professional guitar software. Play an amp model through a cabinet,
 - One click clones a speaker. That impulse response is ready almost at once.
 - One click clones a distortion pedal with the same capture and cloud training as an amplifier. The sealed pedal loads in the pedal slot, in front of the amp. Screamer, Distortion, and Boost stay available when no clone is loaded.
 - Adjust input trim, noise gate, amp gain, mute, master volume, and a five-band EQ from the studio.
+- Reorder amp, cabinet, pedal, EQ, and effects blocks in the studio and route parts of the chain in parallel.
 - Recall a tone from the profile menu in the top bar. Profiles are `.profilerprofile` files: parameter values plus paths to external amp and IR files.
 - Sign in from **Library** and use tones from the spectradsp.com account.
 - Build a standalone application and a VST3 plugin on Windows, macOS, and Linux. macOS builds also produce an Audio Unit.
 
 ### Current limitations
 
-- Cloning an amplifier or a speaker runs in the standalone application, which owns the audio device, and needs a signed-in spectradsp.com account. The plugin plays the clones; it does not run the capture.
+- Capturing an amplifier, cabinet, or distortion pedal requires the standalone application and a signed-in spectradsp.com account. You can play the resulting tones in the standalone application or the plugin.
 - A SpectraDSP clone is a WaveNet trained in the cloud. An imported amplifier file is a separate path. The file chooser lists `.nam`, `.json`, and `.txt`, but an extension alone does not guarantee the file will load.
 - Profiles reference external amp and IR files rather than embedding them. Keep those files available when reopening or sharing a profile.
 - The processor currently requires mono input and stereo output. Configure the host's channel layout accordingly.
 - CI builds and tests Windows x64, Linux x64, and macOS Apple Silicon, and attaches a per-OS installer to GitHub Releases. A local macOS run in a DAW still needs to be checked on a Mac.
 - AAX is requested by some presets but is not built unless the Avid AAX SDK is present. That SDK requires an Avid developer agreement and is not part of the default build.
+
+## Studio preview
+
+![Spectra Studio on Windows showing the default signal chain and the block picker](docs/studio-windows.png)
+
+Follow the [amp and cabinet walkthrough](#play-through-an-amp-model-and-cabinet-ir) to try it with your guitar.
 
 ## Getting started
 
@@ -158,12 +166,12 @@ Profiles use the `.profilerprofile` extension and live in the Spectra applicatio
 | [PluginProcessor](Source/Src/PluginProcessor.cpp) | Audio processing, host parameters, model/IR loading, and plugin state. |
 | [PluginEditor](Source/Src/PluginEditor.cpp), the studio, and [Modules](Source/Src/Modules) | JUCE interface, signal chain, file selection, Library, and Settings. |
 | [ProfileManager](Source/Src/ProfileManager.cpp) | Profile validation, local JSON storage, import/export, and parameter recall. |
-| Marketplace client | spectradsp.com sign-in, the account library, and sealed tone download. |
+| [MarketplaceClient](Source/Src/MarketplaceClient.cpp) | spectradsp.com sign-in, the account library, and sealed tone download. |
 | [Source/Include](Source/Include) | Shared interfaces, settings paths, and styling definitions. |
 | [cmake](cmake) | Dependency fetching, build presets, and compiler configuration. |
 | [Tests](Tests) | Automated checks for audio processing, profiles, settings, logging, marketplace, and UI components. |
 
-Audio flows from the host or standalone audio device through the signal chain: input and noise gate, the amp-model stage, cabinet convolution, EQ, and level, before the output. UI controls and recalled profiles update the processor's parameter state. Settings and profiles are stored locally. Account tones come from spectradsp.com.
+Audio from the host or standalone device passes through input trim and the noise gate before entering the [configurable signal chain](Source/Include/SignalChainLayout.h). The processor runs the blocks in series or across parallel paths, then applies master volume and output trim before returning the audio. UI controls and recalled profiles update the processor's parameter state. Settings and profiles are stored locally. Account tones come from spectradsp.com.
 
 ## Open-source scope
 
