@@ -45,21 +45,7 @@ A bug report needs the environment, the steps, and both the expected and actual 
 
 ## Set up the project
 
-Follow the [README installation instructions](README.md#installation) for prerequisites and the [usage examples](README.md#usage) to try the application.
-
-From the repository root, configure and build with the script for your platform:
-
-**Windows**
-
-```powershell
-.\install.bat all default
-```
-
-**Linux and macOS**
-
-```sh
-bash ./install.sh all default
-```
+Install the [prerequisites](README.md#prerequisites), follow the [build steps for your operating system](README.md#build-from-source), and use the [launch instructions](README.md#launch) to try the standalone app or plugin.
 
 ### Repository structure
 
@@ -104,17 +90,7 @@ Add or update tests for meaningful behavior changes. Update documentation whenev
 
 ### Automated tests
 
-**Windows**
-
-```powershell
-.\install.bat test
-```
-
-**Linux and macOS**
-
-```sh
-bash ./install.sh test
-```
+Follow the [automated test instructions in the README](README.md#tests).
 
 ### Build and manual checks
 
