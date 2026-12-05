@@ -27,7 +27,7 @@ Describe documentation updates, breaking changes, or migration steps. Include be
 - [ ] Relevant automated tests pass and affected targets build.
 - [ ] I manually checked affected behavior, where applicable.
 - [ ] I updated documentation for observable changes.
-- [ ] I have the right to contribute the included code and assets.
+- [ ] I have the right to submit my original work under the project license and linking permission. I listed the source and license of any third-party material in this PR and preserved the required notices.
 - [ ] Any AI-assisted code was reviewed, tested, and understood by a qualified human.
 
 At least one founder-team member must approve the PR before merging.

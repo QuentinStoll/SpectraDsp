@@ -67,9 +67,9 @@ jobs:
             !build/coverage
             !**/*.pdb
             !**/*.ilk
-          key: cmake-test-${{ runner.os }}-${{ matrix.name }}-${{ github.run_id }}
+          key: cmake-test-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-${{ github.run_id }}
           restore-keys: |
-            cmake-test-${{ runner.os }}-${{ matrix.name }}-
+            cmake-test-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -132,6 +132,7 @@ jobs:
         run: |
           chmod +x packaging/linux/build-run.sh packaging/linux/install.sh
           python packaging/test_build_installer.py
+          python packaging/test_stage_release_licenses.py
 
       - name: Summarize audio metrics
         if: always()
@@ -277,9 +278,9 @@ jobs:
             !build/coverage
             !**/*.pdb
             !**/*.ilk
-          key: cmake-coverage-${{ runner.os }}-${{ github.run_id }}
+          key: cmake-coverage-${{ runner.os }}-${{ github.workspace }}-${{ github.run_id }}
           restore-keys: |
-            cmake-coverage-${{ runner.os }}-
+            cmake-coverage-${{ runner.os }}-${{ github.workspace }}-
 
       - name: Install OpenCppCoverage
         shell: cmd
@@ -336,9 +337,9 @@ jobs:
             !build/coverage
             !**/*.pdb
             !**/*.ilk
-          key: cmake-build-${{ runner.os }}-${{ matrix.name }}-${{ github.run_id }}
+          key: cmake-build-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-${{ github.run_id }}
           restore-keys: |
-            cmake-build-${{ runner.os }}-${{ matrix.name }}-
+            cmake-build-${{ runner.os }}-${{ matrix.name }}-${{ github.workspace }}-
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -403,6 +404,9 @@ jobs:
         shell: bash
         run: python scripts/stage_spectra_dsp.py --library "${{ steps.spectra.outputs.library }}" --plugin-root build/bin
 
+      - name: Stage release licenses and public source links
+        run: python packaging/stage_release_licenses.py --build-root build --os-arch "${{ matrix.name }}"
+
       - name: Install Inno Setup
         if: runner.os == 'Windows'
         shell: cmd
@@ -432,6 +436,8 @@ jobs:
             build/bin/lib/VST3/**
             build/bin/lib/AU/**
             build/bin/Standalone/**
+            build/bin/Spectra-Licenses.zip
+            build/bin/Spectra-sources-*.md
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
@@ -520,11 +526,17 @@ jobs:
             - macOS Apple Silicon: `Spectra-macos-arm64.pkg` (not notarized)
             - Linux x64: `Spectra-linux-x64.run`
 
+            [Spectra source and build scripts for this release](https://github.com/${{ github.repository }}/archive/${{ github.sha }}.tar.gz).
+            Download `Spectra-sources-<platform>.md` below for the public dependency source revisions used on your platform.
+            The installers and portable archives provide `Spectra-Licenses.zip` with notices and a copy of the source links.
+            On macOS, the installer places the notices in `/Library/Application Support/Spectra`.
+
             https://spectradsp.com points at this latest release.
           generate_release_notes: true
           files: |
             *.zip
             *.tar.gz
+            release-package/*/Spectra-sources-*.md
             release-installers/Spectra-*.exe
             release-installers/Spectra-*.pkg
             release-installers/Spectra-*.run
