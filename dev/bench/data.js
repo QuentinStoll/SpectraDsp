@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795791334882,
+  "lastUpdate": 1796481391810,
   "repoUrl": "https://github.com/QuentinStoll/SpectraDsp",
   "entries": {
     "Profiler audio": [
@@ -1734,6 +1734,72 @@ window.BENCHMARK_DATA = {
           {
             "name": "Drop realtime ratio",
             "value": 0.00633425,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "114623351+LaurntZhang@users.noreply.github.com",
+            "name": "Laurent ZHANG",
+            "username": "LaurntZhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9d8a2c97af5519fe8591c24e58265b99b58fd0c0",
+          "message": "Merge pull request #229 from QuentinStoll/docs/os05-contribution-guidelines\n\ndocs: clarify contribution guidelines",
+          "timestamp": "2026-12-05T15:21:37+01:00",
+          "tree_id": "c25fd4456af1cda1512e0d363e65625bfc17337e",
+          "url": "https://github.com/QuentinStoll/SpectraDsp/commit/9d8a2c97af5519fe8591c24e58265b99b58fd0c0"
+        },
+        "date": 1796481391318,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Pedal latency",
+            "value": 3,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer latency",
+            "value": 1056,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop latency",
+            "value": 960,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Gate lookahead",
+            "value": 384,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Pedal realtime ratio",
+            "value": 0.00406515,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer realtime ratio",
+            "value": 0.2668437,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop realtime ratio",
+            "value": 0.00550475,
             "unit": "x realtime",
             "extra": "48 kHz"
           }
