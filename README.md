@@ -232,13 +232,13 @@ The scripts build `ProfilerTests`, run the registered CTest cases, and run the f
 
 To rerun the audio processor cases after building, use `ctest --test-dir build --output-on-failure -R ProfilerTests.AudioProcessor`. On Windows with Visual Studio, add `-C Release`.
 
-The [CI workflow](.github/workflows/CI.yml) defines Windows, Linux, and macOS test jobs, plus a Windows coverage job. A manual workflow dispatch on main publishes installers on the GitHub Release. Commits on main publish the 48 kHz latencies and realtime ratios at https://quentinstoll.github.io/SpectraDsp/dev/bench/.
+The [CI workflow](.github/workflows/CI.yml) defines Windows, Linux, and macOS test jobs, plus a Windows coverage job. A manual workflow dispatch on `Main` publishes installers on the GitHub Release. Commits on `Main` publish the 48 kHz latencies and realtime ratios at https://quentinstoll.github.io/SpectraDsp/dev/bench/.
 
 ## Contributing
 
 Contributions to code, tests, documentation, and compatibility testing are welcome.
 
-1. Read [contributing.md](contributing.md) and check existing issues and pull requests.
+1. Read [the contribution guide](CONTRIBUTING.md) and check existing issues and pull requests.
 2. Discuss substantial changes in an issue or an early draft pull request.
 3. Make a focused change, update relevant documentation, and run the tests. For audio or UI changes, also verify affected behavior manually.
 4. Submit a pull request describing the change and how to reproduce your checks. A founder-team member must approve it before merging.
@@ -259,7 +259,7 @@ The project's [license notice](LICENCE.md) specifies **GNU GPL version 3 or late
 
 - **Maturity:** professional guitar software. The engine is a high-quality WaveNet adapted for real time.
 - **Maintenance:** developed by SpectraDSP.
-- **Support:** use the issue tracker for questions and reproducible reports; no response-time guarantee is documented.
+- **Support:** use the issue tracker for questions and reproducible reports. See the [estimated first response time](CONTRIBUTING.md#review-and-merge).
 - **Planning and history:** see the proposed [roadmap](ROADMAP.md) and [changelog](CHANGELOG.md).
 - **Open setup tasks:** confirm or replace the placeholder reporting email in the security and conduct policies, and check the macOS standalone app and Audio Unit in a host on a Mac.
 
