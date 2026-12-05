@@ -20,6 +20,7 @@ SpectraDSP is free guitar software for PC, Mac, and Linux. The standalone applic
 - [Getting started](#getting-started)
 - [Usage](#usage)
 - [Architecture](#architecture)
+- [Open-source scope](#open-source-scope)
 - [Tests](#tests)
 - [Contributing](#contributing)
 - [Security](#security)
@@ -163,6 +164,13 @@ Profiles use the `.profilerprofile` extension and live in the Spectra applicatio
 | [Tests](Tests) | Automated checks for audio processing, profiles, settings, logging, marketplace, and UI components. |
 
 Audio flows from the host or standalone audio device through the signal chain: input and noise gate, the amp-model stage, cabinet convolution, EQ, and level, before the output. UI controls and recalled profiles update the processor's parameter state. Settings and profiles are stored locally. Account tones come from spectradsp.com.
+
+## Open-source scope
+
+- **Public.** The Spectra plugin and standalone application are open source under [GPLv3 or later](LICENCE.md). The public repository includes the audio processing code, the local impulse response (IR) capture workflow, the Marketplace client, the NAM training script, and the build, test, and packaging files.
+- **Private.** The Marketplace web application and backend, the production training service on Modal, and the profile decryption library.
+
+See the [open-source scope and rationale](docs/open-source-scope.md) for the reasons behind these choices and how the private components are isolated.
 
 ## Tests
 
