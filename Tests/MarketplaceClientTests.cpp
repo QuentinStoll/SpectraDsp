@@ -63,6 +63,7 @@ class MarketplaceClientTests : public juce::UnitTest {
         runCase("marketplace library", [this] { testLibrary(); });
         runCase("marketplace session file", [this] { testSessionFile(); });
         runCase("marketplace ir capture", [this] { testIrCapture(); });
+        runCase("marketplace training credits", [this] { testTrainingCredits(); });
     }
 
    private:
@@ -282,6 +283,40 @@ class MarketplaceClientTests : public juce::UnitTest {
         expectEquals(transport->bearerToken, juce::String("access-secret"));
         expect(transport->jsonBody.contains("Cab"));
         expect(!transport->jsonBody.contains("access-secret"));
+    }
+
+    void testTrainingCredits() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://spectradsp.com");
+
+        auto signedOut = client.fetchTrainingCredits({});
+        expect(signedOut.status == Marketplace::Status::Unauthorized);
+        expect(transport->url.isEmpty());
+
+        transport->statusCode = 200;
+        transport->responseBody = R"({"balance":2,"unlimited":false})";
+        auto credits = client.fetchTrainingCredits("access-secret");
+        expect(credits.status == Marketplace::Status::Success);
+        expectEquals(credits.balance, 2);
+        expect(!credits.unlimited);
+        expect(transport->method == "GET");
+        expect(transport->url == "https://spectradsp.com/api/v1/plugin/credits");
+        expectEquals(transport->bearerToken, juce::String("access-secret"));
+
+        transport->responseBody = R"({"balance":null,"unlimited":true})";
+        auto admin = client.fetchTrainingCredits("access-secret");
+        expect(admin.status == Marketplace::Status::Success);
+        expect(admin.unlimited);
+        expectEquals(admin.balance, 0);
+
+        transport->statusCode = 402;
+        transport->responseBody = R"({"error":"insufficient_credits","balance":0})";
+        auto refused = client.startAmpTrain("access-secret", "job-1");
+        expect(refused.status == Marketplace::Status::InsufficientCredits);
+        expect(refused.message.contains("spectradsp.com/training"));
+        expect(!refused.message.contains("insufficient_credits"));
+        expect(transport->method == "POST");
+        expect(transport->url == "https://spectradsp.com/api/v1/plugin/captures/amp/job-1");
     }
 };
 

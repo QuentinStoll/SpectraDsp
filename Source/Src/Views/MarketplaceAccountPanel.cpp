@@ -232,6 +232,7 @@ void MarketplaceAccountPanel::paint(juce::Graphics& g) {
         row("Purchases", juce::String(static_cast<int>(purchases)));
     }
     row("Saved presets", juce::String(_savedPresetCount));
+    row("Amp trainings", _trainingCredits);
 }
 
 void MarketplaceAccountPanel::resized() {
@@ -291,7 +292,7 @@ void MarketplaceAccountPanel::resized() {
     area.removeFromTop(14);
     _signOutButton.setBounds(area.removeFromTop(32));
     area.removeFromTop(24);
-    _statsBounds = area.removeFromTop(22 + 3 * kStatRowHeight);
+    _statsBounds = area.removeFromTop(22 + 4 * kStatRowHeight);
 }
 
 void MarketplaceAccountPanel::setBusy(bool busy) {
@@ -321,6 +322,7 @@ void MarketplaceAccountPanel::showLogin(const juce::String& message) {
     _items.clear();
     _libraryLoaded = false;
     _libraryMessage.clear();
+    _trainingCredits = juce::String::fromUTF8("\xe2\x80\x94");
     _submitButton.setButtonText("Sign in");
     _statusLabel.setText(message, juce::dontSendNotification);
     setPasswordRevealed(false);
@@ -408,10 +410,14 @@ void MarketplaceAccountPanel::loadLibrary() {
     _jobs.addJob([safeThis, session]() {
         auto working = session;
         Marketplace::LibraryResult result;
+        Marketplace::TrainingCreditsResult credits;
         if (safeThis != nullptr) {
             result = safeThis->_client.loadSavedSession(working);
+            if (result.status == Marketplace::Status::Success) {
+                credits = safeThis->_client.fetchTrainingCredits(working.accessToken);
+            }
         }
-        juce::MessageManager::callAsync([safeThis, working, result]() {
+        juce::MessageManager::callAsync([safeThis, working, result, credits]() {
             if (safeThis == nullptr) {
                 return;
             }
@@ -461,6 +467,9 @@ void MarketplaceAccountPanel::loadLibrary() {
             }
             safeThis->_libraryLoaded = true;
             safeThis->_libraryMessage.clear();
+            if (credits.status == Marketplace::Status::Success) {
+                safeThis->_trainingCredits = credits.unlimited ? "Unlimited" : juce::String(credits.balance);
+            }
             if (safeThis->onLibraryChanged) {
                 safeThis->onLibraryChanged(safeThis->_items);
             }

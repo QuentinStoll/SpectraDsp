@@ -70,6 +70,7 @@ class MarketplaceAccountPanel : public juce::Component,
     Marketplace::MfaChallenge _challenge;
     std::vector<Marketplace::LibraryItem> _items;
     juce::String _libraryMessage;
+    juce::String _trainingCredits{juce::String::fromUTF8("\xe2\x80\x94")};
 
     juce::Label _titleLabel;
     juce::Label _emailLabel;

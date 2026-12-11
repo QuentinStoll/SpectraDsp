@@ -18,6 +18,7 @@ enum class Status {
     BadRequest,
     Unavailable,
     TransportError,
+    InsufficientCredits,
     Unexpected
 };
 
@@ -100,6 +101,13 @@ struct AmpTrainResult {
     juce::String message;
 };
 
+struct TrainingCreditsResult {
+    Status status = Status::Unexpected;
+    int balance = 0;
+    bool unlimited = false;
+    juce::String message;
+};
+
 struct AmpStatusResult {
     Status status = Status::Unexpected;
     juce::String state;
@@ -168,6 +176,7 @@ class Client {
                               const juce::String& title,
                               const juce::String& kind = "amp") const;
     AmpTrainResult startAmpTrain(const juce::String& accessToken, const juce::String& captureId) const;
+    TrainingCreditsResult fetchTrainingCredits(const juce::String& accessToken) const;
     AmpStatusResult ampStatus(const juce::String& accessToken, const juce::String& captureId) const;
     AmpStatusResult ampKey(const juce::String& accessToken, const juce::String& captureId) const;
 
