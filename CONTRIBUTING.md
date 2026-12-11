@@ -95,6 +95,8 @@ Follow the existing C++ style and the [.clang-format](.clang-format) configurati
 
 Add or update tests for meaningful behavior changes. Update documentation whenever installation or observable behavior changes, and add examples where they help explain a feature.
 
+Use the [testing strategy](docs/testing-strategy.md) to choose tests for critical workflows, review coverage, and follow the test suite conventions.
+
 ### Automated tests
 
 Follow the [automated test instructions in the README](README.md#tests).
