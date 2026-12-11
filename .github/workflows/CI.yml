@@ -315,7 +315,7 @@ jobs:
             runner: windows-11-arm
             require_spectra: "false"
           - name: linux-x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             require_spectra: "true"
           - name: macos-arm64
             runner: macos-latest
@@ -363,11 +363,12 @@ jobs:
             python scripts/fetch_spectra_dsp.py --dest "$RUNNER_TEMP/spectra" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install JUCE dependencies
+      - name: Install JUCE dependencies and clang-tidy
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            clang-tidy-18 \
             pkg-config \
             libx11-dev \
             libxrandr-dev \
@@ -398,6 +399,13 @@ jobs:
         run: |
           chmod +x ./install.sh
           ./install.sh build
+
+      - name: Lint and analyze C++ (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          clang-tidy-18 --config-file=.clang-tidy --verify-config
+          run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -config-file .clang-tidy \
+            -p "$BUILD_DIR" -j 2 -quiet "^${PWD}/(Source|Tests)/"
 
       - name: Stage SpectraDsp into plugin bundles
         if: steps.spectra.outputs.library != ''
