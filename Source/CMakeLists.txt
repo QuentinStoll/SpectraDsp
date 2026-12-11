@@ -166,3 +166,14 @@ profiler_attach_spectra_dsp(${PLUGIN_NAME}_VST3)
 profiler_attach_spectra_dsp(${PLUGIN_NAME}_Standalone)
 profiler_attach_spectra_dsp(${PLUGIN_NAME}_AU)
 
+set(PROFILER_CAPTURE_SIGNAL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/capture/spectra-capture.wav")
+foreach(spectra_capture_format VST3 Standalone AU)
+    if(TARGET ${PLUGIN_NAME}_${spectra_capture_format})
+        add_custom_command(TARGET ${PLUGIN_NAME}_${spectra_capture_format} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROFILER_CAPTURE_SIGNAL}"
+                "$<TARGET_FILE_DIR:${PLUGIN_NAME}_${spectra_capture_format}>/spectra-capture.wav"
+            VERBATIM)
+    endif()
+endforeach()
+

@@ -15,10 +15,8 @@ juce::File capturesFolder() {
 }
 
 juce::File defaultReampFile() {
-    return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-        .getChildFile("Downloads")
-        .getChildFile("NAM")
-        .getChildFile("input.wav");
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("spectra-capture.wav");
 }
 
 juce::String decibels(float gain) {
@@ -215,23 +213,14 @@ AmpCapturePanel::AmpCapturePanel(ProfilerAudioProcessor& processor, Target targe
     _body.setJustificationType(juce::Justification::topLeft);
     addAndMakeVisible(_body);
 
-    for (auto* label : {&_reampLabel, &_nameLabel}) {
-        label->setFont(ProfilerStyle::Fonts::regular(13.0f));
-        label->setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
-        addAndMakeVisible(label);
-    }
-    _reampLabel.setText("Reamp file", juce::dontSendNotification);
+    _nameLabel.setFont(ProfilerStyle::Fonts::regular(13.0f));
+    _nameLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     _nameLabel.setText("Name", juce::dontSendNotification);
-
-    _reampPath.setFont(ProfilerStyle::Fonts::regular(13.0f));
-    _reampPath.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
-    _reampPath.setMinimumHorizontalScale(0.6f);
-    addAndMakeVisible(_reampPath);
+    addAndMakeVisible(_nameLabel);
 
     _nameEditor.setInputRestrictions(80);
     addAndMakeVisible(_nameEditor);
 
-    _chooseButton.onClick = [this]() { chooseReamp(); };
     _roundTripButton.onClick = [this]() {
         _auto = false;
         start(Mode::RoundTrip);
@@ -247,7 +236,7 @@ AmpCapturePanel::AmpCapturePanel(ProfilerAudioProcessor& processor, Target targe
         folder.createDirectory();
         folder.startAsProcess();
     };
-    for (auto* button : {&_chooseButton, &_roundTripButton, &_captureButton, &_stopButton, &_folderButton}) {
+    for (auto* button : {&_roundTripButton, &_captureButton, &_stopButton, &_folderButton}) {
         addAndMakeVisible(button);
     }
 
@@ -294,13 +283,6 @@ void AmpCapturePanel::resized() {
     _body.setBounds(area.removeFromTop(36));
     area.removeFromTop(10);
 
-    auto reampRow = area.removeFromTop(32);
-    _reampLabel.setBounds(reampRow.removeFromLeft(80));
-    _chooseButton.setBounds(reampRow.removeFromRight(100));
-    reampRow.removeFromRight(8);
-    _reampPath.setBounds(reampRow);
-    area.removeFromTop(8);
-
     auto nameRow = area.removeFromTop(32);
     _nameLabel.setBounds(nameRow.removeFromLeft(80));
     _nameEditor.setBounds(nameRow.removeFromLeft(juce::jmin(280, nameRow.getWidth())));
@@ -320,24 +302,9 @@ void AmpCapturePanel::resized() {
 
 void AmpCapturePanel::refreshButtons() {
     const auto standalone = _processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    _reampPath.setText(_reampFile.existsAsFile() ? _reampFile.getFullPathName() : "Choose NAM's input.wav",
-                       juce::dontSendNotification);
-    _chooseButton.setEnabled(!_busy);
     _roundTripButton.setEnabled(standalone && !_busy);
     _captureButton.setEnabled(standalone && !_busy);
     _stopButton.setEnabled(_busy && _mode != Mode::None && _processor.isAmpCaptureRunning());
-}
-
-void AmpCapturePanel::chooseReamp() {
-    _chooser = std::make_unique<juce::FileChooser>("Choose NAM's input.wav", _reampFile, "*.wav");
-    _chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this](const juce::FileChooser& chooser) {
-                              const auto file = chooser.getResult();
-                              if (file.existsAsFile()) {
-                                  _reampFile = file;
-                              }
-                              refreshButtons();
-                          });
 }
 
 void AmpCapturePanel::cloneAmp() {
@@ -387,6 +354,11 @@ void AmpCapturePanel::start(Mode mode) {
         return;
     }
 
+    if (!_reampFile.existsAsFile()) {
+        setStatus("The capture signal is missing from this installation.");
+        return;
+    }
+
     std::vector<float> send;
     juce::String error;
     if (!AmpCapture::loadReamp(_reampFile, send, &error)) {
@@ -396,7 +368,7 @@ void AmpCapturePanel::start(Mode mode) {
     if (mode == Mode::RoundTrip) {
         send.resize(AmpCapture::kRoundTripFrames);
     } else if (send.size() != static_cast<std::size_t>(AmpCapture::kStandardFrames)) {
-        setStatus("Capture needs NAM's standard input.wav (3:10 at 48 kHz).");
+        setStatus("The capture signal shipped with Spectra is not the right length.");
         return;
     }
     if (!_processor.beginAmpCapture(std::move(send), &error)) {

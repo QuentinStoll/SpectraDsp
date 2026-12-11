@@ -36,7 +36,6 @@ class AmpCapturePanel : public juce::Component,
     Target _target = Target::Amp;
     juce::String _device{"amp"};
     juce::ThreadPool _jobs{1};
-    std::unique_ptr<juce::FileChooser> _chooser;
     juce::File _reampFile;
     juce::File _lastFolder;
     Mode _mode = Mode::None;
@@ -53,9 +52,6 @@ class AmpCapturePanel : public juce::Component,
 
     juce::Label _title;
     juce::Label _body;
-    juce::Label _reampLabel;
-    juce::Label _reampPath;
-    CustomTextButton _chooseButton{"Choose", ProfilerStyle::Theme::Dark};
     juce::Label _nameLabel;
     CustomTextEditor _nameEditor;
     CustomTextButton _roundTripButton{"Test round trip", ProfilerStyle::Theme::Dark};
@@ -64,7 +60,6 @@ class AmpCapturePanel : public juce::Component,
     CustomTextButton _folderButton{"Open folder", ProfilerStyle::Theme::Dark};
     juce::TextEditor _status;
 
-    void chooseReamp();
     void cloneAmp();
     void setStatus(const juce::String& text);
     void start(Mode mode);
