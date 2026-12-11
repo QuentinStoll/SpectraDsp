@@ -91,7 +91,7 @@ The [branch-name workflow](.github/workflows/check-branch.yml) accepts `Main` an
 
 ## Make and validate changes
 
-Follow the existing C++ style and the [.clang-format](.clang-format) configuration. CI checks C/C++ files under `Source` and `Tests` with `clang-format --dry-run --Werror`.
+Follow the [C++ quality checks](docs/code-quality.md) for formatting, linting, static analysis, and type checking.
 
 Add or update tests for meaningful behavior changes. Update documentation whenever installation or observable behavior changes, and add examples where they help explain a feature.
 
