@@ -125,6 +125,8 @@ Status statusFromCode(int statusCode, bool loginCall) {
             return Status::Unauthorized;
         case 403:
             return loginCall ? Status::MfaRequired : Status::Unexpected;
+        case 402:
+            return Status::InsufficientCredits;
         case 503:
             return Status::Unavailable;
         case 0:
@@ -146,6 +148,8 @@ juce::String messageFor(Status status, bool mfaCall) {
             return "Sign-in is unavailable right now.";
         case Status::TransportError:
             return "Could not reach spectradsp.com.";
+        case Status::InsufficientCredits:
+            return "No amp trainings left. Buy a pack at spectradsp.com/training.";
         case Status::Unexpected:
             return "spectradsp.com returned an unexpected response.";
         case Status::Success:
@@ -500,6 +504,10 @@ AmpTrainResult trainFrom(const HttpResponse& response) {
     AmpTrainResult result;
     result.status = statusFromCode(response.statusCode, false);
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    if (result.status == Status::InsufficientCredits) {
+        result.message = messageFor(Status::InsufficientCredits, false);
+        return result;
+    }
     if (result.status != Status::Success) {
         const auto error = jsonString(parsed, "error");
         result.message = error.isNotEmpty() ? error : "Could not start training.";
@@ -563,6 +571,33 @@ AmpTrainResult Client::startAmpTrain(const juce::String& accessToken, const juce
         return result;
     }
     return trainFrom(_transport->send("POST", _apiBaseUrl + "/api/v1/plugin/captures/amp/" + captureId, {}, accessToken));
+}
+
+TrainingCreditsResult Client::fetchTrainingCredits(const juce::String& accessToken) const {
+    TrainingCreditsResult result;
+    if (accessToken.isEmpty()) {
+        result.status = Status::Unauthorized;
+        result.message = "Sign in to see the amp trainings left.";
+        return result;
+    }
+
+    const auto response = _transport->send("GET", _apiBaseUrl + "/api/v1/plugin/credits", {}, accessToken);
+    result.status = statusFromCode(response.statusCode, false);
+    if (result.status != Status::Success) {
+        const auto error = jsonString(juce::JSON::parse(bodyAsString(response.body)), "error");
+        result.message = error.isNotEmpty() ? error : "Could not read the amp trainings left.";
+        return result;
+    }
+
+    const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    result.unlimited = jsonBool(parsed, "unlimited", false);
+    if (auto* object = parsed.getDynamicObject()) {
+        const auto balance = object->getProperty("balance");
+        if (!balance.isVoid() && (balance.isInt() || balance.isInt64() || balance.isDouble())) {
+            result.balance = juce::jmax(0, static_cast<int>(static_cast<double>(balance)));
+        }
+    }
+    return result;
 }
 
 AmpStatusResult Client::ampStatus(const juce::String& accessToken, const juce::String& captureId) const {
