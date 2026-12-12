@@ -12,9 +12,12 @@ void setError(juce::String* errorMessage, const juce::String& message) {
     }
 }
 
-// Onset of one click, in samples after `blip`. The threshold only uses the hiss
-// and the samples already seen. A louder chirp after the click must not raise it:
-// a high-gain pedal makes that chirp the window peak and the two clicks then disagree.
+// A high-gain pedal's click starts with a ragged edge. The two edges can miss
+// each other by a few milliseconds. The peak of the click itself does not.
+constexpr int kClickBody = 480;
+
+// Onset of one click, in samples after `blip`. A louder chirp after the click
+// must not set the threshold: a high-gain pedal makes that chirp the window peak.
 int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     const auto begin = blip - kLookahead;
     const auto count = kLookahead + kLookback;
@@ -30,9 +33,20 @@ int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     }
     const auto floor = std::max(noisePeak * 3.0f, 1.0e-5f);
     for (int offset = 0; offset < count; ++offset) {
-        if (std::abs(recorded[static_cast<std::size_t>(begin + offset)]) >= floor) {
-            return offset - kLookahead;
+        if (std::abs(recorded[static_cast<std::size_t>(begin + offset)]) < floor) {
+            continue;
         }
+        const auto body = std::min(kClickBody, count - offset);
+        auto peakAt = offset;
+        auto peakMag = 0.0f;
+        for (int index = 0; index < body; ++index) {
+            const auto magnitude = std::abs(recorded[static_cast<std::size_t>(begin + offset + index)]);
+            if (magnitude > peakMag) {
+                peakMag = magnitude;
+                peakAt = offset + index;
+            }
+        }
+        return peakAt - kLookahead;
     }
     return -1 - kLookahead;
 }
@@ -112,6 +126,16 @@ Analysis analyse(const std::vector<float>& sent, const std::vector<float>& recor
     }
 
     analysis.detected = true;
+    // A few milliseconds of edge noise is still the same click. Keep the earlier
+    // peak so the attack is not trimmed. A chirp locked by mistake is much further away.
+    constexpr int kSameClick = 384;
+    const auto clickGap = std::abs(analysis.blipLatency[0] - analysis.blipLatency[1]);
+    const auto peakDb = juce::Decibels::gainToDecibels(analysis.returnPeak, -120.0f);
+    if (clickGap > 0 && clickGap <= kSameClick && peakDb >= -24.0f && analysis.returnPeak >= analysis.noiseRms * 8.0f) {
+        const auto earlier = std::min(analysis.blipLatency[0], analysis.blipLatency[1]);
+        analysis.blipLatency[0] = earlier;
+        analysis.blipLatency[1] = earlier;
+    }
     analysis.latency = (analysis.blipLatency[0] + analysis.blipLatency[1]) / 2;
     // NAM keeps one sample of margin before the response so the model never needs the future.
     analysis.shift = std::max(0, analysis.latency - 1);
