@@ -1,5 +1,10 @@
 #include "Components/ProfileLibraryView.h"
 
+#include <functional>
+#include <map>
+#include <thread>
+#include <vector>
+
 #include "Stylesheet.h"
 
 namespace {
@@ -11,6 +16,21 @@ void drawBadge(juce::Graphics& g, juce::Rectangle<float> bounds, const juce::Str
     g.setFont(ProfilerStyle::Fonts::bold(10.0f));
     g.drawFittedText(text, bounds.toNearestInt().reduced(6, 0), juce::Justification::centred, 1);
 }
+
+struct CoverCache {
+    juce::CriticalSection lock;
+    std::map<juce::String, juce::Image> images;
+    std::map<juce::String, std::vector<std::function<void(juce::Image)>>> waiting;
+};
+
+CoverCache& coverCache() {
+    static CoverCache cache;
+    return cache;
+}
+
+bool remoteCoverUrl(const juce::String& url) {
+    return url.startsWith("https://") || url.startsWith("http://");
+}
 }  // namespace
 
 class ProfileCardButton : public juce::Component {
@@ -19,6 +39,17 @@ class ProfileCardButton : public juce::Component {
         : _card(std::move(card)),
           _clicked(std::move(clicked)) {
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        if (_card.coverUrl.isNotEmpty()) {
+            juce::Component::SafePointer<ProfileCardButton> safe(this);
+            const auto url = _card.coverUrl;
+            ProfileLibraryView::loadCover(url, [safe, url](juce::Image image) {
+                if (safe == nullptr || safe->_card.coverUrl != url || !image.isValid()) {
+                    return;
+                }
+                safe->_card.image = std::move(image);
+                safe->repaint();
+            });
+        }
     }
 
     void paint(juce::Graphics& g) override {
@@ -54,14 +85,22 @@ void ProfileLibraryView::paintCard(juce::Graphics& g, juce::Rectangle<float> are
                                   card.importWav ? juce::Colour(0xff1a4a62) : juce::Colour(0xff6d2454),
                                   art.getBottomRight(),
                                   false);
-    g.setGradientFill(gradient);
     juce::Path artPath;
     artPath.addRoundedRectangle(art.getX(), art.getY(), art.getWidth(), art.getHeight(), 12.0f, 12.0f, true, true, false, false);
-    g.fillPath(artPath);
-
-    g.setColour(juce::Colours::white.withAlpha(0.16f));
-    g.setFont(ProfilerStyle::Fonts::black(juce::jmin(34.0f, art.getHeight() * 0.42f)));
-    g.drawFittedText(card.importWav ? "WAV" : "PROFIL", art.toNearestInt(), juce::Justification::centred, 1);
+    g.saveState();
+    g.reduceClipRegion(artPath);
+    if (card.image.isValid()) {
+        g.setColour(juce::Colour(0xff101218));
+        g.fillPath(artPath);
+        g.drawImage(card.image, art, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize);
+    } else {
+        g.setGradientFill(gradient);
+        g.fillPath(artPath);
+        g.setColour(juce::Colours::white.withAlpha(0.16f));
+        g.setFont(ProfilerStyle::Fonts::black(juce::jmin(34.0f, art.getHeight() * 0.42f)));
+        g.drawFittedText(card.importWav ? "WAV" : "PROFIL", art.toNearestInt(), juce::Justification::centred, 1);
+    }
+    g.restoreState();
 
     auto badges = art.reduced(8.0f).removeFromTop(18.0f);
     if (card.spectra) {
@@ -101,6 +140,59 @@ ProfileLibraryView::ProfileLibraryView() {
     _viewport.setScrollBarsShown(false, true);
     _viewport.getHorizontalScrollBar().setColour(juce::ScrollBar::thumbColourId, ProfilerStyle::Colors::accentCyan);
     addAndMakeVisible(_viewport);
+}
+
+void ProfileLibraryView::loadCover(const juce::String& url, std::function<void(juce::Image)> ready) {
+    const auto trimmed = url.trim();
+    if (!remoteCoverUrl(trimmed) || !ready) {
+        return;
+    }
+
+    auto& cache = coverCache();
+    {
+        const juce::ScopedLock guard(cache.lock);
+        const auto found = cache.images.find(trimmed);
+        if (found != cache.images.end()) {
+            auto image = found->second;
+            juce::MessageManager::callAsync([ready, image]() { ready(image); });
+            return;
+        }
+        const auto first = cache.waiting[trimmed].empty();
+        cache.waiting[trimmed].push_back(std::move(ready));
+        if (!first) {
+            return;
+        }
+    }
+
+    std::thread([trimmed]() {
+        juce::MemoryBlock bytes;
+        juce::Image image;
+        const auto request = juce::URL::createWithoutParsing(trimmed);
+        const auto options = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress).withConnectionTimeoutMs(15000);
+        if (auto stream = request.createInputStream(options)) {
+            stream->readIntoMemoryBlock(bytes, 3 * 1024 * 1024);
+        }
+        if (bytes.getSize() > 32) {
+            image = juce::ImageFileFormat::loadFrom(bytes.getData(), bytes.getSize());
+        }
+        std::vector<std::function<void(juce::Image)>> waiters;
+        {
+            auto& cache = coverCache();
+            const juce::ScopedLock guard(cache.lock);
+            if (image.isValid()) {
+                cache.images[trimmed] = image;
+            }
+            waiters.swap(cache.waiting[trimmed]);
+            cache.waiting.erase(trimmed);
+        }
+        juce::MessageManager::callAsync([waiters = std::move(waiters), image]() {
+            for (const auto& waiter : waiters) {
+                if (waiter) {
+                    waiter(image);
+                }
+            }
+        });
+    }).detach();
 }
 
 void ProfileLibraryView::setCards(std::vector<Card> cards) {

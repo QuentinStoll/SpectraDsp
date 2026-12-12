@@ -23,6 +23,7 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
         juce::String author;
         juce::String summary;
         juce::String badge;
+        juce::String coverUrl;
         Kind kind = Kind::Amp;
         int conditionProfile = 0;
         float conditionAmount = 0.0f;
@@ -36,6 +37,7 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
         juce::String author;
         juce::String summary;
         juce::String badge;
+        juce::String coverUrl;
         Kind kind = Kind::Amp;
         int conditionProfile = 0;
         float conditionAmount = 0.0f;

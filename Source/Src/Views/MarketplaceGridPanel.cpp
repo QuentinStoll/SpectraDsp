@@ -29,6 +29,21 @@ class MarketplaceGridPanel::Card : public juce::Component {
         _card.title = entry.item.title.isNotEmpty() ? entry.item.title : "Profile";
         _card.author = entry.item.authorName;
         _card.badge = Marketplace::badgeFor(entry.item);
+        if (_card.coverUrl != entry.item.coverUrl) {
+            _card.coverUrl = entry.item.coverUrl;
+            _card.image = {};
+            if (_card.coverUrl.isNotEmpty()) {
+                juce::Component::SafePointer<Card> safe(this);
+                const auto url = _card.coverUrl;
+                ProfileLibraryView::loadCover(url, [safe, url](juce::Image image) {
+                    if (safe == nullptr || safe->_card.coverUrl != url || !image.isValid()) {
+                        return;
+                    }
+                    safe->_card.image = std::move(image);
+                    safe->repaint();
+                });
+            }
+        }
         _downloaded = entry.downloaded;
         _button.setButtonText(_downloaded ? "Downloaded" : "Download");
         _button.setTheme(_downloaded ? ProfilerStyle::Theme::Dark : ProfilerStyle::Theme::Orange);
