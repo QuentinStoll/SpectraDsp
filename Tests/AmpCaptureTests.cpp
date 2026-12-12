@@ -53,6 +53,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testFindsLatency();
         });
 
+        runCase("amp capture keeps the click when a later burst is louder", [this] {
+            testClickIgnoresLaterBurst();
+        });
+
         runCase("amp capture rejects a silent return", [this] {
             testSilentReturn();
         });
@@ -91,6 +95,22 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expectEquals(analysis.blipLatency[1], 777);
         expect(!analysis.clipped, "A half-scale return should not clip.");
         expect(!analysis.replicateChecked, "The round trip test is too short for the replicate check.");
+    }
+
+    void testClickIgnoresLaterBurst() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 777);
+        const auto burstAt = static_cast<std::size_t>(AmpCapture::kBlips[1] + 777 + 4000);
+        for (int sample = 0; sample < 200; ++sample) {
+            const auto index = burstAt + static_cast<std::size_t>(sample);
+            if (index < recorded.size()) {
+                recorded[index] = 1.0f;
+            }
+        }
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A loud chirp after the click should not hide it.");
+        expectEquals(analysis.blipLatency[0], 777);
+        expectEquals(analysis.blipLatency[1], 777);
     }
 
     void testSilentReturn() {
