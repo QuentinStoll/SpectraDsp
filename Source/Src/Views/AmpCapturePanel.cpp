@@ -107,11 +107,19 @@ juce::String cloudRejectReason(const AmpCapture::Analysis& analysis,
     const auto clickGap = std::abs(analysis.blipLatency[0] - analysis.blipLatency[1]);
     if (clickGap >= AmpCapture::kBlipDisagreement) {
         const auto milliseconds = clickGap * 1000.0 / AmpCapture::kSampleRate;
+        const auto peakDb = juce::Decibels::gainToDecibels(analysis.returnPeak, -120.0f);
+        const auto loud = peakDb >= -24.0f && analysis.returnPeak >= analysis.noiseRms * 8.0f;
+        if (!loud) {
+            return "The two clicks disagree by " + juce::String(milliseconds, 1) +
+                   " ms (hiss " + decibels(analysis.noiseRms) +
+                   "). The hiss is as loud as the clicks on the Helix return. " + returnLevelKnob(device) +
+                   " Turn that until the clicks are the loudest peaks. Do not change the " +
+                   juce::String(pedal ? "pedal Drive" : "amp gain") + ".";
+        }
         return "The two clicks disagree by " + juce::String(milliseconds, 1) +
-               " ms (hiss " + decibels(analysis.noiseRms) +
-               "). The hiss is as loud as the clicks on the Helix return. " + returnLevelKnob(device) +
-               " Turn that until the clicks are the loudest peaks. Do not change the " +
-               juce::String(pedal ? "pedal Drive" : "amp gain") + ".";
+               " ms. The return is already loud (peak " + decibels(analysis.returnPeak) + ", hiss " +
+               decibels(analysis.noiseRms) + "), so the level is not the problem. Do not change the " +
+               juce::String(pedal ? "pedal Drive" : "amp gain") + ". Run the test again.";
     }
     if (analysis.clipped) {
         return "The Helix return is clipping the PC (peak " + decibels(analysis.returnPeak) +

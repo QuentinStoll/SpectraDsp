@@ -12,8 +12,9 @@ void setError(juce::String* errorMessage, const juce::String& message) {
     }
 }
 
-// Onset of one click. The threshold is a fraction of that click's own peak, so
-// hiss cannot fire the detector before the click. Returns samples after `blip`.
+// Onset of one click, in samples after `blip`. The threshold only uses the hiss
+// and the samples already seen. A louder chirp after the click must not raise it:
+// a high-gain pedal makes that chirp the window peak and the two clicks then disagree.
 int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     const auto begin = blip - kLookahead;
     const auto count = kLookahead + kLookback;
@@ -27,9 +28,9 @@ int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     if (peak < 1.0e-5f || peak < noisePeak * 3.0f) {
         return -1 - kLookahead;
     }
-    const auto threshold = std::max(noisePeak * 3.0f, peak * 0.2f);
+    const auto floor = std::max(noisePeak * 3.0f, 1.0e-5f);
     for (int offset = 0; offset < count; ++offset) {
-        if (std::abs(recorded[static_cast<std::size_t>(begin + offset)]) >= threshold) {
+        if (std::abs(recorded[static_cast<std::size_t>(begin + offset)]) >= floor) {
             return offset - kLookahead;
         }
     }
