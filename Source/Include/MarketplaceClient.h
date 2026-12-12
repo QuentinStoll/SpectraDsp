@@ -52,6 +52,7 @@ struct LibraryItem {
     juce::String summary;
     juce::String fileUrl;
     juce::String irFileUrl;
+    juce::String coverUrl;
     juce::String kind;
     bool hasIntegratedIr = false;
     bool hasSeparateIr = false;

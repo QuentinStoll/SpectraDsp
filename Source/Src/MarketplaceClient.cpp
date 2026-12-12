@@ -241,6 +241,7 @@ LibraryItem parseItem(const juce::var& item) {
     }
     libraryItem.fileUrl = jsonString(item, "fileUrl");
     libraryItem.irFileUrl = jsonString(item, "irFileUrl");
+    libraryItem.coverUrl = jsonString(item, "coverUrl");
     libraryItem.hasIntegratedIr = jsonBool(item, "hasIntegratedIr", false);
     libraryItem.hasSeparateIr = libraryItem.irFileUrl.isNotEmpty();
     libraryItem.kind = jsonString(item, "kind");

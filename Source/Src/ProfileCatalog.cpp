@@ -16,6 +16,7 @@ const juce::Identifier localId{"local"};
 const juce::Identifier authorId{"author"};
 const juce::Identifier summaryId{"summary"};
 const juce::Identifier badgeId{"badge"};
+const juce::Identifier coverId{"coverUrl"};
 
 juce::String kindToString(ProfileCatalog::Kind kind) {
     return ProfileCatalog::nameOf(kind);
@@ -75,6 +76,7 @@ void ProfileCatalog::syncAccount(const std::vector<Listing>& listings) {
         entry.author = listing.author;
         entry.summary = listing.summary;
         entry.badge = listing.badge;
+        entry.coverUrl = listing.coverUrl;
         entry.conditionProfile = listing.conditionProfile;
         entry.conditionAmount = listing.conditionAmount;
         entry.local = false;
@@ -288,6 +290,7 @@ void ProfileCatalog::loadIndex() {
             entry.author = object->getProperty(authorId).toString();
             entry.summary = object->getProperty(summaryId).toString();
             entry.badge = object->getProperty(badgeId).toString();
+            entry.coverUrl = object->getProperty(coverId).toString();
             if (entry.id.isEmpty()) {
                 continue;
             }
@@ -318,6 +321,7 @@ void ProfileCatalog::saveIndex() const {
         object->setProperty(authorId, entry.author);
         object->setProperty(summaryId, entry.summary);
         object->setProperty(badgeId, entry.badge);
+        object->setProperty(coverId, entry.coverUrl);
         list.add(juce::var(object.release()));
     }
 

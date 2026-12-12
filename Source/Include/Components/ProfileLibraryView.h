@@ -14,6 +14,8 @@ class ProfileLibraryView : public juce::Component {
         juce::String author;
         juce::String summary;
         juce::String badge;
+        juce::String coverUrl;
+        juce::Image image;
         bool spectra = true;
         bool selected = false;
         bool importWav = false;
@@ -22,6 +24,7 @@ class ProfileLibraryView : public juce::Component {
     ProfileLibraryView();
 
     static void paintCard(juce::Graphics& g, juce::Rectangle<float> bounds, const Card& card);
+    static void loadCover(const juce::String& url, std::function<void(juce::Image)> ready);
 
     void setCards(std::vector<Card> cards);
     std::function<void(const juce::String& id)> onCardClicked;

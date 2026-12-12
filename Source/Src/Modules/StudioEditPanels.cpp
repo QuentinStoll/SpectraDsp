@@ -608,6 +608,7 @@ void AmpProfilerPanel::showProfiles() {
         card.author = entry.author;
         card.summary = entry.summary;
         card.badge = entry.badge.isNotEmpty() ? entry.badge : "AMP";
+        card.coverUrl = entry.coverUrl;
         card.selected = entry.id == activeId;
         cards.push_back(std::move(card));
     }
@@ -727,6 +728,7 @@ void CabinetIrPanel::showProfiles() {
         card.author = entry.author;
         card.summary = entry.summary;
         card.badge = entry.badge.isNotEmpty() ? entry.badge : "IR";
+        card.coverUrl = entry.coverUrl;
         card.selected = entry.id == activeId;
         cards.push_back(std::move(card));
     }
@@ -932,6 +934,7 @@ void PedalDrivePanel::showProfiles() {
         card.author = entry.author;
         card.summary = entry.summary;
         card.badge = entry.badge.isNotEmpty() ? entry.badge : "PEDAL";
+        card.coverUrl = entry.coverUrl;
         card.selected = cloneLoaded && entry.id == activeId;
         cards.push_back(std::move(card));
     }

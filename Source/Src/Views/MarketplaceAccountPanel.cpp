@@ -545,7 +545,7 @@ void MarketplaceAccountPanel::downloadPack(int index) {
                         key = decodedKey.getMemoryBlock();
                         conditionProfile = Marketplace::conditionProfileIndex(fresh->conditionProfile);
                         conditionAmount = fresh->conditionAmount;
-                        separateIr = kind == "amp" && fresh->hasSeparateIr && !fresh->hasIntegratedIr;
+                        separateIr = (kind == "amp" || kind == "pedal") && fresh->hasSeparateIr && !fresh->hasIntegratedIr;
                         if (separateIr) {
                             const auto impulse = safeThis->_client.download(fresh->irFileUrl, working.accessToken);
                             if (impulse.status == Marketplace::Status::Success) {
