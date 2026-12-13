@@ -61,6 +61,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testRaggedClickEdge();
         });
 
+        runCase("amp capture ignores a slightly louder sample later in the click", [this] {
+            testClickPlateau();
+        });
+
         runCase("amp capture rejects a silent return", [this] {
             testSilentReturn();
         });
@@ -126,6 +130,19 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         }
         const auto analysis = AmpCapture::analyse(sent, recorded);
         expect(analysis.detected, "A noisy edge before one click should not hide it.");
+        expectEquals(analysis.blipLatency[0], 777);
+        expectEquals(analysis.blipLatency[1], 777);
+    }
+
+    void testClickPlateau() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 777);
+        for (const auto blip : AmpCapture::kBlips) {
+            const auto click = static_cast<std::size_t>(blip + 777);
+            recorded[click + 30] = std::abs(recorded[click]) + 0.05f;
+        }
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A hair louder sample later in the click should not move it.");
         expectEquals(analysis.blipLatency[0], 777);
         expectEquals(analysis.blipLatency[1], 777);
     }
