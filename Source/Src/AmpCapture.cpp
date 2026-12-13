@@ -54,6 +54,22 @@ int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     return -1 - kLookahead;
 }
 
+// Two passes of the same pedal differ by their hiss. The silent gap measures
+// that hiss. While the pedal plays, the hiss can sit a little higher than in
+// the gap. The allowance is that rise, and it stays close to the prediction so
+// a real change still fails when the return is noisy.
+bool residualIsHiss(double gainMatchedEsr, double startEnergy, int overlap, float noiseRms) {
+    if (overlap <= 0 || startEnergy <= 0.0 || !(gainMatchedEsr < 1.0)) {
+        return false;
+    }
+    const auto noisePower = static_cast<double>(noiseRms) * static_cast<double>(noiseRms);
+    const auto predicted = 2.0 * noisePower * static_cast<double>(overlap) / startEnergy;
+    constexpr double kHissMargin = 5.0;
+    constexpr double kExtra = 0.03;
+    const auto allowance = std::min(predicted * kHissMargin, predicted + kExtra);
+    return gainMatchedEsr <= allowance;
+}
+
 }  // namespace
 
 bool loadReamp(const juce::File& file, std::vector<float>& samples, juce::String* errorMessage) {
@@ -210,6 +226,10 @@ Analysis analyse(const std::vector<float>& sent, const std::vector<float>& recor
             if (analysis.alignedEsr >= kReplicateEsrLimit) {
                 analysis.issue = TakeIssue::Changed;
             }
+        }
+        if (analysis.issue == TakeIssue::Changed &&
+            residualIsHiss(analysis.gainMatchedEsr, startEnergy, overlap, analysis.noiseRms)) {
+            analysis.issue = TakeIssue::None;
         }
     }
     return analysis;

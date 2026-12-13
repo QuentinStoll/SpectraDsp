@@ -77,6 +77,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testEndDrift();
         });
 
+        runCase("amp capture accepts a hiss residual and rejects a tone change", [this] {
+            testHissResidual();
+        });
+
         runCase("amp capture records a standalone loopback", [this] {
             testStandaloneLoopback();
         });
@@ -214,6 +218,32 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expect(std::abs(analysis.endDrift - drift) <= 2, "The slip should be measured, got " + juce::String(analysis.endDrift));
         expect(analysis.alignedEsr < AmpCapture::kReplicateEsrLimit,
                "Realigning the end should show the tone did not change, ESR " + juce::String(analysis.alignedEsr));
+    }
+
+    void testHissResidual() {
+        const auto sent = makeReamp(AmpCapture::kStandardFrames);
+        auto recorded = makeReturn(sent, 300);
+        juce::Random random(19);
+        for (auto& sample : recorded) {
+            sample += 0.015f * (random.nextFloat() * 2.0f - 1.0f);
+        }
+        auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.replicateEsr > AmpCapture::kReplicateEsrLimit,
+               "Hiss should miss the fixed 0.01 bar, got " + juce::String(analysis.replicateEsr));
+        expect(analysis.issue == AmpCapture::TakeIssue::None,
+               "A leftover the size of the hiss is still the same pedal.");
+
+        recorded = makeReturn(sent, 300);
+        const auto end = static_cast<std::size_t>(AmpCapture::kStandardFrames - AmpCapture::kValidationFrames + 300);
+        for (int sample = 0; sample < AmpCapture::kValidationFrames; ++sample) {
+            const auto index = end + static_cast<std::size_t>(sample);
+            if (index < recorded.size()) {
+                recorded[index] += 0.2f * std::sin(0.07 * sample);
+            }
+        }
+        analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.issue == AmpCapture::TakeIssue::Changed,
+               "A different waveform at the end is not hiss.");
     }
 
     void testStandaloneLoopback() {
