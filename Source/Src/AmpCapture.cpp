@@ -37,16 +37,19 @@ int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
             continue;
         }
         const auto body = std::min(kClickBody, count - offset);
-        auto peakAt = offset;
         auto peakMag = 0.0f;
         for (int index = 0; index < body; ++index) {
-            const auto magnitude = std::abs(recorded[static_cast<std::size_t>(begin + offset + index)]);
-            if (magnitude > peakMag) {
-                peakMag = magnitude;
-                peakAt = offset + index;
+            peakMag = std::max(peakMag, std::abs(recorded[static_cast<std::size_t>(begin + offset + index)]));
+        }
+        // The first sample of the loud part. The single loudest sample of a
+        // clipped click hops around from one test to the next.
+        const auto mark = peakMag * 0.5f;
+        for (int index = 0; index < body; ++index) {
+            if (std::abs(recorded[static_cast<std::size_t>(begin + offset + index)]) >= mark) {
+                return offset + index - kLookahead;
             }
         }
-        return peakAt - kLookahead;
+        return offset - kLookahead;
     }
     return -1 - kLookahead;
 }

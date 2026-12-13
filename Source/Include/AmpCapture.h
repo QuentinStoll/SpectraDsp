@@ -20,7 +20,9 @@ constexpr int kLookback = 12'000;
 constexpr int kRoundTripFrames = 600'000;
 constexpr int kTailFrames = 24'000;
 constexpr int kBlipDisagreement = 20;
-constexpr int kLatencyDriftLimit = 8;
+// A clean click is stable to a sample. A saturated click's loudest sample wanders
+// by a fraction of a millisecond. A real Helix buffer change is a whole buffer.
+constexpr int kLatencyDriftLimit = 48;
 constexpr double kReplicateEsrLimit = 0.01;
 constexpr float kTrainingPeakDb = -6.0f;
 
