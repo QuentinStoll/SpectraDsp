@@ -747,6 +747,7 @@ void ProfilerAudioProcessorEditor::showRouteMix(int forkId) {
 }
 
 void ProfilerAudioProcessorEditor::showEditPanel(SignalChainStrip::BlockId blockId) {
+    _audioProcessor.setEditingChainSlot(_signalChain.getSelectedChainSlot());
     _routeMixPanel.setVisible(false);
     _inputGatePanel.setVisible(blockId == SignalChainStrip::BlockId::InputGate);
     _ampPanel.setVisible(blockId == SignalChainStrip::BlockId::AmpProfiler);
@@ -758,6 +759,15 @@ void ProfilerAudioProcessorEditor::showEditPanel(SignalChainStrip::BlockId block
     _fxPanel.setVisible(fx);
     if (fx) {
         _fxPanel.setStage(_signalChain.selectedStage(), _signalChain.getSelectedChainSlot());
+    }
+    if (blockId == SignalChainStrip::BlockId::AmpProfiler) {
+        _ampPanel.refreshAssets();
+    } else if (blockId == SignalChainStrip::BlockId::CabinetIr) {
+        _cabinetPanel.refreshAssets();
+    } else if (blockId == SignalChainStrip::BlockId::EqPostFx) {
+        _eqPanel.refreshBypassState();
+    } else if (blockId == SignalChainStrip::BlockId::PedalDrive) {
+        _pedalPanel.refreshBypassState();
     }
 }
 
@@ -782,18 +792,12 @@ void ProfilerAudioProcessorEditor::placeChosenBlock(int slot, SignalChain::Stage
 }
 
 void ProfilerAudioProcessorEditor::updateChainStatus() {
-    const auto ampLoaded = _audioProcessor.isAmpModelLoaded();
-    const auto irLoaded = _audioProcessor.isIRLoaded();
     auto isEnabled = [this](const juce::String& parameterId, float fallback = 1.0f) {
         const auto* value = _audioProcessor._apvts.getRawParameterValue(parameterId);
         return (value != nullptr ? value->load() : fallback) > 0.5f;
     };
     const auto noise = _audioProcessor._apvts.getRawParameterValue("noise");
     const auto gateOn = isEnabled("isGateEnabled") && (noise == nullptr || noise->load() > 0.0f);
-    const auto ampOn = ampLoaded && isEnabled("isAmpEnabled");
-    const auto cabOn = irLoaded && isEnabled("isCabEnabled");
-    const auto eqOn = isEnabled("isEqEnabled");
-    const auto pedalOn = isEnabled("isPedalEnabled");
 
     _signalChain.setBlockLed(SignalChainStrip::BlockId::InputGate, gateOn);
     _signalChain.setBlockLed(SignalChainStrip::BlockId::MasterVolume, true);
@@ -808,16 +812,18 @@ void ProfilerAudioProcessorEditor::updateChainStatus() {
         bool typeOn = true;
         switch (stage) {
             case SignalChain::Stage::Amp:
-                typeOn = ampOn;
+                typeOn = _audioProcessor.isAmpLoadedAt(slot) &&
+                         _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Amp);
                 break;
             case SignalChain::Stage::Cab:
-                typeOn = cabOn;
+                typeOn = _audioProcessor.isIrLoadedAt(slot) &&
+                         _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Cab);
                 break;
             case SignalChain::Stage::Eq:
-                typeOn = eqOn;
+                typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Eq);
                 break;
             case SignalChain::Stage::Pedal:
-                typeOn = pedalOn;
+                typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Pedal);
                 break;
             default:
                 break;
@@ -832,24 +838,26 @@ void ProfilerAudioProcessorEditor::updateChainStatus() {
             if (stage == SignalChain::Stage::Empty) {
                 continue;
             }
+            const auto slot = SignalChain::pathBSlotForIndex(pathBVisual);
             bool typeOn = true;
             switch (stage) {
                 case SignalChain::Stage::Amp:
-                    typeOn = ampOn;
+                    typeOn = _audioProcessor.isAmpLoadedAt(slot) &&
+                             _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Amp);
                     break;
                 case SignalChain::Stage::Cab:
-                    typeOn = cabOn;
+                    typeOn = _audioProcessor.isIrLoadedAt(slot) &&
+                             _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Cab);
                     break;
                 case SignalChain::Stage::Eq:
-                    typeOn = eqOn;
+                    typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Eq);
                     break;
                 case SignalChain::Stage::Pedal:
-                    typeOn = pedalOn;
+                    typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Pedal);
                     break;
                 default:
                     break;
             }
-            const auto slot = SignalChain::pathBSlotForIndex(pathBVisual);
             _signalChain.setSlotLed(slot, typeOn && !_audioProcessor.isChainSlotBypassed(slot));
         }
     }

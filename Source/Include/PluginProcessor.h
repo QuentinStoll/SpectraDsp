@@ -157,6 +157,13 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     void clearChainSlot(int slot);
     void clearAllChainBlocks();
     void swapChainSlots(int fromSlot, int toSlot);
+    // The open editor follows one chain slot. Each pedal, amp, cab and EQ keeps its own model and knobs.
+    void setEditingChainSlot(int chainSlot);
+    bool isAmpLoadedAt(int chainSlot) const noexcept;
+    bool isPedalLoadedAt(int chainSlot) const noexcept;
+    bool isIrLoadedAt(int chainSlot) const noexcept;
+    bool isStageEnabledAt(int chainSlot, SignalChain::Stage stage) const noexcept;
+    int blockOrdinal(SignalChain::Stage stage) const;
     bool isChainSlotBypassed(int chainSlot) const noexcept;
     void setChainSlotBypassed(int chainSlot, bool bypassed);
     void toggleChainSlotBypass(int chainSlot);
@@ -200,8 +207,10 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
 
     Chain _chain;
     static constexpr int kChainCopies = SignalChain::movableSlotCount;
+    static constexpr int kSlotPrograms =
+        SignalChain::ParallelRoute::pathBBase + SignalChain::ParallelRoute::pathBCount;
 
-    std::array<EqChain, kChainCopies> _eqChains{};
+    std::array<EqChain, kSlotPrograms> _eqChains{};
     juce::dsp::Gain<float> _inputTrim;
     juce::dsp::Gain<float> _masterVolume;
     juce::dsp::Gain<float> _outputTrim;
@@ -270,8 +279,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     Fx::FxRack _fx;
     int _reportedLatency = 0;
 
-    std::array<Filter, kChainCopies> _cabLowCuts{};
-    std::array<PedalDrive, kChainCopies> _pedalDrives{};
+    std::array<Filter, kSlotPrograms> _cabLowCuts{};
+    std::array<PedalDrive, kSlotPrograms> _pedalDrives{};
     std::array<AmpCondition, kChainCopies> _ampConditions{};
     std::array<std::vector<float>, kChainCopies> _ampInputScratch{};
     std::array<std::vector<float>, kChainCopies> _ampWetScratch{};
@@ -353,10 +362,16 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     };
 
     void processGateStage(juce::dsp::ProcessContextReplacing<float>& context);
-    void processAmpStage(float* channel, int numSamples, int instance, bool slotEnabled, bool sharedGain, float ampGain);
-    void processCabStage(float* channel, int numSamples, int instance, bool slotEnabled);
-    void processEqStage(float* channel, int numSamples, int instance, bool slotEnabled);
-    void processPedalStage(float* channel, int numSamples, int instance, bool slotEnabled);
+    void processAmpStage(float* channel,
+                         int numSamples,
+                         int instance,
+                         int slot,
+                         bool slotEnabled,
+                         bool sharedGain,
+                         float ampGain);
+    void processCabStage(float* channel, int numSamples, int instance, int slot, bool slotEnabled);
+    void processEqStage(float* channel, int numSamples, int instance, int slot, bool slotEnabled);
+    void processPedalStage(float* channel, int numSamples, int instance, int slot, bool slotEnabled);
     void processBranch(BranchTask& task);
     void processParallel(const SignalChain::Layout& layout,
                          const SignalChain::ParallelRoute& route,
@@ -373,7 +388,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     static void runBranchJob(void* raw);
     void advanceCursor(const SignalChain::Layout& layout, int begin, int end, StageCursor& cursor) const noexcept;
     void noteStage(SignalChain::Stage stage, StageCursor& cursor) const noexcept;
-    int latencyFor(SignalChain::Stage stage, bool slotBypassed, bool includeCab) const;
+    int latencyFor(SignalChain::Stage stage, bool slotBypassed, bool includeCab, int slot) const;
     int latencyRange(const SignalChain::Layout& layout, int begin, int end, bool includeCab) const;
     int latencyPathB(const SignalChain::ParallelRoute& route, bool includeCab) const;
     bool rangeHas(const SignalChain::Layout& layout, int begin, int end, SignalChain::Stage stage) const noexcept;
@@ -405,6 +420,45 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
                          const juce::File& sourceFile,
                          const AmpModelMetadata& metadata);
     bool installAmpPayload(const void* data, size_t size, const juce::File& sourceFile);
+    static juce::String fidelityNoteFromModel(const void* data, size_t size);
+    bool installAmpAtSlot(int slot, const void* data, size_t size, const juce::File& sourceFile);
+    bool loadIrAtSlot(int slot, const void* data, size_t size);
+
+    int firstChainSlot(SignalChain::Stage stage) const;
+    int countChainStage(SignalChain::Stage stage) const;
+    SignalChain::Stage stageAtSlot(int slot) const;
+    int liveSlot(SignalChain::Stage stage) const noexcept;
+    void storeLiveSlot(SignalChain::Stage stage, int slot) noexcept;
+    int implicitSlot(SignalChain::Stage stage) const;
+    bool readsLiveSlot(SignalChain::Stage stage, int slot) const noexcept;
+    bool claimsSharedEngine(SignalChain::Stage stage, int slot) const;
+    int targetSlot(SignalChain::Stage stage) const;
+    void noteSlotReplaced(int slot, SignalChain::Stage previous, SignalChain::Stage next);
+    void diffChainSlots(const SignalChain::Layout& previous, const SignalChain::Layout& next);
+    void diffPathBSlots(const SignalChain::ForkGraph& previous, const SignalChain::ForkGraph& next);
+    void bindSharedOwners();
+    void captureStage(SignalChain::Stage stage, int slot);
+    void pushStage(SignalChain::Stage stage, int slot);
+    void assignParameter(const char* parameterId, float value);
+    void resetPedalKnobs(int slot);
+    void resetAmpKnobs(int slot);
+    void resetEqKnobs(int slot);
+    void resetCabKnobs(int slot);
+    void clearPedalSlot(int slot);
+    void clearAmpSlot(int slot);
+    void clearCabSlot(int slot);
+    void swapSlotPrograms(int fromSlot, int toSlot);
+    void prepareExtraEngine(SpectraAmp& engine, bool pedal);
+    SpectraAmp* pedalEngineFor(int slot) noexcept;
+    const SpectraAmp* pedalEngineFor(int slot) const noexcept;
+    SpectraAmp* ampEngineFor(int slot) noexcept;
+    const SpectraAmp* ampEngineFor(int slot) const noexcept;
+    bool usesSharedAmp(int slot) const noexcept;
+    bool usesSharedCab(int slot) const noexcept;
+    float stageKnob(SignalChain::Stage stage, int slot, const std::atomic<float>* live, const std::atomic<float>& stored) const noexcept;
+    void reloadSlotIrs();
+    juce::String encodeBlockPrograms() const;
+    void readBlockPrograms(const juce::String& encoded);
 
     //==============================================================================
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -421,7 +475,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     bool _irLoaded = false;
     juce::File _currentIRFile;
 
-    std::array<juce::dsp::Convolution, kChainCopies> _cabConvolvers{};
+    std::array<juce::dsp::Convolution, kSlotPrograms> _cabConvolvers{};
 
     //================================= Amp file load ====================================
     bool _ampFileLoaded = false;
@@ -456,4 +510,58 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     std::array<juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>,
                kChainCopies>
         _dcBlockers{};
+
+    // One program per chain slot. The shared engines stay the first block of that type so a
+    // single pedal, amp or cab keeps the path the rest of the plugin already uses.
+    struct SlotAudio {
+        std::atomic<float> pedalDrive{4.0f};
+        std::atomic<float> pedalTone{65.0f};
+        std::atomic<float> pedalLevel{0.0f};
+        std::atomic<float> pedalModel{0.0f};
+        std::atomic<float> pedalOn{1.0f};
+        std::atomic<float> ampOn{1.0f};
+        std::atomic<float> ampGain{0.0f};
+        std::atomic<float> ampMatch{1.0f};
+        std::atomic<float> conditionProfile{0.0f};
+        std::atomic<float> conditionAmount{0.0f};
+        std::atomic<float> eqOn{1.0f};
+        std::atomic<float> eqGain[EqBands::count];
+        std::atomic<float> eqFreq[EqBands::count];
+        std::atomic<float> cabOn{1.0f};
+        std::atomic<float> cabLowCut{80.0f};
+        std::atomic<bool> irLoaded{false};
+        std::atomic<int> ampSkip{0};
+        std::atomic<float> ampIn{1.0f};
+        std::atomic<float> ampOut{1.0f};
+        std::atomic<bool> ampNeural{false};
+
+        SlotAudio() {
+            for (int band = 0; band < EqBands::count; ++band) {
+                eqGain[band].store(EqBands::specs[band].defaultDb, std::memory_order_relaxed);
+                eqFreq[band].store(EqBands::specs[band].defaultHz, std::memory_order_relaxed);
+            }
+        }
+    };
+
+    struct SlotMeta {
+        juce::String pedalId;
+        juce::String pedalNote;
+        juce::String ampId;
+        juce::String ampNote;
+        juce::String irId;
+        juce::MemoryBlock irBytes;
+    };
+
+    std::array<SlotAudio, kSlotPrograms> _slotAudio{};
+    std::array<SlotMeta, kSlotPrograms> _slotMeta{};
+    std::array<std::unique_ptr<SpectraAmp>, kSlotPrograms> _slotPedal{};
+    std::array<std::unique_ptr<SpectraAmp>, kSlotPrograms> _slotAmp{};
+    std::array<std::unique_ptr<RTNeural::Model<float>>, kSlotPrograms> _slotNeural{};
+    std::atomic<int> _livePedal{-1};
+    std::atomic<int> _liveAmp{-1};
+    std::atomic<int> _liveEq{-1};
+    std::atomic<int> _liveCab{-1};
+    std::atomic<int> _pedalOwner{-1};
+    std::atomic<int> _ampOwner{-1};
+    std::atomic<int> _cabOwner{-1};
 };

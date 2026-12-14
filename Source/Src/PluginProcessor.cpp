@@ -397,8 +397,13 @@ void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         convolver.prepare(spec);
     }
     if (_irBytes.getSize() > 0) {
-        loadIrIntoConvolvers(_irBytes.getData(), _irBytes.getSize());
+        const int irSlot = _cabOwner.load(std::memory_order_relaxed) >= 0 ? _cabOwner.load(std::memory_order_relaxed)
+                                                                          : firstChainSlot(SignalChain::Stage::Cab);
+        if (irSlot >= 0) {
+            loadIrAtSlot(irSlot, _irBytes.getData(), _irBytes.getSize());
+        }
     }
+    reloadSlotIrs();
 
     _inputTrim.prepare(spec);
     _inputTrim.setRampDurationSeconds(PARAMETER_RAMP_SECONDS);
@@ -427,13 +432,11 @@ void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     _chain.get<NoiseGate>().setRatio(juce::jmax(1.0f, getParameterValue(_noiseDepthParam, kGateDefaultDepth)));
     _chain.setBypassed<NoiseGate>(getParameterValue(_isGateEnabledParam, 1.0f) <= 0.5f || getParameterValue(_noiseParam, 0.0f) <= 0.0f);
 
-    const bool eqEnabled = getParameterValue(_isEqEnabledParam, 1.0f) > 0.5f;
-
     for (auto& eqChain : _eqChains) {
         eqChain.reset();
         eqChain.prepare(spec);
     }
-    setEqBypassed(!eqEnabled);
+    setEqBypassed(false);
 
     for (int band = 0; band < EqBands::count; ++band) {
         const auto index = static_cast<size_t>(band);
@@ -510,6 +513,16 @@ void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     }
     _spectraAmp.prepare(sampleRate, samplesPerBlock);
     _spectraPedal.prepare(sampleRate, samplesPerBlock);
+    for (auto& engine : _slotPedal) {
+        if (engine != nullptr) {
+            engine->prepare(sampleRate, samplesPerBlock);
+        }
+    }
+    for (auto& engine : _slotAmp) {
+        if (engine != nullptr) {
+            engine->prepare(sampleRate, samplesPerBlock);
+        }
+    }
     startBranchWorker();
     updateReportedLatency();
 
@@ -627,10 +640,7 @@ void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         eqSmoothing = eqSmoothing || _eqGainSmoothed[index].isSmoothing() || _eqFreqSmoothed[index].isSmoothing();
     }
 
-    const bool eqEnabled = getParameterValue(_isEqEnabledParam, 1.0f) > 0.5f;
-    setEqBypassed(!eqEnabled);
-
-    if (eqEnabled && (_eqCoeffsDirty || eqSmoothing)) {
+    if (_eqCoeffsDirty || eqSmoothing) {
         updateEqCoefficients();
         _eqCoeffsDirty = eqSmoothing;
     }
@@ -671,9 +681,7 @@ void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     _fx.setTempo(bpm);
 
     _cabLowCutSmoothed.setTargetValue(getParameterValue(_cabLowCutParam, 80.0f));
-    if (_cabLowCutSmoothed.isSmoothing()) {
-        updateCabLowCutCoefficients();
-    }
+    updateCabLowCutCoefficients();
     ensureAudioScratch(numSamples);
     const auto layout = SignalChain::Layout::fromPacked(_chainLayoutPacked.load(std::memory_order_relaxed));
     const auto graph = getForkGraph();
@@ -792,12 +800,18 @@ void ProfilerAudioProcessor::setParallelRoute(const SignalChain::ParallelRoute& 
         }
     }
     _routeBypass.store(bypass, std::memory_order_relaxed);
+    SignalChain::ForkGraph previousGraph;
     {
         const juce::ScopedLock lock(_forkLock);
+        previousGraph = _forkGraph;
         clean.mix = juce::jlimit(0.0f, 1.0f, route.mix);
         _forkGraph = SignalChain::graphFromRoute(clean);
         SignalChain::pruneEmptyForks(_forkGraph);
     }
+    suspendProcessing(true);
+    diffPathBSlots(previousGraph, getForkGraph());
+    bindSharedOwners();
+    suspendProcessing(false);
     if (getForkGraph().forks.empty()) {
         clean.splitAfter = -1;
         clean.mergeAfter = -1;
@@ -856,6 +870,10 @@ void ProfilerAudioProcessor::setForkGraph(const SignalChain::ForkGraph& graph) {
         _routePathB.store(route.packedPathB(), std::memory_order_relaxed);
         writeRouteState(_apvts.state, route.packedHeader(), route.packedPathB(), bypass);
     }
+    suspendProcessing(true);
+    diffPathBSlots(previous, valid);
+    bindSharedOwners();
+    suspendProcessing(false);
     syncAmpCopies();
 }
 
@@ -892,6 +910,10 @@ void ProfilerAudioProcessor::setChainLayout(const SignalChain::Layout& layout) {
     _chainLayoutPacked.store(packed, std::memory_order_relaxed);
     writeChainLayout(_apvts.state, packed);
     writeChainBypass(_apvts.state, mask);
+    suspendProcessing(true);
+    diffChainSlots(previous, stored);
+    bindSharedOwners();
+    suspendProcessing(false);
     syncAmpCopies();
 }
 
@@ -923,6 +945,7 @@ void ProfilerAudioProcessor::swapChainSlots(int fromSlot, int toSlot) {
     _chainLayoutPacked.store(packed, std::memory_order_relaxed);
     writeChainLayout(_apvts.state, packed);
     writeChainBypass(_apvts.state, mask);
+    swapSlotPrograms(fromSlot, toSlot);
     syncAmpCopies();
 }
 
@@ -1044,47 +1067,26 @@ bool ProfilerAudioProcessor::loadIrIntoConvolvers(const void* data, size_t size)
 }
 
 void ProfilerAudioProcessor::syncAmpCopies(bool force) {
+    juce::ignoreUnused(force);
     {
         const juce::ScopedLock ampLock(_ampModelLock);
-        const auto routeAmps = [&] {
-            int count = 0;
-            const auto route = getParallelRoute();
-            for (const auto stage : route.pathB) {
-                if (stage == SignalChain::Stage::Amp) {
-                    ++count;
-                }
-            }
-            return count;
-        }();
-        const auto extraAmps = juce::jmax(0, getChainLayout().count(SignalChain::Stage::Amp) + routeAmps - 1);
-        if (force || static_cast<int>(_ampCopies.size()) != extraAmps) {
-            _ampCopies.clear();
-            if (extraAmps > 0 && _neuralAmp != nullptr && _ampModelBytes.getSize() > 0) {
-                for (int index = 0; index < extraAmps; ++index) {
-                    auto copy = parseAmpModel(_ampModelBytes.getData(), _ampModelBytes.getSize(), nullptr);
-                    if (copy != nullptr) {
-                        _ampCopies.push_back(std::move(copy));
-                    }
-                }
-            }
-        }
+        _ampCopies.clear();
     }
 
-    int pathBAmps = 0;
-    int pathBPedals = 0;
-    for (const auto& fork : getForkGraph().forks) {
-        for (int index = 0; index < fork.columnCount(); ++index) {
-            const auto stage = fork.laneAt(index);
-            if (stage == SignalChain::Stage::Amp) {
-                ++pathBAmps;
-            } else if (stage == SignalChain::Stage::Pedal) {
-                ++pathBPedals;
-            }
+    // Each block owns its own engine. Extra chain copies of one shared network would make
+    // two amp blocks play the same model.
+    _spectraAmp.setInstanceCount(1);
+    _spectraPedal.setInstanceCount(1);
+    for (auto& engine : _slotPedal) {
+        if (engine != nullptr) {
+            engine->setInstanceCount(1);
         }
     }
-    const auto layout = getChainLayout();
-    _spectraAmp.setInstanceCount(juce::jmax(1, layout.count(SignalChain::Stage::Amp) + pathBAmps));
-    _spectraPedal.setInstanceCount(juce::jmax(1, layout.count(SignalChain::Stage::Pedal) + pathBPedals));
+    for (auto& engine : _slotAmp) {
+        if (engine != nullptr) {
+            engine->setInstanceCount(1);
+        }
+    }
 }
 
 void ProfilerAudioProcessor::resetChainLayout() {
@@ -1112,31 +1114,35 @@ void ProfilerAudioProcessor::processGateStage(juce::dsp::ProcessContextReplacing
 void ProfilerAudioProcessor::processAmpStage(float* channel,
                                              int numSamples,
                                              int instance,
+                                             int slot,
                                              bool slotEnabled,
                                              bool sharedGain,
                                              float ampGain) {
+    juce::ignoreUnused(ampGain);
     if (channel == nullptr || numSamples <= 0) {
         return;
     }
 
+    const bool slotKnown = slot >= 0 && slot < kSlotPrograms;
+    const auto& audio = _slotAudio[static_cast<size_t>(slotKnown ? slot : 0)];
+    const float gainDb = stageKnob(SignalChain::Stage::Amp, slot, _gainParam, audio.ampGain);
     float* channels[] = {channel};
     juce::dsp::AudioBlock<float> block(channels, 1, static_cast<size_t>(numSamples));
     juce::dsp::ProcessContextReplacing<float> context(block);
-    if (sharedGain) {
+    if (sharedGain && readsLiveSlot(SignalChain::Stage::Amp, slot)) {
         _chain.get<Gain>().process(context);
     } else {
-        juce::FloatVectorOperations::multiply(channel, ampGain, numSamples);
+        juce::FloatVectorOperations::multiply(channel, juce::Decibels::decibelsToGain(gainDb), numSamples);
     }
 
     const auto mixIndex = static_cast<size_t>(juce::jlimit(0, kChainCopies - 1, instance));
     auto& wetMix = _ampWetMix[mixIndex];
-    _spectraAmp.setLevelMatch(getParameterValue(_ampLevelMatchParam, 1.0f) > 0.5f);
-    const bool ampEnabled = slotEnabled && getParameterValue(_isAmpEnabledParam, 1.0f) > 0.5f;
+    const bool ampEnabled = slotEnabled && stageKnob(SignalChain::Stage::Amp, slot, _isAmpEnabledParam, audio.ampOn) > 0.5f;
     wetMix.setTargetValue(ampEnabled ? 1.0f : 0.0f);
 
     auto& condition = _ampConditions[mixIndex];
-    condition.set(static_cast<int>(std::lround(getParameterValue(_conditionProfileParam, 0.0f))),
-                  getParameterValue(_conditionAmountParam, 0.0f) * 0.01f);
+    condition.set(static_cast<int>(std::lround(stageKnob(SignalChain::Stage::Amp, slot, _conditionProfileParam, audio.conditionProfile))),
+                  stageKnob(SignalChain::Stage::Amp, slot, _conditionAmountParam, audio.conditionAmount) * 0.01f);
     auto& driven = _ampInputScratch[mixIndex];
     auto& wetBuffer = _ampWetScratch[mixIndex];
     if (static_cast<int>(driven.size()) < numSamples || static_cast<int>(wetBuffer.size()) < numSamples) {
@@ -1158,10 +1164,12 @@ void ProfilerAudioProcessor::processAmpStage(float* channel,
         }
     };
 
-    if (_spectraAmp.isLoaded()) {
+    SpectraAmp* spectra = ampEngineFor(slot);
+    if (spectra != nullptr && spectra->isLoaded()) {
+        spectra->setLevelMatch(stageKnob(SignalChain::Stage::Amp, slot, _ampLevelMatchParam, audio.ampMatch) > 0.5f);
         juce::FloatVectorOperations::copy(driven.data(), channel, numSamples);
         condition.processPre(driven.data(), numSamples);
-        if (_spectraAmp.render(instance, driven.data(), wetBuffer.data(), numSamples)) {
+        if (spectra->render(0, driven.data(), wetBuffer.data(), numSamples)) {
             mixConditioned();
         } else {
             wetMix.skip(numSamples);
@@ -1171,20 +1179,22 @@ void ProfilerAudioProcessor::processAmpStage(float* channel,
     }
 
     {
+        const bool sharedAmp = usesSharedAmp(slot);
         const juce::ScopedLock ampLock(_ampModelLock);
-        auto* model = _neuralAmp.get();
-        if (instance > 0) {
-            const auto copyIndex = static_cast<size_t>(instance - 1);
-            if (copyIndex < _ampCopies.size() && _ampCopies[copyIndex] != nullptr) {
-                model = _ampCopies[copyIndex].get();
-            }
+        auto* model = sharedAmp ? _neuralAmp.get() : nullptr;
+        auto inputSkip = _ampInputSkip;
+        auto inputGain = _ampInputGain;
+        auto outputGain = _ampOutputGain;
+        bool neuralLoaded = sharedAmp && _ampLoaded && model != nullptr;
+        if (!sharedAmp && slotKnown && _slotAudio[static_cast<size_t>(slot)].ampNeural.load(std::memory_order_acquire)) {
+            model = _slotNeural[static_cast<size_t>(slot)].get();
+            inputSkip = _slotAudio[static_cast<size_t>(slot)].ampSkip.load(std::memory_order_relaxed);
+            inputGain = _slotAudio[static_cast<size_t>(slot)].ampIn.load(std::memory_order_relaxed);
+            outputGain = _slotAudio[static_cast<size_t>(slot)].ampOut.load(std::memory_order_relaxed);
+            neuralLoaded = model != nullptr;
         }
 
-        if (_ampLoaded && model != nullptr) {
-            const auto inputSkip = _ampInputSkip;
-            const auto inputGain = _ampInputGain;
-            const auto outputGain = _ampOutputGain;
-
+        if (neuralLoaded && model != nullptr) {
             // Keep the recurrent state tracking the input while the block is bypassed.
             // Freezing it makes the amp take seconds to recover when it is switched back on.
             for (int i = 0; i < numSamples; ++i) {
@@ -1218,50 +1228,60 @@ void ProfilerAudioProcessor::processAmpStage(float* channel,
     _dcBlockers[mixIndex].process(context);
 }
 
-void ProfilerAudioProcessor::processCabStage(float* channel, int numSamples, int instance, bool slotEnabled) {
-    const bool cabEnabled = slotEnabled && getParameterValue(_isCabEnabledParam, 1.0f) > 0.5f;
-    if (channel == nullptr || numSamples <= 0 || !_irLoaded || !cabEnabled) {
+void ProfilerAudioProcessor::processCabStage(float* channel, int numSamples, int instance, int slot, bool slotEnabled) {
+    juce::ignoreUnused(instance);
+    const bool slotKnown = slot >= 0 && slot < kSlotPrograms;
+    const auto& audio = _slotAudio[static_cast<size_t>(slotKnown ? slot : 0)];
+    const bool cabEnabled = slotEnabled && stageKnob(SignalChain::Stage::Cab, slot, _isCabEnabledParam, audio.cabOn) > 0.5f;
+    if (channel == nullptr || numSamples <= 0 || !slotKnown || !isIrLoadedAt(slot) || !cabEnabled) {
         return;
     }
 
     float* channels[] = {channel};
     juce::dsp::AudioBlock<float> block(channels, 1, static_cast<size_t>(numSamples));
     juce::dsp::ProcessContextReplacing<float> context(block);
-    const auto index = static_cast<size_t>(juce::jlimit(0, kChainCopies - 1, instance));
-    _cabConvolvers[index].process(context);
-    _cabLowCuts[index].process(context);
+    _cabConvolvers[static_cast<size_t>(slot)].process(context);
+    _cabLowCuts[static_cast<size_t>(slot)].process(context);
 }
 
-void ProfilerAudioProcessor::processEqStage(float* channel, int numSamples, int instance, bool slotEnabled) {
-    if (channel == nullptr || numSamples <= 0 || !slotEnabled) {
+void ProfilerAudioProcessor::processEqStage(float* channel, int numSamples, int instance, int slot, bool slotEnabled) {
+    juce::ignoreUnused(instance);
+    if (channel == nullptr || numSamples <= 0 || !slotEnabled || slot < 0 || slot >= kSlotPrograms) {
+        return;
+    }
+    if (stageKnob(SignalChain::Stage::Eq, slot, _isEqEnabledParam, _slotAudio[static_cast<size_t>(slot)].eqOn) <= 0.5f) {
         return;
     }
     float* channels[] = {channel};
     juce::dsp::AudioBlock<float> block(channels, 1, static_cast<size_t>(numSamples));
     juce::dsp::ProcessContextReplacing<float> context(block);
-    _eqChains[static_cast<size_t>(juce::jlimit(0, kChainCopies - 1, instance))].process(context);
+    _eqChains[static_cast<size_t>(slot)].process(context);
 }
 
 void ProfilerAudioProcessor::processPedalStage(float* channel,
                                                int numSamples,
                                                int instance,
+                                               int slot,
                                                bool slotEnabled) {
-    if (channel == nullptr || numSamples <= 0 || !slotEnabled || getParameterValue(_isPedalEnabledParam, 1.0f) <= 0.5f) {
+    const bool slotKnown = slot >= 0 && slot < kSlotPrograms;
+    const auto& audio = _slotAudio[static_cast<size_t>(slotKnown ? slot : 0)];
+    if (channel == nullptr || numSamples <= 0 || !slotEnabled ||
+        stageKnob(SignalChain::Stage::Pedal, slot, _isPedalEnabledParam, audio.pedalOn) <= 0.5f) {
         return;
     }
 
     const auto index = static_cast<size_t>(juce::jlimit(0, kChainCopies - 1, instance));
-    if (_spectraPedal.isLoaded()) {
+    if (auto* engine = pedalEngineFor(slot); engine != nullptr && engine->isLoaded()) {
         auto& input = _pedalInputScratch[index];
         auto& wet = _pedalWetScratch[index];
         if (static_cast<int>(input.size()) < numSamples || static_cast<int>(wet.size()) < numSamples) {
             return;
         }
         juce::FloatVectorOperations::copy(input.data(), channel, numSamples);
-        if (!_spectraPedal.render(instance, input.data(), wet.data(), numSamples)) {
+        if (!engine->render(0, input.data(), wet.data(), numSamples)) {
             return;
         }
-        const auto level = juce::Decibels::decibelsToGain(getParameterValue(_pedalLevelParam, 0.0f));
+        const auto level = juce::Decibels::decibelsToGain(stageKnob(SignalChain::Stage::Pedal, slot, _pedalLevelParam, audio.pedalLevel));
         for (int i = 0; i < numSamples; ++i) {
             const float sample = wet[static_cast<size_t>(i)];
             if (std::isfinite(sample)) {
@@ -1271,13 +1291,14 @@ void ProfilerAudioProcessor::processPedalStage(float* channel,
         return;
     }
 
-    const auto model = (int)std::lround(getParameterValue(_pedalModelParam, 0.0f));
-    _pedalDrives[index].process(channel,
-                                numSamples,
-                                model,
-                                getParameterValue(_pedalDriveParam, 4.0f),
-                                getParameterValue(_pedalToneParam, 65.0f),
-                                getParameterValue(_pedalLevelParam, 0.0f));
+    const auto driveIndex = static_cast<size_t>(juce::jlimit(0, kSlotPrograms - 1, slotKnown ? slot : 0));
+    const auto model = (int)std::lround(stageKnob(SignalChain::Stage::Pedal, slot, _pedalModelParam, audio.pedalModel));
+    _pedalDrives[driveIndex].process(channel,
+                                     numSamples,
+                                     model,
+                                     stageKnob(SignalChain::Stage::Pedal, slot, _pedalDriveParam, audio.pedalDrive),
+                                     stageKnob(SignalChain::Stage::Pedal, slot, _pedalToneParam, audio.pedalTone),
+                                     stageKnob(SignalChain::Stage::Pedal, slot, _pedalLevelParam, audio.pedalLevel));
 }
 
 void ProfilerAudioProcessor::noteStage(SignalChain::Stage stage, StageCursor& cursor) const noexcept {
@@ -1315,20 +1336,26 @@ void ProfilerAudioProcessor::advanceCursor(const SignalChain::Layout& layout,
     }
 }
 
-int ProfilerAudioProcessor::latencyFor(SignalChain::Stage stage, bool slotBypassed, bool includeCab) const {
+int ProfilerAudioProcessor::latencyFor(SignalChain::Stage stage, bool slotBypassed, bool includeCab, int slot) const {
     if (slotBypassed || stage == SignalChain::Stage::Empty) {
         return 0;
     }
     int latency = _fx.latencySamplesFor(stage);
-    if (stage == SignalChain::Stage::Amp && _spectraAmp.isLoaded()) {
-        latency += _spectraAmp.latencySamples();
+    if (stage == SignalChain::Stage::Amp) {
+        if (const auto* engine = ampEngineFor(slot); engine != nullptr && engine->isLoaded()) {
+            latency += engine->latencySamples();
+        }
     }
-    if (stage == SignalChain::Stage::Pedal && getParameterValue(_isPedalEnabledParam, 1.0f) > 0.5f) {
-        latency += _spectraPedal.isLoaded() ? _spectraPedal.latencySamples() : _pedalDrives[0].latencySamples();
+    if (stage == SignalChain::Stage::Pedal && isStageEnabledAt(slot, SignalChain::Stage::Pedal)) {
+        if (const auto* engine = pedalEngineFor(slot); engine != nullptr && engine->isLoaded()) {
+            latency += engine->latencySamples();
+        } else if (slot >= 0 && slot < kSlotPrograms) {
+            latency += _pedalDrives[static_cast<size_t>(slot)].latencySamples();
+        }
     }
-    if (includeCab && stage == SignalChain::Stage::Cab && _irLoaded &&
-        getParameterValue(_isCabEnabledParam, 1.0f) > 0.5f) {
-        latency += _cabConvolvers[0].getLatency();
+    if (includeCab && stage == SignalChain::Stage::Cab && isIrLoadedAt(slot) &&
+        isStageEnabledAt(slot, SignalChain::Stage::Cab) && slot >= 0 && slot < kSlotPrograms) {
+        latency += _cabConvolvers[static_cast<size_t>(slot)].getLatency();
     }
     return latency;
 }
@@ -1340,7 +1367,7 @@ int ProfilerAudioProcessor::latencyRange(const SignalChain::Layout& layout,
     int latency = 0;
     for (int index = begin; index < end; ++index) {
         const auto slot = SignalChain::chainSlotForMovableIndex(index);
-        latency += latencyFor(layout.atSlot(slot), isChainSlotBypassed(slot), includeCab);
+        latency += latencyFor(layout.atSlot(slot), isChainSlotBypassed(slot), includeCab, slot);
     }
     return latency;
 }
@@ -1348,7 +1375,7 @@ int ProfilerAudioProcessor::latencyRange(const SignalChain::Layout& layout,
 int ProfilerAudioProcessor::latencyPathB(const SignalChain::ParallelRoute& route, bool includeCab) const {
     int latency = 0;
     for (int index = 0; index < SignalChain::ParallelRoute::pathBCount; ++index) {
-        latency += latencyFor(route.pathBAt(index), isPathBBypassed(index), includeCab);
+        latency += latencyFor(route.pathBAt(index), isPathBBypassed(index), includeCab, SignalChain::pathBSlotForIndex(index));
     }
     return latency;
 }
@@ -1378,15 +1405,15 @@ bool ProfilerAudioProcessor::rangeIsHeavy(const SignalChain::Layout& layout, int
     for (int index = begin; index < end; ++index) {
         const auto slot = SignalChain::chainSlotForMovableIndex(index);
         const auto stage = layout.atSlot(slot);
-        if (stage == SignalChain::Stage::Amp && (_spectraAmp.isLoaded() || _ampLoaded)) {
+        if (stage == SignalChain::Stage::Amp && isAmpLoadedAt(slot)) {
             return true;
         }
-        if (stage == SignalChain::Stage::Pedal && !isChainSlotBypassed(slot) && _spectraPedal.isLoaded() &&
-            getParameterValue(_isPedalEnabledParam, 1.0f) > 0.5f) {
+        if (stage == SignalChain::Stage::Pedal && !isChainSlotBypassed(slot) && isPedalLoadedAt(slot) &&
+            isStageEnabledAt(slot, SignalChain::Stage::Pedal)) {
             return true;
         }
-        if (stage == SignalChain::Stage::Cab && !isChainSlotBypassed(slot) && _irLoaded &&
-            getParameterValue(_isCabEnabledParam, 1.0f) > 0.5f) {
+        if (stage == SignalChain::Stage::Cab && !isChainSlotBypassed(slot) && isIrLoadedAt(slot) &&
+            isStageEnabledAt(slot, SignalChain::Stage::Cab)) {
             return true;
         }
     }
@@ -1396,15 +1423,16 @@ bool ProfilerAudioProcessor::rangeIsHeavy(const SignalChain::Layout& layout, int
 bool ProfilerAudioProcessor::pathBIsHeavy(const SignalChain::ParallelRoute& route) const {
     for (int index = 0; index < SignalChain::ParallelRoute::pathBCount; ++index) {
         const auto stage = route.pathBAt(index);
-        if (stage == SignalChain::Stage::Amp && (_spectraAmp.isLoaded() || _ampLoaded)) {
+        const auto slot = SignalChain::pathBSlotForIndex(index);
+        if (stage == SignalChain::Stage::Amp && isAmpLoadedAt(slot)) {
             return true;
         }
-        if (stage == SignalChain::Stage::Pedal && !isPathBBypassed(index) && _spectraPedal.isLoaded() &&
-            getParameterValue(_isPedalEnabledParam, 1.0f) > 0.5f) {
+        if (stage == SignalChain::Stage::Pedal && !isPathBBypassed(index) && isPedalLoadedAt(slot) &&
+            isStageEnabledAt(slot, SignalChain::Stage::Pedal)) {
             return true;
         }
-        if (stage == SignalChain::Stage::Cab && !isPathBBypassed(index) && _irLoaded &&
-            getParameterValue(_isCabEnabledParam, 1.0f) > 0.5f) {
+        if (stage == SignalChain::Stage::Cab && !isPathBBypassed(index) && isIrLoadedAt(slot) &&
+            isStageEnabledAt(slot, SignalChain::Stage::Cab)) {
             return true;
         }
     }
@@ -1515,26 +1543,32 @@ void ProfilerAudioProcessor::processBranch(BranchTask& task) {
         }
     };
 
-    auto runStage = [&](SignalChain::Stage stage, bool slotEnabled) {
+    auto runStage = [&](SignalChain::Stage stage, bool slotEnabled, int slot) {
         switch (stage) {
             case SignalChain::Stage::Cab:
                 foldToMono();
-                processCabStage(task.left, task.numSamples, task.cursor.cab++, slotEnabled);
+                processCabStage(task.left, task.numSamples, task.cursor.cab++, slot, slotEnabled);
                 mirror();
                 break;
             case SignalChain::Stage::Eq:
                 foldToMono();
-                processEqStage(task.left, task.numSamples, task.cursor.eq++, slotEnabled);
+                processEqStage(task.left, task.numSamples, task.cursor.eq++, slot, slotEnabled);
                 mirror();
                 break;
             case SignalChain::Stage::Pedal:
                 foldToMono();
-                processPedalStage(task.left, task.numSamples, task.cursor.pedal++, slotEnabled);
+                processPedalStage(task.left, task.numSamples, task.cursor.pedal++, slot, slotEnabled);
                 mirror();
                 break;
             case SignalChain::Stage::Amp:
                 foldToMono();
-                processAmpStage(task.left, task.numSamples, task.cursor.amp++, slotEnabled, task.sharedGain, task.ampGain);
+                processAmpStage(task.left,
+                                task.numSamples,
+                                task.cursor.amp++,
+                                slot,
+                                slotEnabled,
+                                task.sharedGain,
+                                task.ampGain);
                 mirror();
                 break;
             case SignalChain::Stage::Empty:
@@ -1558,14 +1592,15 @@ void ProfilerAudioProcessor::processBranch(BranchTask& task) {
 
     if (task.pathB) {
         for (int index = 0; index < SignalChain::ParallelRoute::pathBCount; ++index) {
-            runStage(task.route.pathBAt(index), !isPathBBypassed(task.pathBypassOffset + index));
+            const auto slot = SignalChain::pathBSlotForIndex(task.pathBypassOffset + index);
+            runStage(task.route.pathBAt(index), !isPathBBypassed(task.pathBypassOffset + index), slot);
         }
         return;
     }
 
     for (int index = task.begin; index < task.end; ++index) {
         const auto slot = SignalChain::chainSlotForMovableIndex(index);
-        runStage(task.layout.atSlot(slot), !isChainSlotBypassed(slot));
+        runStage(task.layout.atSlot(slot), !isChainSlotBypassed(slot), slot);
     }
 }
 
@@ -1888,35 +1923,47 @@ void ProfilerAudioProcessor::updateEqCoefficients() {
         return juce::Decibels::decibelsToGain(db);
     };
 
-    const auto lowShelf = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(
-        sampleRate, freqFor(_eqFreqSmoothed[0].getCurrentValue()), SHELF_Q, gainFor(_eqGainSmoothed[0].getCurrentValue()));
-    const auto peak1 = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
-        sampleRate, freqFor(_eqFreqSmoothed[1].getCurrentValue()), PEAK_Q, gainFor(_eqGainSmoothed[1].getCurrentValue()));
-    const auto peak2 = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
-        sampleRate, freqFor(_eqFreqSmoothed[2].getCurrentValue()), PEAK_Q, gainFor(_eqGainSmoothed[2].getCurrentValue()));
-    const auto peak3 = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
-        sampleRate, freqFor(_eqFreqSmoothed[3].getCurrentValue()), PEAK_Q, gainFor(_eqGainSmoothed[3].getCurrentValue()));
-    const auto peak4 = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
-        sampleRate, freqFor(_eqFreqSmoothed[4].getCurrentValue()), PEAK_Q, gainFor(_eqGainSmoothed[4].getCurrentValue()));
-    const auto highShelf = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(
-        sampleRate, freqFor(_eqFreqSmoothed[5].getCurrentValue()), SHELF_Q, gainFor(_eqGainSmoothed[5].getCurrentValue()));
-    for (auto& eqChain : _eqChains) {
-        *eqChain.get<LowShelf>().state = lowShelf;
-        *eqChain.get<Peak1>().state = peak1;
-        *eqChain.get<Peak2>().state = peak2;
-        *eqChain.get<Peak3>().state = peak3;
-        *eqChain.get<Peak4>().state = peak4;
-        *eqChain.get<HighShelf>().state = highShelf;
+    for (int slot = 0; slot < kSlotPrograms; ++slot) {
+        const bool live = readsLiveSlot(SignalChain::Stage::Eq, slot);
+        const auto& audio = _slotAudio[static_cast<size_t>(slot)];
+        auto bandGain = [&](int band) {
+            if (live) {
+                return _eqGainSmoothed[static_cast<size_t>(band)].getCurrentValue();
+            }
+            return audio.eqGain[band].load(std::memory_order_relaxed);
+        };
+        auto bandFreq = [&](int band) {
+            if (live) {
+                return _eqFreqSmoothed[static_cast<size_t>(band)].getCurrentValue();
+            }
+            return audio.eqFreq[band].load(std::memory_order_relaxed);
+        };
+        auto& eqChain = _eqChains[static_cast<size_t>(slot)];
+        *eqChain.get<LowShelf>().state = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(
+            sampleRate, freqFor(bandFreq(0)), SHELF_Q, gainFor(bandGain(0)));
+        *eqChain.get<Peak1>().state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
+            sampleRate, freqFor(bandFreq(1)), PEAK_Q, gainFor(bandGain(1)));
+        *eqChain.get<Peak2>().state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
+            sampleRate, freqFor(bandFreq(2)), PEAK_Q, gainFor(bandGain(2)));
+        *eqChain.get<Peak3>().state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
+            sampleRate, freqFor(bandFreq(3)), PEAK_Q, gainFor(bandGain(3)));
+        *eqChain.get<Peak4>().state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
+            sampleRate, freqFor(bandFreq(4)), PEAK_Q, gainFor(bandGain(4)));
+        *eqChain.get<HighShelf>().state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(
+            sampleRate, freqFor(bandFreq(5)), SHELF_Q, gainFor(bandGain(5)));
     }
 }
 
 void ProfilerAudioProcessor::updateCabLowCutCoefficients() {
-    const auto coefficients = juce::dsp::IIR::ArrayCoefficients<float>::makeHighPass(
-        getSampleRate(),
-        juce::jlimit(20.0f, 250.0f, _cabLowCutSmoothed.getCurrentValue()),
-        SHELF_Q);
-    for (auto& lowCut : _cabLowCuts) {
-        *lowCut.state = coefficients;
+    if (!(getSampleRate() > 0.0)) {
+        return;
+    }
+    for (int slot = 0; slot < kSlotPrograms; ++slot) {
+        const auto& audio = _slotAudio[static_cast<size_t>(slot)];
+        const float hz = readsLiveSlot(SignalChain::Stage::Cab, slot) ? _cabLowCutSmoothed.getCurrentValue()
+                                                                      : audio.cabLowCut.load(std::memory_order_relaxed);
+        *_cabLowCuts[static_cast<size_t>(slot)].state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighPass(
+            getSampleRate(), juce::jlimit(20.0f, 250.0f, hz), SHELF_Q);
     }
 }
 
@@ -1945,6 +1992,7 @@ void ProfilerAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
                     _routeHeader.load(std::memory_order_relaxed),
                     _routePathB.load(std::memory_order_relaxed),
                     _routeBypass.load(std::memory_order_relaxed));
+    _apvts.state.setProperty("blockPrograms", encodeBlockPrograms(), nullptr);
     if (auto xml = _apvts.copyState().createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -1953,6 +2001,7 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
         if (xml->hasTagName(_apvts.state.getType())) {
             auto tree = juce::ValueTree::fromXml(*xml);
+            const auto blockPrograms = tree.getProperty("blockPrograms").toString();
             const auto packed = readChainLayout(tree);
             _chainLayoutPacked.store(SignalChain::Layout::fromPacked(packed).packed(), std::memory_order_relaxed);
             _slotBypassMask.store(readChainBypass(tree), std::memory_order_relaxed);
@@ -1961,6 +2010,7 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
             _routeBypass.store(readRouteBypass(tree), std::memory_order_relaxed);
             syncAmpCopies();
             _apvts.replaceState(std::move(tree));
+            readBlockPrograms(blockPrograms);
         }
     }
 }
@@ -2100,16 +2150,24 @@ bool ProfilerAudioProcessor::loadIrFromMemory(const void* data, size_t size) {
         return false;
     }
 
-    _irBytes.replaceAll(data, static_cast<size_t>(size));
-    if (!loadIrIntoConvolvers(_irBytes.getData(), _irBytes.getSize())) {
-        _irBytes.reset();
-        _irLoaded = false;
+    const int slot = targetSlot(SignalChain::Stage::Cab);
+    if (slot < 0) {
+        _irBytes.replaceAll(data, static_cast<size_t>(size));
+        _irLoaded = true;
         _currentIRFile = juce::File{};
+        return true;
+    }
+
+    if (!loadIrAtSlot(slot, data, size)) {
         return false;
     }
 
-    _irLoaded = true;
-    _currentIRFile = juce::File{};
+    if (claimsSharedEngine(SignalChain::Stage::Cab, slot)) {
+        _irBytes.replaceAll(data, static_cast<size_t>(size));
+        _irLoaded = true;
+        _cabOwner.store(slot, std::memory_order_relaxed);
+        _currentIRFile = juce::File{};
+    }
     return true;
 }
 
@@ -2130,7 +2188,12 @@ bool ProfilerAudioProcessor::loadIRFile(const juce::File& file) {
     }
 
     _currentIRFile = file;
-    _activeIrProfileId.clear();
+    const int slot = targetSlot(SignalChain::Stage::Cab);
+    if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Cab, slot)) {
+        _slotMeta[static_cast<size_t>(slot)].irId.clear();
+    } else {
+        _activeIrProfileId.clear();
+    }
     return true;
 }
 
@@ -2146,10 +2209,17 @@ bool ProfilerAudioProcessor::loadProtectedIr(const void* data, size_t size) {
 }
 
 void ProfilerAudioProcessor::unloadIRFile() {
+    const int slot = targetSlot(SignalChain::Stage::Cab);
+    if (slot >= 0) {
+        clearCabSlot(slot);
+        return;
+    }
+
     _irLoaded = false;
     _currentIRFile = juce::File{};
     _activeIrProfileId.clear();
     _irBytes.reset();
+    _cabOwner.store(-1, std::memory_order_relaxed);
     for (auto& convolver : _cabConvolvers) {
         convolver.reset();
     }
@@ -2223,7 +2293,7 @@ bool ProfilerAudioProcessor::publishAmpModel(std::unique_ptr<RTNeural::Model<flo
     return true;
 }
 
-juce::String fidelityNoteFromModel(const void* data, size_t size) {
+juce::String ProfilerAudioProcessor::fidelityNoteFromModel(const void* data, size_t size) {
     if (data == nullptr || size < 2 || size > 32 * 1024 * 1024) {
         return {};
     }
@@ -2265,6 +2335,14 @@ juce::String fidelityNoteFromModel(const void* data, size_t size) {
 }
 
 bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, const juce::File& sourceFile) {
+    const int slot = targetSlot(SignalChain::Stage::Amp);
+    if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Amp, slot)) {
+        return installAmpAtSlot(slot, data, size, sourceFile);
+    }
+    if (slot >= 0) {
+        _ampOwner.store(slot, std::memory_order_relaxed);
+    }
+
     if (data == nullptr || size == 0) {
         _ampFidelity.clear();
         return false;
@@ -2319,10 +2397,18 @@ bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, co
 }
 
 juce::String ProfilerAudioProcessor::ampFidelityNote() const {
+    const int live = _liveAmp.load(std::memory_order_relaxed);
+    if (live >= 0 && live < kSlotPrograms && !claimsSharedEngine(SignalChain::Stage::Amp, live)) {
+        return _slotMeta[static_cast<size_t>(live)].ampNote;
+    }
     return _ampFidelity;
 }
 
 juce::String ProfilerAudioProcessor::pedalFidelityNote() const {
+    const int live = _livePedal.load(std::memory_order_relaxed);
+    if (live >= 0 && live < kSlotPrograms && !claimsSharedEngine(SignalChain::Stage::Pedal, live)) {
+        return _slotMeta[static_cast<size_t>(live)].pedalNote;
+    }
     return _pedalFidelity;
 }
 
@@ -2331,34 +2417,86 @@ bool ProfilerAudioProcessor::loadAmpFromMemory(const void* data, size_t size) {
 }
 
 bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) {
+    const int slot = targetSlot(SignalChain::Stage::Pedal);
+    const bool shared = claimsSharedEngine(SignalChain::Stage::Pedal, slot);
     if (data == nullptr || size == 0) {
-        _pedalFidelity.clear();
+        if (shared) {
+            _pedalFidelity.clear();
+        } else if (slot >= 0) {
+            _slotMeta[static_cast<size_t>(slot)].pedalNote.clear();
+        }
         return false;
     }
-    if (_spectraPedal.load(data, size) != SpectraAmp::LoadStatus::Loaded) {
-        _pedalFidelity.clear();
+
+    SpectraAmp* engine = &_spectraPedal;
+    if (!shared) {
+        if (_slotPedal[static_cast<size_t>(slot)] == nullptr) {
+            _slotPedal[static_cast<size_t>(slot)] = std::make_unique<SpectraAmp>();
+        }
+        engine = _slotPedal[static_cast<size_t>(slot)].get();
+    }
+
+    if (engine->load(data, size) != SpectraAmp::LoadStatus::Loaded) {
+        if (shared) {
+            _pedalFidelity.clear();
+        } else {
+            _slotMeta[static_cast<size_t>(slot)].pedalNote.clear();
+        }
         return false;
     }
-    _pedalFidelity = fidelityNoteFromModel(data, size);
+
+    if (shared && slot >= 0) {
+        _pedalOwner.store(slot, std::memory_order_relaxed);
+    }
+
+    const auto note = fidelityNoteFromModel(data, size);
+    if (shared) {
+        _pedalFidelity = note;
+    } else {
+        _slotMeta[static_cast<size_t>(slot)].pedalNote = note;
+        prepareExtraEngine(*engine, true);
+    }
     syncAmpCopies(true);
     updateReportedLatency();
     return true;
 }
 
 void ProfilerAudioProcessor::unloadPedal() {
+    const int slot = targetSlot(SignalChain::Stage::Pedal);
+    if (slot >= 0) {
+        clearPedalSlot(slot);
+        updateReportedLatency();
+        return;
+    }
+
     _spectraPedal.clear();
     _pedalFidelity.clear();
     _activePedalProfileId.clear();
+    _pedalOwner.store(-1, std::memory_order_relaxed);
     updateReportedLatency();
 }
 
 bool ProfilerAudioProcessor::isPedalModelLoaded() const noexcept {
+    const int live = _livePedal.load(std::memory_order_relaxed);
+    if (live >= 0) {
+        return isPedalLoadedAt(live);
+    }
     return _spectraPedal.isLoaded();
 }
 
 void ProfilerAudioProcessor::setNeuralQuality(SpectraAmp::Quality quality) {
     _spectraAmp.setQuality(quality);
     _spectraPedal.setQuality(quality);
+    for (auto& engine : _slotPedal) {
+        if (engine != nullptr) {
+            engine->setQuality(quality);
+        }
+    }
+    for (auto& engine : _slotAmp) {
+        if (engine != nullptr) {
+            engine->setQuality(quality);
+        }
+    }
 }
 
 SpectraAmp::Quality ProfilerAudioProcessor::getNeuralQuality() const noexcept {
@@ -2746,6 +2884,10 @@ void ProfilerAudioProcessor::unloadAmpFile() {
 }
 
 bool ProfilerAudioProcessor::isIRLoaded() const noexcept {
+    const int live = _liveCab.load(std::memory_order_relaxed);
+    if (live >= 0) {
+        return isIrLoadedAt(live);
+    }
     return _irLoaded;
 }
 
@@ -2755,6 +2897,10 @@ bool ProfilerAudioProcessor::isAmpFileLoaded() const noexcept {
 }
 
 bool ProfilerAudioProcessor::isAmpModelLoaded() const noexcept {
+    const int live = _liveAmp.load(std::memory_order_relaxed);
+    if (live >= 0) {
+        return isAmpLoadedAt(live);
+    }
     if (_spectraAmp.isLoaded()) {
         return true;
     }
@@ -2858,6 +3004,7 @@ Preset ProfilerAudioProcessor::capturePreset(const juce::String& name) const {
     preset.ampProfileId = _activeAmpProfileId;
     preset.irProfileId = _activeIrProfileId;
     preset.pedalProfileId = _activePedalProfileId;
+    preset.blockPrograms = encodeBlockPrograms();
     return preset;
 }
 
@@ -2952,7 +3099,8 @@ bool ProfilerAudioProcessor::presetMatchesCurrentChain(int presetIndex) const {
     if (current.chainLayout != stored->chainLayout || current.chainBypass != stored->chainBypass ||
         current.routeHeader != stored->routeHeader || current.routePathB != stored->routePathB ||
         current.routeBypass != stored->routeBypass || current.ampProfileId != stored->ampProfileId ||
-        current.irProfileId != stored->irProfileId || current.pedalProfileId != stored->pedalProfileId) {
+        current.irProfileId != stored->irProfileId || current.pedalProfileId != stored->pedalProfileId ||
+        current.blockPrograms != stored->blockPrograms) {
         return false;
     }
 
@@ -2982,45 +3130,52 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
 
     const auto snapshot = *preset;
     juce::String profileError;
-
-    if (snapshot.ampProfileId.isNotEmpty()) {
-        if (!loadCatalogProfile(ProfileCatalog::Kind::Amp, snapshot.ampProfileId, &profileError)) {
-            unloadAmpFile();
-            _activeAmpProfileId = snapshot.ampProfileId;
-        }
-    } else {
-        unloadAmpFile();
-        _activeAmpProfileId.clear();
-    }
-
-    if (snapshot.irProfileId.isNotEmpty()) {
-        juce::String irError;
-        if (!loadCatalogProfile(ProfileCatalog::Kind::Ir, snapshot.irProfileId, &irError)) {
-            unloadIRFile();
-            _activeIrProfileId = snapshot.irProfileId;
-            if (profileError.isEmpty()) {
-                profileError = irError;
-            }
-        }
-    } else {
-        unloadIRFile();
-        _activeIrProfileId.clear();
-    }
-
-    if (snapshot.pedalProfileId.isNotEmpty()) {
-        juce::String pedalError;
-        if (!loadCatalogProfile(ProfileCatalog::Kind::Pedal, snapshot.pedalProfileId, &pedalError)) {
-            unloadPedal();
-            _activePedalProfileId = snapshot.pedalProfileId;
-            if (profileError.isEmpty()) {
-                profileError = pedalError;
-            }
-        }
-    } else {
-        unloadPedal();
-    }
-
     applyPresetDocument(snapshot);
+    _livePedal.store(-1, std::memory_order_relaxed);
+    _liveAmp.store(-1, std::memory_order_relaxed);
+    _liveEq.store(-1, std::memory_order_relaxed);
+    _liveCab.store(-1, std::memory_order_relaxed);
+
+    if (snapshot.blockPrograms.isNotEmpty()) {
+        readBlockPrograms(snapshot.blockPrograms);
+    } else {
+        if (snapshot.ampProfileId.isNotEmpty()) {
+            if (!loadCatalogProfile(ProfileCatalog::Kind::Amp, snapshot.ampProfileId, &profileError)) {
+                unloadAmpFile();
+                _activeAmpProfileId = snapshot.ampProfileId;
+            }
+        } else {
+            unloadAmpFile();
+            _activeAmpProfileId.clear();
+        }
+
+        if (snapshot.irProfileId.isNotEmpty()) {
+            juce::String irError;
+            if (!loadCatalogProfile(ProfileCatalog::Kind::Ir, snapshot.irProfileId, &irError)) {
+                unloadIRFile();
+                _activeIrProfileId = snapshot.irProfileId;
+                if (profileError.isEmpty()) {
+                    profileError = irError;
+                }
+            }
+        } else {
+            unloadIRFile();
+            _activeIrProfileId.clear();
+        }
+
+        if (snapshot.pedalProfileId.isNotEmpty()) {
+            juce::String pedalError;
+            if (!loadCatalogProfile(ProfileCatalog::Kind::Pedal, snapshot.pedalProfileId, &pedalError)) {
+                unloadPedal();
+                _activePedalProfileId = snapshot.pedalProfileId;
+                if (profileError.isEmpty()) {
+                    profileError = pedalError;
+                }
+            }
+        } else {
+            unloadPedal();
+        }
+    }
     _presetManager.setCurrentPresetId(snapshot.id);
     if (profileError.isNotEmpty() && errorMessage != nullptr) {
         *errorMessage = profileError;
@@ -3114,28 +3269,55 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
     }
 
     if (kind == ProfileCatalog::Kind::Amp) {
-        _activeAmpProfileId = id;
+        const int slot = targetSlot(SignalChain::Stage::Amp);
+        if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Amp, slot)) {
+            _slotMeta[static_cast<size_t>(slot)].ampId = id;
+        } else {
+            _activeAmpProfileId = id;
+        }
         if (const auto* entry = _profileCatalog.find(id, kind)) {
             setAmpCondition(entry->conditionProfile, entry->conditionAmount);
         }
     } else if (kind == ProfileCatalog::Kind::Pedal) {
-        _activePedalProfileId = id;
+        const int slot = targetSlot(SignalChain::Stage::Pedal);
+        if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Pedal, slot)) {
+            _slotMeta[static_cast<size_t>(slot)].pedalId = id;
+        } else {
+            _activePedalProfileId = id;
+        }
         ensurePedalInChain();
     } else {
-        _activeIrProfileId = id;
+        const int slot = targetSlot(SignalChain::Stage::Cab);
+        if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Cab, slot)) {
+            _slotMeta[static_cast<size_t>(slot)].irId = id;
+        } else {
+            _activeIrProfileId = id;
+        }
     }
     return true;
 }
 
 juce::String ProfilerAudioProcessor::getActiveAmpProfileId() const {
+    const int live = _liveAmp.load(std::memory_order_relaxed);
+    if (live >= 0 && live < kSlotPrograms && !claimsSharedEngine(SignalChain::Stage::Amp, live)) {
+        return _slotMeta[static_cast<size_t>(live)].ampId;
+    }
     return _activeAmpProfileId;
 }
 
 juce::String ProfilerAudioProcessor::getActiveIrProfileId() const {
+    const int live = _liveCab.load(std::memory_order_relaxed);
+    if (live >= 0 && live < kSlotPrograms && !claimsSharedEngine(SignalChain::Stage::Cab, live)) {
+        return _slotMeta[static_cast<size_t>(live)].irId;
+    }
     return _activeIrProfileId;
 }
 
 juce::String ProfilerAudioProcessor::getActivePedalProfileId() const {
+    const int live = _livePedal.load(std::memory_order_relaxed);
+    if (live >= 0 && live < kSlotPrograms && !claimsSharedEngine(SignalChain::Stage::Pedal, live)) {
+        return _slotMeta[static_cast<size_t>(live)].pedalId;
+    }
     return _activePedalProfileId;
 }
 

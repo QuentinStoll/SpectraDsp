@@ -94,6 +94,10 @@ class AudioProcessorUnitTests : public juce::UnitTest {
             testPedalCloneLevel();
         });
 
+        runCase("audio processor chain blocks stay independent", [this] {
+            testChainBlocksStayIndependent();
+        });
+
         runCase("audio processor output limiter", [this] {
             testOutputLimiter();
         });
@@ -442,9 +446,12 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         doubledLayout.place(SignalChain::Stage::Amp, 3);
         doubledAmp.setChainLayout(doubledLayout);
         prepareProcessor(doubledAmp, 44100.0, 256);
+        doubledAmp.setEditingChainSlot(2);
+        setParameterValue(doubledAmp, "gain", 6.0f);
+        doubledAmp.setEditingChainSlot(3);
         setParameterValue(doubledAmp, "gain", 6.0f);
         const auto twoAmpRms = processSineAndMeasureRms(doubledAmp);
-        expect(twoAmpRms > oneAmpRms * 1.5f, "Two amp blocks in series should apply the amp stage twice.");
+        expect(twoAmpRms > oneAmpRms * 1.5f, "Each amp block should apply its own gain.");
 
         ProfilerAudioProcessor reordered;
         reordered.setChainLayout(layout);
@@ -986,9 +993,10 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         amps.setChainSlotBypassed(firstAmp, true);
         const auto noAmps = renderChainRms(amps);
         amps.releaseResources();
-        expect(bothAmps > secondAmpOnly * 1.5f, "Two doubling amps should be louder than one.");
-        expect(secondAmpOnly > noAmps * 1.5f, "Bypassing the first amp should leave the second one running.");
-        expect(firstAmpOnly > noAmps * 1.5f, "Bypassing the second amp should leave the first one running.");
+        expect(secondAmpOnly > noAmps * 1.5f, "The amp that was already loaded should keep its model.");
+        expect(firstAmpOnly < secondAmpOnly * 0.75f, "A second amp block should not copy the loaded model.");
+        expect(std::abs(bothAmps - secondAmpOnly) < secondAmpOnly * 0.4f,
+               "The empty amp should not stack a second copy of the same model.");
 
         ProfilerAudioProcessor tuned;
         SignalChain::Layout tuneLayout;
@@ -1549,6 +1557,70 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         setParameterValue(clone, "pedalLevel", 24.0f);
         expect(std::abs(getParameterValue(clone, "pedalLevel") - 24.0f) < 0.05f, "Pedal level should reach +24 dB.");
         clone.releaseResources();
+    }
+
+    void testChainBlocksStayIndependent() {
+        constexpr double rate = 48000.0;
+        constexpr int blockSize = 256;
+        const char* unity =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})";
+        const char* half =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
+        const auto slotA = SignalChain::chainSlotForMovableIndex(0);
+        const auto slotB = SignalChain::chainSlotForMovableIndex(1);
+
+        SignalChain::Layout layout;
+        clearMovableSlots(layout);
+        layout.place(SignalChain::Stage::Pedal, slotA);
+        layout.place(SignalChain::Stage::Pedal, slotB);
+
+        ProfilerAudioProcessor dry;
+        silenceOtherStages(dry);
+        SignalChain::Layout empty;
+        clearMovableSlots(empty);
+        dry.setChainLayout(empty);
+        prepareProcessor(dry, rate, blockSize);
+        const auto dryRms = renderSineRms(dry, rate, blockSize, 16);
+        dry.releaseResources();
+        expect(dryRms > 0.05f, "Dry path should pass the test tone.");
+
+        ProfilerAudioProcessor clone;
+        silenceOtherStages(clone);
+        clone.setChainLayout(layout);
+        clone.setEditingChainSlot(slotA);
+        expect(clone.loadPedalFromMemory(unity, std::strlen(unity)), "The first pedal should load.");
+        setParameterValue(clone, "isPedalEnabled", 1.0f);
+        setParameterValue(clone, "pedalLevel", 0.0f);
+        clone.setEditingChainSlot(slotB);
+        expect(clone.loadPedalFromMemory(half, std::strlen(half)), "The second pedal should load its own model.");
+        setParameterValue(clone, "isPedalEnabled", 1.0f);
+        setParameterValue(clone, "pedalLevel", 0.0f);
+        expect(clone.isPedalLoadedAt(slotA), "The first pedal should keep its model.");
+        expect(clone.isPedalLoadedAt(slotB), "The second pedal should keep its model.");
+        expect(clone.getActivePedalProfileId().isEmpty(), "A memory load has no catalog id to copy across blocks.");
+        prepareProcessor(clone, rate, blockSize);
+        const auto stacked = renderSineRms(clone, rate, blockSize, 16);
+        clone.releaseResources();
+        expect(std::abs(stacked - dryRms * 0.5f) < dryRms * 0.18f,
+               "Unity then half should halve the dry level, not apply one model twice. dry " + juce::String(dryRms, 4) +
+                   " stacked " + juce::String(stacked, 4));
+
+        SignalChain::Layout eqs;
+        clearMovableSlots(eqs);
+        const auto eqA = SignalChain::chainSlotForMovableIndex(2);
+        const auto eqB = SignalChain::chainSlotForMovableIndex(3);
+        eqs.place(SignalChain::Stage::Eq, eqA);
+        eqs.place(SignalChain::Stage::Eq, eqB);
+        ProfilerAudioProcessor eq;
+        eq.setChainLayout(eqs);
+        eq.setEditingChainSlot(eqA);
+        setParameterValue(eq, "bass", 10.0f);
+        eq.setEditingChainSlot(eqB);
+        setParameterValue(eq, "bass", -8.0f);
+        eq.setEditingChainSlot(eqA);
+        expect(std::abs(getParameterValue(eq, "bass") - 10.0f) < 0.05f, "The first EQ should keep its own bass.");
+        eq.setEditingChainSlot(eqB);
+        expect(std::abs(getParameterValue(eq, "bass") - (-8.0f)) < 0.05f, "The second EQ should keep its own bass.");
     }
 
     void testSpectraNeuralAmp() {

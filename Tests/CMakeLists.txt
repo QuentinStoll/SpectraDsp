@@ -22,6 +22,7 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/Logging.cpp
     ../Source/Src/AmpCapture.cpp
     ../Source/Src/PluginProcessor.cpp
+    ../Source/Src/ChainBlocks.cpp
     ../Source/Src/Fx/FxCatalog.cpp
     ../Source/Src/Fx/PedalDrive.cpp
     ../Source/Src/Fx/FxDsp.cpp
@@ -203,6 +204,7 @@ add_profiler_audio_processor_test(RejectMissingAssetFiles "audio processor rejec
 add_profiler_audio_processor_test(AmpModelResidualAndBypass "audio processor amp model residual and bypass")
 add_profiler_audio_processor_test(SpectraNeuralAmp "audio processor spectra neural amp")
 add_profiler_audio_processor_test(PedalCloneLevel "audio processor pedal clone follows the level knob")
+add_profiler_audio_processor_test(ChainBlocks "audio processor chain blocks stay independent")
 add_profiler_audio_processor_test(AmpLevelMatch "audio processor amp level match")
 add_profiler_audio_processor_test(OutputLimiter "audio processor output limiter")
 add_profiler_audio_processor_test(NamA2Realtime "audio processor nam a2 realtime")

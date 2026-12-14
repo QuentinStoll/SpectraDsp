@@ -22,6 +22,7 @@ const juce::Identifier routeBypassId{"routeBypass"};
 const juce::Identifier ampProfileIdId{"ampProfileId"};
 const juce::Identifier irProfileIdId{"irProfileId"};
 const juce::Identifier pedalProfileIdId{"pedalProfileId"};
+const juce::Identifier blockProgramsId{"blockPrograms"};
 const juce::Identifier currentPresetIdId{"currentPresetId"};
 
 const juce::String presetFormat{"spectrapreset"};
@@ -268,6 +269,7 @@ bool PresetManager::writePreset(const Preset& preset, juce::String* errorMessage
     root->setProperty(ampProfileIdId, preset.ampProfileId);
     root->setProperty(irProfileIdId, preset.irProfileId);
     root->setProperty(pedalProfileIdId, preset.pedalProfileId);
+    root->setProperty(blockProgramsId, preset.blockPrograms);
 
     auto parameters = std::make_unique<juce::DynamicObject>();
     for (int index = 0; index < preset.parameters.size(); ++index) {
@@ -320,6 +322,7 @@ std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::St
     preset.ampProfileId = root->getProperty(ampProfileIdId).toString();
     preset.irProfileId = root->getProperty(irProfileIdId).toString();
     preset.pedalProfileId = root->getProperty(pedalProfileIdId).toString();
+    preset.blockPrograms = root->getProperty(blockProgramsId).toString();
 
     const auto parameters = root->getProperty(parametersId);
     if (auto* object = parameters.getDynamicObject()) {
