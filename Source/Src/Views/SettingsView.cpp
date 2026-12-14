@@ -133,13 +133,13 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
     };
     addAndMakeVisible(_hardwareInfoMenu);
 
-    _neuralQualityLabel.setText("Neural quality", juce::dontSendNotification);
+    _neuralQualityLabel.setText("Réseau", juce::dontSendNotification);
     _neuralQualityLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     addAndMakeVisible(_neuralQualityLabel);
 
     _neuralQualityMenu.addItem("Auto", static_cast<int>(SpectraAmp::Quality::Auto));
-    _neuralQualityMenu.addItem("Full", static_cast<int>(SpectraAmp::Quality::Full));
-    _neuralQualityMenu.addItem("Light", static_cast<int>(SpectraAmp::Quality::Light));
+    _neuralQualityMenu.addItem("Lourd", static_cast<int>(SpectraAmp::Quality::Full));
+    _neuralQualityMenu.addItem("Léger", static_cast<int>(SpectraAmp::Quality::Light));
     _neuralQualityMenu.setSelectedId(UiSettings::loadNeuralQualitySetting(),
                                      juce::dontSendNotification);
     _neuralQualityMenu.onChange = [this]() {
