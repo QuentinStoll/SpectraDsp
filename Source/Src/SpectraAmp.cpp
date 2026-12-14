@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <random>
 #include <string>
 #include <thread>
 #include <utility>
@@ -19,6 +20,11 @@ constexpr std::size_t kMaxModelBytes = 32u * 1024u * 1024u;
 constexpr double kReferenceDbu = 12.0;
 // NAM's "Normalized" output mode: every model with a stored loudness plays at -18 dB.
 constexpr double kTargetLoudnessDb = -18.0;
+// Keep the heavy network only when one instance stays under this share of a core.
+constexpr double kRealtimeBudget = 0.25;
+constexpr int kProbeFrames = 512;
+constexpr int kProbeRuns = 8;
+constexpr auto kProbeDeadline = std::chrono::milliseconds(100);
 
 float loudnessGain(bool hasLoudness, double loudnessDb, bool calibrated) {
     if (!hasLoudness || calibrated || !std::isfinite(loudnessDb)) {
@@ -48,6 +54,30 @@ float calibrationGain(bool present, double levelDbu, bool output) {
         return 1.0f;
     }
     return std::clamp(gain, 1.0e-2f, 1.0e2f);
+}
+
+double measureRealtimeShare(SpectraNeuralModel& model, double rate, int maxBlock) {
+    const int frames = std::min(kProbeFrames, std::max(1, maxBlock));
+    std::vector<float> input(static_cast<std::size_t>(frames));
+    std::vector<float> output(static_cast<std::size_t>(frames));
+    std::mt19937 rng(0xC0FFEEu);
+    std::uniform_real_distribution<float> noise(-1.0e-3f, 1.0e-3f);
+    for (float& sample : input) {
+        sample = noise(rng);
+    }
+
+    model.reset(rate, maxBlock);
+    model.process(input.data(), output.data(), frames);
+    model.process(input.data(), output.data(), frames);
+
+    const auto started = std::chrono::steady_clock::now();
+    model.process(input.data(), output.data(), frames);
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    const double audio = static_cast<double>(frames) / rate;
+    if (!(audio > 0.0) || !(elapsed >= 0.0)) {
+        return 1.0;
+    }
+    return elapsed / audio;
 }
 }  // namespace
 
@@ -87,6 +117,7 @@ SpectraAmp::LoadStatus SpectraAmp::load(const void* data, std::size_t size) {
 
     std::string text(static_cast<const char*>(data), size);
     _source = std::move(text);
+    _sizeCache.valid = false;
     std::unique_ptr<SpectraNeuralModel> probed;
     const auto status = SpectraNeuralModel::load(_source, probed);
     probed.reset();
@@ -116,6 +147,7 @@ SpectraAmp::LoadStatus SpectraAmp::load(const void* data, std::size_t size) {
 
 void SpectraAmp::clear() {
     _source.clear();
+    _sizeCache.valid = false;
     _active.store(-1, std::memory_order_release);
     _latency.store(0, std::memory_order_relaxed);
 
@@ -159,6 +191,30 @@ void SpectraAmp::setInstanceCount(int count) {
         return;
     }
 
+    _sizeCache.valid = false;
+    auto engine = build(count);
+    if (engine != nullptr) {
+        publish(std::move(engine));
+    }
+}
+
+void SpectraAmp::setQuality(Quality quality) {
+    if (quality != Quality::Auto && quality != Quality::Full && quality != Quality::Light) {
+        quality = Quality::Auto;
+    }
+    if (_quality == quality) {
+        return;
+    }
+    _quality = quality;
+    _sizeCache.valid = false;
+    if (_source.empty()) {
+        return;
+    }
+
+    const int slot = _active.load(std::memory_order_acquire);
+    const int count = (slot >= 0 && _owned[slot] != nullptr)
+                          ? std::max(1, static_cast<int>(_owned[slot]->instances.size()))
+                          : 1;
     auto engine = build(count);
     if (engine != nullptr) {
         publish(std::move(engine));
@@ -227,6 +283,59 @@ std::unique_ptr<SpectraAmp::Engine> SpectraAmp::build(int instanceCount) const {
     return engine;
 }
 
+int SpectraAmp::chooseSize(SpectraNeuralModel& model, double resetRate, int modelBlock, int instanceCount) const {
+    const int sizes = model.sizeCount();
+    if (sizes <= 1) {
+        return 0;
+    }
+
+    if (_quality == Quality::Light) {
+        return 0;
+    }
+    if (_quality == Quality::Full) {
+        return sizes - 1;
+    }
+
+    if (_sizeCache.valid && _sizeCache.quality == _quality && _sizeCache.resetRate == resetRate &&
+        _sizeCache.modelBlock == modelBlock && _sizeCache.instanceCount == instanceCount) {
+        return std::clamp(_sizeCache.size, 0, sizes - 1);
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + kProbeDeadline;
+    int chosen = 0;
+    for (int size = sizes - 1; size >= 0; --size) {
+        model.selectSize(size);
+        double bestShare = 1.0e9;
+        bool accepted = false;
+        for (int run = 0; run < kProbeRuns; ++run) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                break;
+            }
+            bestShare = std::min(bestShare, measureRealtimeShare(model, resetRate, modelBlock));
+            if (bestShare * static_cast<double>(instanceCount) <= kRealtimeBudget) {
+                accepted = true;
+                break;
+            }
+        }
+        if (accepted) {
+            chosen = size;
+            break;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            chosen = 0;
+            break;
+        }
+    }
+
+    _sizeCache.valid = true;
+    _sizeCache.quality = _quality;
+    _sizeCache.resetRate = resetRate;
+    _sizeCache.modelBlock = modelBlock;
+    _sizeCache.instanceCount = instanceCount;
+    _sizeCache.size = chosen;
+    return chosen;
+}
+
 void SpectraAmp::configure(Engine& engine) const {
     engine.hostRate = _hostRate;
     engine.maxHostBlock = std::max(1, _maxBlock);
@@ -244,6 +353,10 @@ void SpectraAmp::configure(Engine& engine) const {
     }
 
     const double resetRate = engine.resample ? engine.modelRate : _hostRate;
+    const int instanceCount = std::max(1, static_cast<int>(engine.instances.size()));
+    int selectedSize = 0;
+    bool sized = false;
+
     for (auto& instance : engine.instances) {
         if (instance.model == nullptr) {
             instance.ready = false;
@@ -260,6 +373,11 @@ void SpectraAmp::configure(Engine& engine) const {
             engine.modelBlock = std::max(engine.modelBlock, instance.adapter.maxCallbackFrames());
             engine.latency = instance.adapter.latencySamples();
         }
+        if (!sized) {
+            selectedSize = chooseSize(*instance.model, resetRate, engine.modelBlock, instanceCount);
+            sized = true;
+        }
+        instance.model->selectSize(selectedSize);
         instance.model->reset(resetRate, engine.modelBlock);
         instance.hostIn.assign(static_cast<std::size_t>(engine.maxHostBlock), 0.0f);
         instance.modelScratch.assign(static_cast<std::size_t>(engine.modelBlock), 0.0f);

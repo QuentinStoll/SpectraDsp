@@ -62,9 +62,13 @@ class UiSettingsUnitTests : public juce::UnitTest {
         expectEquals(UiSettings::loadBackgroundColourPreset(), 1);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 1);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 1);
         expectEquals(UiSettings::normaliseBackgroundColourPreset(3), 3);
         expectEquals(UiSettings::normaliseBackgroundColourPreset(0), 1);
         expectEquals(UiSettings::normaliseBackgroundColourPreset(6), 1);
+        expectEquals(UiSettings::normaliseNeuralQualitySetting(2), 2);
+        expectEquals(UiSettings::normaliseNeuralQualitySetting(0), 1);
+        expectEquals(UiSettings::normaliseNeuralQualitySetting(4), 1);
     }
 
     void testPersistence() {
@@ -74,18 +78,22 @@ class UiSettingsUnitTests : public juce::UnitTest {
         UiSettings::saveBackgroundColourPreset(4);
         UiSettings::saveTroubleshootingSetting(2);
         UiSettings::saveHardwareInfoSetting(2);
+        UiSettings::saveNeuralQualitySetting(3);
 
         expectEquals(UiSettings::loadBackgroundColourPreset(), 4);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 2);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 2);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 3);
 
         UiSettings::saveBackgroundColourPreset(99);
         UiSettings::saveTroubleshootingSetting(99);
         UiSettings::saveHardwareInfoSetting(99);
+        UiSettings::saveNeuralQualitySetting(99);
 
         expectEquals(UiSettings::loadBackgroundColourPreset(), 1);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 1);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 1);
     }
 
     void testInvalidJson() {
@@ -95,6 +103,7 @@ class UiSettingsUnitTests : public juce::UnitTest {
         expectEquals(UiSettings::loadBackgroundColourPreset(), 1);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 1);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 1);
     }
 };
 

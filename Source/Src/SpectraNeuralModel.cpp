@@ -3,8 +3,10 @@
 #include <NAM/get_dsp.h>
 #include <NAM/slimmable.h>
 
+#include <algorithm>
 #include <exception>
 #include <utility>
+#include <vector>
 
 struct SpectraNeuralModel::Impl {
     std::unique_ptr<nam::DSP> model;
@@ -41,9 +43,8 @@ SpectraNeuralModel::LoadStatus SpectraNeuralModel::load(const std::string& json,
             return LoadStatus::Invalid;
         }
 
-        // NAM's Slim control defaults to 0, so a container starts on its smallest
-        // network. The core otherwise keeps the last submodel, which is the heavy
-        // one and misses the realtime block.
+        // Start on the lightest network. SpectraAmp may move to a heavier size after
+        // it times the CPU, still off the audio thread.
         if (auto* slimmable = dynamic_cast<nam::SlimmableModel*>(model.get())) {
             slimmable->SetSlimmableSize(0.0);
         }
@@ -103,6 +104,43 @@ bool SpectraNeuralModel::hasLoudness() {
 
 double SpectraNeuralModel::loudnessDb() {
     return hasLoudness() ? _impl->model->GetLoudness() : 0.0;
+}
+
+int SpectraNeuralModel::sizeCount() const {
+    if (_impl == nullptr || _impl->model == nullptr) {
+        return 0;
+    }
+    if (auto* slimmable = dynamic_cast<nam::SlimmableModel*>(_impl->model.get())) {
+        return static_cast<int>(slimmable->GetSlimmableSizeBreakpoints().size()) + 1;
+    }
+    return 1;
+}
+
+void SpectraNeuralModel::selectSize(int size) {
+    if (_impl == nullptr || _impl->model == nullptr) {
+        return;
+    }
+    auto* slimmable = dynamic_cast<nam::SlimmableModel*>(_impl->model.get());
+    if (slimmable == nullptr) {
+        return;
+    }
+
+    const auto breakpoints = slimmable->GetSlimmableSizeBreakpoints();
+    const int count = static_cast<int>(breakpoints.size()) + 1;
+    if (count <= 1) {
+        return;
+    }
+    size = std::clamp(size, 0, count - 1);
+
+    double value = 0.0;
+    if (size == 0) {
+        value = breakpoints.front() * 0.5;
+    } else if (size >= count - 1) {
+        value = (breakpoints.back() + 1.0) * 0.5;
+    } else {
+        value = (breakpoints[static_cast<std::size_t>(size - 1)] + breakpoints[static_cast<std::size_t>(size)]) * 0.5;
+    }
+    slimmable->SetSlimmableSize(value);
 }
 
 void SpectraNeuralModel::reset(double sampleRate, int maxBlock) {

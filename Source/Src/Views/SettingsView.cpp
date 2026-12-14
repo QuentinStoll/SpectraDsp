@@ -51,7 +51,8 @@ void applyBackgroundColourPreset(int presetId) {
 }  // namespace
 
 SettingsView::SettingsView(ProfilerAudioProcessor& processor)
-    : _capturePanel(processor),
+    : _processor(processor),
+      _capturePanel(processor),
       _ampPanel(processor, AmpCapturePanel::Target::Amp),
       _pedalPanel(processor, AmpCapturePanel::Target::Pedal) {
     _generalTab.onClick = [this]() {
@@ -132,6 +133,22 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
     };
     addAndMakeVisible(_hardwareInfoMenu);
 
+    _neuralQualityLabel.setText("Neural quality", juce::dontSendNotification);
+    _neuralQualityLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
+    addAndMakeVisible(_neuralQualityLabel);
+
+    _neuralQualityMenu.addItem("Auto", static_cast<int>(SpectraAmp::Quality::Auto));
+    _neuralQualityMenu.addItem("Full", static_cast<int>(SpectraAmp::Quality::Full));
+    _neuralQualityMenu.addItem("Light", static_cast<int>(SpectraAmp::Quality::Light));
+    _neuralQualityMenu.setSelectedId(UiSettings::loadNeuralQualitySetting(),
+                                     juce::dontSendNotification);
+    _neuralQualityMenu.onChange = [this]() {
+        const auto selected = _neuralQualityMenu.getSelectedId();
+        UiSettings::saveNeuralQualitySetting(selected);
+        _processor.setNeuralQuality(static_cast<SpectraAmp::Quality>(selected));
+    };
+    addAndMakeVisible(_neuralQualityMenu);
+
     _versionLabel.setText("Version " + AppUpdate::currentTag(), juce::dontSendNotification);
     _versionLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     addAndMakeVisible(_versionLabel);
@@ -172,6 +189,8 @@ void SettingsView::resized() {
     _troubleshootingMenu.setVisible(showGeneral);
     _hardwareInfoLabel.setVisible(showGeneral);
     _hardwareInfoMenu.setVisible(showGeneral);
+    _neuralQualityLabel.setVisible(showGeneral);
+    _neuralQualityMenu.setVisible(showGeneral);
     _versionLabel.setVisible(showGeneral);
     _updateButton.setVisible(showGeneral);
     for (auto [panel, page] : {std::pair<juce::Component*, Page>{&_capturePanel, Page::CloneIr},
@@ -215,6 +234,16 @@ void SettingsView::resized() {
     settingLine.removeFromLeft(20);
 
     _hardwareInfoMenu.setBounds(settingLine.removeFromLeft(220));
+
+    area.removeFromTop(20);
+
+    settingLine = area.removeFromTop(40);
+
+    _neuralQualityLabel.setBounds(settingLine.removeFromLeft(180));
+
+    settingLine.removeFromLeft(20);
+
+    _neuralQualityMenu.setBounds(settingLine.removeFromLeft(220));
 
     area.removeFromTop(20);
     settingLine = area.removeFromTop(40);
