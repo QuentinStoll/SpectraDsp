@@ -28,6 +28,10 @@ class SpectraNeuralModel {
     double outputLevelDbu();
     bool hasLoudness();
     double loudnessDb();
+    // Slimmable sizes: 1 for a fixed network, breakpoints + 1 for a container.
+    // selectSize(0) is the lightest; the last index is the heaviest. Not real-time safe.
+    int sizeCount() const;
+    void selectSize(int size);
     void reset(double sampleRate, int maxBlock);
     void process(float* input, float* output, int frames);
 

@@ -30,6 +30,7 @@ class SettingsView : public juce::Component {
         ClonePedal
     };
 
+    ProfilerAudioProcessor& _processor;
     juce::TextButton _generalTab{"General"};
     juce::TextButton _captureTab{"Clone IR"};
     juce::TextButton _ampTab{"Clone amp"};
@@ -46,6 +47,8 @@ class SettingsView : public juce::Component {
     CustomComboBox _troubleshootingMenu;
     juce::Label _hardwareInfoLabel;
     CustomComboBox _hardwareInfoMenu;
+    juce::Label _neuralQualityLabel;
+    CustomComboBox _neuralQualityMenu;
     juce::Label _versionLabel;
     CustomTextButton _updateButton{"Check for updates"};
 

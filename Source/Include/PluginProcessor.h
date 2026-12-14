@@ -83,6 +83,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     bool loadPedalFromMemory(const void* data, size_t size);
     void unloadPedal();
     bool isPedalModelLoaded() const noexcept;
+    void setNeuralQuality(SpectraAmp::Quality quality);
+    SpectraAmp::Quality getNeuralQuality() const noexcept;
     void ensurePedalInChain();
     bool loadIrFromMemory(const void* data, size_t size);
     bool loadProtectedAmp(const void* data, size_t size);

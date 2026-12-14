@@ -291,11 +291,16 @@ target_compile_definitions(spectra_nam PUBLIC NAM_SAMPLE_FLOAT=1 NAM_ENABLE_A2_F
 if(WIN32)
     target_compile_definitions(spectra_nam PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
+# juce_disable_default_flags() empties CMAKE_<LANG>_FLAGS_<CONFIG>, and this
+# library does not go through apply_compiler_options(). It has to ask for its
+# own optimisation. Without it the 8-channel network runs slower than real time.
+# No fast-math: the output must stay bit-identical to the reference trainer.
 if(MSVC)
-    target_compile_options(spectra_nam PRIVATE /W1 /bigobj)
+    target_compile_options(spectra_nam PRIVATE /W1 /bigobj $<$<NOT:$<CONFIG:Debug>>:/O2>)
 else()
-    target_compile_options(spectra_nam PRIVATE -w)
+    target_compile_options(spectra_nam PRIVATE -w $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endif()
+target_compile_definitions(spectra_nam PRIVATE $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)
 
 # Static registration of model architectures lives in this library. Without a
 # whole-archive link, the executable drops those objects and every model fails to load.
