@@ -89,6 +89,10 @@ class AudioProcessorUnitTests : public juce::UnitTest {
             testSpectraNeuralAmp();
         });
 
+        runCase("audio processor pedal clone follows the level knob", [this] {
+            testPedalCloneLevel();
+        });
+
         runCase("audio processor output limiter", [this] {
             testOutputLimiter();
         });
@@ -1438,6 +1442,49 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         withCalibration.releaseResources();
     }
 
+    void testPedalCloneLevel() {
+        constexpr double rate = 48000.0;
+        constexpr int blockSize = 256;
+        const char* unity =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})";
+
+        SignalChain::Layout layout;
+        clearMovableSlots(layout);
+        layout.place(SignalChain::Stage::Pedal, SignalChain::chainSlotForMovableIndex(0));
+
+        ProfilerAudioProcessor dry;
+        silenceOtherStages(dry);
+        dry.setChainLayout(layout);
+        prepareProcessor(dry, rate, blockSize);
+        const auto dryRms = renderSineRms(dry, rate, blockSize, 16);
+        dry.releaseResources();
+        expect(dryRms > 0.05f, "Dry path should pass the test tone.");
+
+        ProfilerAudioProcessor clone;
+        silenceOtherStages(clone);
+        clone.setChainLayout(layout);
+        expect(clone.loadPedalFromMemory(unity, std::strlen(unity)), "Unity pedal clone should load.");
+        setParameterValue(clone, "isPedalEnabled", 1.0f);
+        setParameterValue(clone, "pedalLevel", 0.0f);
+        prepareProcessor(clone, rate, blockSize);
+        const auto unityRms = renderSineRms(clone, rate, blockSize, 16);
+        expect(std::abs(unityRms - dryRms) < dryRms * 0.12f,
+               "0 dB should keep the clone level. dry " + juce::String(dryRms, 4) + " clone " + juce::String(unityRms, 4));
+
+        setParameterValue(clone, "pedalLevel", 6.0f);
+        const auto boosted = renderSineRms(clone, rate, blockSize, 16);
+        const auto sixDb = std::pow(10.0f, 6.0f / 20.0f);
+        expect(std::abs(boosted - unityRms * sixDb) < unityRms * sixDb * 0.12f,
+               "The level knob should raise the clone. unity " + juce::String(unityRms, 4) + " boosted " +
+                   juce::String(boosted, 4));
+
+        setParameterValue(clone, "pedalLevel", -24.0f);
+        expect(std::abs(getParameterValue(clone, "pedalLevel") - (-24.0f)) < 0.05f, "Pedal level should reach -24 dB.");
+        setParameterValue(clone, "pedalLevel", 24.0f);
+        expect(std::abs(getParameterValue(clone, "pedalLevel") - 24.0f) < 0.05f, "Pedal level should reach +24 dB.");
+        clone.releaseResources();
+    }
+
     void testSpectraNeuralAmp() {
         constexpr double matchedRate = 48000.0;
         constexpr double hostRate = 44100.0;
@@ -1451,6 +1498,18 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         ProfilerAudioProcessor broken;
         expect(!loadAmpJson(broken, brokenModel), "A neural model with empty weights should be rejected.");
+        const char junk[] = "not a model";
+        expect(!broken.loadAmpFromMemory(junk, sizeof(junk) - 1), "Garbage bytes should be refused.");
+        const char* truncated = "{\"architecture\":\"WaveNet\",\"weights\":[0.1,";
+        expect(!broken.loadAmpFromMemory(truncated, std::strlen(truncated)), "A truncated model should be refused.");
+
+        const char* scored =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000,"metadata":{"spectra_esr":[{"name":"channels_8","esr":0.0049}],"training":{"validation_esr":0.02}}})";
+        ProfilerAudioProcessor noted;
+        expect(loadAmpJson(noted, scored), "A scored model should load.");
+        expect(noted.ampFidelityNote().contains("0.0049"), "The plugin should show the heavy-size ESR.");
+        expect(noted.ampFidelityNote().contains("channels_8"), "The plugin should name the measured size.");
+        expect(!noted.ampFidelityNote().contains("0.0200"), "The per-size score replaces the packed sum.");
 
         ProfilerAudioProcessor dry;
         silenceOtherStages(dry);
@@ -1463,6 +1522,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         ProfilerAudioProcessor matched;
         silenceOtherStages(matched);
         expect(loadAmpJson(matched, halfModel), "Half-gain linear model should load.");
+        expect(matched.ampFidelityNote().isEmpty(), "A model without an ESR should not keep a fidelity note.");
         prepareProcessor(matched, matchedRate, blockSize);
         expect(matched.getLatencySamples() == dryLatency,
                "A model running at the host rate should not add latency.");

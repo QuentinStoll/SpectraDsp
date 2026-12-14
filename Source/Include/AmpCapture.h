@@ -27,7 +27,7 @@ constexpr double kReplicateEsrLimit = 0.01;
 constexpr float kTrainingPeakDb = -6.0f;
 
 // Why the start and the end of a take do not match. None means they match,
-// or a latency/level difference was corrected without touching the amp gain.
+// or the leftover is the noise floor. A latency slip is refused, not repaired.
 enum class TakeIssue { None,
                        Latency,
                        Level,
@@ -50,9 +50,11 @@ struct Analysis {
     double alignedEsr = 0.0;
     double gainMatchedEsr = 0.0;
     TakeIssue issue = TakeIssue::None;
+    // The take is kept, but the residual is the noise floor rather than a clean match.
+    bool hissWarning = false;
 };
 
-// Removes a measured Helix clock slip, then sets the peak to the training level.
+// Sets the peak to the training level. A clock slip is not repaired.
 // The amp gain and the pedal drive are not changed.
 void finishTake(std::vector<float>& aligned, const Analysis& analysis);
 
@@ -68,5 +70,8 @@ Analysis analyse(const std::vector<float>& sent, const std::vector<float>& recor
 std::vector<float> align(const std::vector<float>& recorded, int shift, int frames);
 
 bool writeWav(const juce::File& file, const std::vector<float>& samples, juce::String* errorMessage);
+
+// Lower-case MD5 of the file bytes. Empty when the file cannot be read.
+juce::String md5Hex(const juce::File& file);
 
 }  // namespace AmpCapture

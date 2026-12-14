@@ -206,7 +206,7 @@ class PedalDrivePanel : public juce::Component,
     CustomToggleButton _enabled{"Pedal Enabled"};
     CustomKnob _driveKnob{"Drive", 0.0f, 10.0f, 4.0f, ""};
     CustomKnob _toneKnob{"Tone", 0.0f, 100.0f, 65.0f, "%", 1.0f};
-    CustomKnob _levelKnob{"Level", -12.0f, 12.0f, 0.0f, "dB"};
+    CustomKnob _levelKnob{"Level", -24.0f, 24.0f, 0.0f, "dB"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _enabledAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> _modelAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _driveAttachment;

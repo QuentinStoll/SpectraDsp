@@ -17,4 +17,8 @@ namespace StandaloneAudio {
 // shared.
 void moveOffExclusiveMode();
 
+// Samples the device reports as dropped since it was opened. -1 when the count
+// is not available (a plugin host, or no device open).
+int xRunCount();
+
 }  // namespace StandaloneAudio

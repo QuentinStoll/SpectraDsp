@@ -1260,10 +1260,11 @@ void ProfilerAudioProcessor::processPedalStage(float* channel,
         if (!_spectraPedal.render(instance, input.data(), wet.data(), numSamples)) {
             return;
         }
+        const auto level = juce::Decibels::decibelsToGain(getParameterValue(_pedalLevelParam, 0.0f));
         for (int i = 0; i < numSamples; ++i) {
             const float sample = wet[static_cast<size_t>(i)];
             if (std::isfinite(sample)) {
-                channel[i] = sample;
+                channel[i] = sample * level;
             }
         }
         return;
@@ -2031,7 +2032,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProfilerAudioProcessor::crea
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"pedalTone", 1}, "Pedal Tone", juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 65.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{"pedalLevel", 1}, "Pedal Level", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+        juce::ParameterID{"pedalLevel", 1}, "Pedal Level", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"pedalModel", 1},
         "Pedal Model",
@@ -2221,14 +2222,58 @@ bool ProfilerAudioProcessor::publishAmpModel(std::unique_ptr<RTNeural::Model<flo
     return true;
 }
 
+juce::String fidelityNoteFromModel(const void* data, size_t size) {
+    if (data == nullptr || size < 2 || size > 32 * 1024 * 1024) {
+        return {};
+    }
+    const auto* bytes = static_cast<const char*>(data);
+    if (bytes[0] != '{') {
+        return {};
+    }
+    const auto parsed = juce::JSON::parse(juce::String::fromUTF8(bytes, static_cast<int>(size)));
+    if (!parsed.isObject()) {
+        return {};
+    }
+    const auto metadata = parsed.getProperty("metadata", {});
+    if (!metadata.isObject()) {
+        return {};
+    }
+
+    juce::StringArray parts;
+    const auto sizes = metadata.getProperty("spectra_esr", {});
+    if (auto* rows = sizes.getArray()) {
+        for (const auto& item : *rows) {
+            if (!item.isObject()) {
+                continue;
+            }
+            const auto esr = static_cast<double>(item.getProperty("esr", 0.0));
+            const auto name = item.getProperty("name", {}).toString();
+            parts.add(juce::String(esr, 4) + (name.isNotEmpty() ? " (" + name + ")" : juce::String()));
+        }
+    }
+    if (parts.isEmpty()) {
+        const auto training = metadata.getProperty("training", {});
+        if (training.isObject() && training.getDynamicObject()->hasProperty("validation_esr")) {
+            parts.add(juce::String(static_cast<double>(training.getProperty("validation_esr", 0.0)), 4));
+        }
+    }
+    if (parts.isEmpty()) {
+        return {};
+    }
+    return "Fidelity ESR " + parts.joinIntoString(", ") + ". Under 0.01 is a close match. Above 0.1 is a poor clone.";
+}
+
 bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, const juce::File& sourceFile) {
     if (data == nullptr || size == 0) {
+        _ampFidelity.clear();
         return false;
     }
 
+    const auto note = fidelityNoteFromModel(data, size);
     _ampModelBytes.replaceAll(data, static_cast<size_t>(size));
     const auto status = _spectraAmp.load(data, size);
     if (status == SpectraAmp::LoadStatus::Loaded) {
+        _ampFidelity = note;
         {
             const juce::ScopedLock ampLock(_ampModelLock);
             _neuralAmp = nullptr;
@@ -2247,6 +2292,7 @@ bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, co
 
     if (status == SpectraAmp::LoadStatus::Invalid) {
         _ampModelBytes.reset();
+        _ampFidelity.clear();
         return false;
     }
 
@@ -2254,18 +2300,29 @@ bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, co
     auto loadedAmp = parseAmpModel(data, size, &metadata);
     if (loadedAmp == nullptr) {
         _ampModelBytes.reset();
+        _ampFidelity.clear();
         return false;
     }
 
     _spectraAmp.clear();
     const auto loaded = publishAmpModel(std::move(loadedAmp), sourceFile, metadata);
     if (loaded) {
+        _ampFidelity = note;
         syncAmpCopies(true);
         updateReportedLatency();
     } else {
         _ampModelBytes.reset();
+        _ampFidelity.clear();
     }
     return loaded;
+}
+
+juce::String ProfilerAudioProcessor::ampFidelityNote() const {
+    return _ampFidelity;
+}
+
+juce::String ProfilerAudioProcessor::pedalFidelityNote() const {
+    return _pedalFidelity;
 }
 
 bool ProfilerAudioProcessor::loadAmpFromMemory(const void* data, size_t size) {
@@ -2274,11 +2331,14 @@ bool ProfilerAudioProcessor::loadAmpFromMemory(const void* data, size_t size) {
 
 bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) {
     if (data == nullptr || size == 0) {
+        _pedalFidelity.clear();
         return false;
     }
     if (_spectraPedal.load(data, size) != SpectraAmp::LoadStatus::Loaded) {
+        _pedalFidelity.clear();
         return false;
     }
+    _pedalFidelity = fidelityNoteFromModel(data, size);
     syncAmpCopies(true);
     updateReportedLatency();
     return true;
@@ -2286,6 +2346,7 @@ bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) 
 
 void ProfilerAudioProcessor::unloadPedal() {
     _spectraPedal.clear();
+    _pedalFidelity.clear();
     _activePedalProfileId.clear();
     updateReportedLatency();
 }
@@ -2670,6 +2731,7 @@ void ProfilerAudioProcessor::unloadAmpFile() {
         _activeAmpProfileId.clear();
     }
     _spectraAmp.clear();
+    _ampFidelity.clear();
     updateReportedLatency();
 }
 
