@@ -120,6 +120,7 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/UiSettings.cpp
     Src/PluginEditor.cpp
     Src/PluginProcessor.cpp
+    Src/ChainBlocks.cpp
     Src/Logging.cpp
 )
 

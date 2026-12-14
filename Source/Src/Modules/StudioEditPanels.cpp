@@ -649,6 +649,8 @@ void AmpProfilerPanel::changeListenerCallback(juce::ChangeBroadcaster* source) {
 }
 
 void AmpProfilerPanel::refreshAssets() {
+    const int ordinal = _processor.blockOrdinal(SignalChain::Stage::Amp);
+    _title.setText(ordinal > 0 ? "Amp " + juce::String(ordinal) : "Amp", juce::dontSendNotification);
     showProfiles();
     const auto loaded = _processor.isAmpModelLoaded();
     const auto enabled = _ampEnabled.getToggleState();
@@ -813,6 +815,8 @@ void CabinetIrPanel::changeListenerCallback(juce::ChangeBroadcaster* source) {
 }
 
 void CabinetIrPanel::refreshAssets() {
+    const int ordinal = _processor.blockOrdinal(SignalChain::Stage::Cab);
+    _title.setText(ordinal > 0 ? "Cabinet " + juce::String(ordinal) : "Cabinet / IR", juce::dontSendNotification);
     showProfiles();
     const auto loaded = _processor.isIRLoaded();
     const auto enabled = _cabEnabled.getToggleState();
@@ -1008,6 +1012,8 @@ void PedalDrivePanel::changeListenerCallback(juce::ChangeBroadcaster* source) {
 }
 
 void PedalDrivePanel::refreshBypassState() {
+    const int ordinal = _processor.blockOrdinal(SignalChain::Stage::Pedal);
+    _title.setText(ordinal > 0 ? "Pedal " + juce::String(ordinal) : "Pedal", juce::dontSendNotification);
     showProfiles();
     const auto cloneLoaded = _processor.isPedalModelLoaded();
     const auto enabled = _enabled.getToggleState();

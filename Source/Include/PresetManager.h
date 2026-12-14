@@ -23,6 +23,7 @@ struct Preset {
     juce::String ampProfileId;
     juce::String irProfileId;
     juce::String pedalProfileId;
+    juce::String blockPrograms;
 };
 
 class PresetManager : public juce::ChangeBroadcaster {
