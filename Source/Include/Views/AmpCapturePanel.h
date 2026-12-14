@@ -58,12 +58,22 @@ class AmpCapturePanel : public juce::Component,
     CustomTextButton _captureButton{"Capture amp", ProfilerStyle::Theme::Orange};
     CustomTextButton _stopButton{"Stop", ProfilerStyle::Theme::Dark};
     CustomTextButton _folderButton{"Open folder", ProfilerStyle::Theme::Dark};
+    CustomTextButton _resendButton{"Send again", ProfilerStyle::Theme::Dark};
+    CustomTextButton _chooseButton{"Choose signal", ProfilerStyle::Theme::Dark};
     juce::TextEditor _status;
+    std::unique_ptr<juce::FileChooser> _chooser;
+
+    bool _slipRetried = false;
+    bool _signalOverride = false;
+    bool _hissNote = false;
+    int _xrunsAtStart = -1;
 
     void cloneAmp();
     void setStatus(const juce::String& text);
     void start(Mode mode);
     void uploadClone(std::shared_ptr<std::vector<float>> recorded, AmpCapture::Analysis analysis, juce::String name);
+    void sendSavedTake();
+    void trainingStarted(const juce::String& jobId, const juce::String& name);
     void pollCloud();
     void finish();
     void showResult(const juce::String& text);

@@ -77,6 +77,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testEndDrift();
         });
 
+        runCase("amp capture hashes the bundled signal", [this] {
+            testBundledSignalHash();
+        });
+
         runCase("amp capture accepts a hiss residual and rejects a tone change", [this] {
             testHissResidual();
         });
@@ -199,6 +203,23 @@ class AmpCaptureUnitTests : public juce::UnitTest {
                "A level change between passes should fail, got " + juce::String(analysis.replicateEsr));
     }
 
+    void testBundledSignalHash() {
+        const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("spectra-md5-abc.bin");
+        temp.replaceWithData("abc", 3);
+        expectEquals(AmpCapture::md5Hex(temp), juce::String("900150983cd24fb0d6963f7d28e17f72"));
+        temp.deleteFile();
+
+        const auto bundled = juce::File(__FILE__)
+                                 .getParentDirectory()
+                                 .getParentDirectory()
+                                 .getChildFile("Source")
+                                 .getChildFile("Assets")
+                                 .getChildFile("capture")
+                                 .getChildFile("spectra-capture.wav");
+        expect(bundled.existsAsFile(), "The bundled capture signal should be in the repo.");
+        expectEquals(AmpCapture::md5Hex(bundled), juce::String("36cd1af62985c2fac3e654333e36431e"));
+    }
+
     void testEndDrift() {
         const auto sent = makeReamp(AmpCapture::kStandardFrames);
         auto recorded = makeReturn(sent, 300);
@@ -218,6 +239,13 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expect(std::abs(analysis.endDrift - drift) <= 2, "The slip should be measured, got " + juce::String(analysis.endDrift));
         expect(analysis.alignedEsr < AmpCapture::kReplicateEsrLimit,
                "Realigning the end should show the tone did not change, ESR " + juce::String(analysis.alignedEsr));
+        expect(analysis.issue == AmpCapture::TakeIssue::Latency, "A clock slip is refused.");
+        auto kept = AmpCapture::align(recorded, analysis.shift, AmpCapture::kStandardFrames);
+        AmpCapture::finishTake(kept, analysis);
+        const auto after = AmpCapture::esr(kept.data(),
+                                           kept.data() + (AmpCapture::kStandardFrames - AmpCapture::kValidationFrames),
+                                           AmpCapture::kValidationFrames);
+        expect(after >= AmpCapture::kReplicateEsrLimit, "Refusing the slip leaves the end unaligned.");
     }
 
     void testHissResidual() {
@@ -232,6 +260,7 @@ class AmpCaptureUnitTests : public juce::UnitTest {
                "Hiss should miss the fixed 0.01 bar, got " + juce::String(analysis.replicateEsr));
         expect(analysis.issue == AmpCapture::TakeIssue::None,
                "A leftover the size of the hiss is still the same pedal.");
+        expect(analysis.hissWarning, "A hiss residual should warn instead of passing silently.");
 
         recorded = makeReturn(sent, 300);
         const auto end = static_cast<std::size_t>(AmpCapture::kStandardFrames - AmpCapture::kValidationFrames + 300);
@@ -244,6 +273,7 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         analysis = AmpCapture::analyse(sent, recorded);
         expect(analysis.issue == AmpCapture::TakeIssue::Changed,
                "A different waveform at the end is not hiss.");
+        expect(!analysis.hissWarning, "A real tone change is not a hiss warning.");
     }
 
     void testStandaloneLoopback() {

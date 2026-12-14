@@ -663,6 +663,9 @@ void AmpProfilerPanel::refreshAssets() {
         _bypassLabel.setText(loaded ? "BYPASSED" : "NO MODEL LOADED", juce::dontSendNotification);
     }
     _bypassLabel.setVisible(!loaded || !enabled || entry != nullptr);
+    const auto note = _processor.ampFidelityNote();
+    _bypassLabel.setTooltip(note);
+    _title.setTooltip(note);
     resized();
 }
 
@@ -1011,7 +1014,7 @@ void PedalDrivePanel::refreshBypassState() {
     _model.setVisible(!cloneLoaded);
     _driveKnob.setVisible(!cloneLoaded);
     _toneKnob.setVisible(!cloneLoaded);
-    _levelKnob.setVisible(!cloneLoaded);
+    _levelKnob.setVisible(true);
     _model.setEnabled(enabled);
     _driveKnob.setEnabled(enabled);
     _toneKnob.setEnabled(enabled);
@@ -1027,6 +1030,9 @@ void PedalDrivePanel::refreshBypassState() {
         _bypassLabel.setText("CIRCUIT", juce::dontSendNotification);
     }
     _bypassLabel.setVisible(true);
+    const auto note = _processor.pedalFidelityNote();
+    _bypassLabel.setTooltip(note);
+    _title.setTooltip(note);
     refreshNetworkSize();
     resized();
 }
@@ -1057,7 +1063,10 @@ void PedalDrivePanel::resized() {
     _networkSize.setBounds(netArea.removeFromRight(100));
     area.removeFromBottom(6);
     if (cloneLoaded) {
+        auto side = area.removeFromRight(kKnobWidth);
+        area.removeFromRight(8);
         _library.setBounds(area);
+        _levelKnob.setBounds(side.removeFromTop(juce::jmin(kKnobRowHeight, side.getHeight())));
         return;
     }
 

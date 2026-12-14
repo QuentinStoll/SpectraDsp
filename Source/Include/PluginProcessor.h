@@ -112,6 +112,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     bool isIRLoaded() const noexcept;
     bool isAmpFileLoaded() const noexcept;
     bool isAmpModelLoaded() const noexcept;
+    juce::String ampFidelityNote() const;
+    juce::String pedalFidelityNote() const;
     juce::File getCurrentIRFile() const;
     juce::File getCurrentAmpFile() const;
     bool applyProfile(int profileIndex, juce::String* errorMessage = nullptr);
@@ -433,6 +435,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     juce::MemoryBlock _ampModelBytes;
     SpectraAmp _spectraAmp;
     SpectraAmp _spectraPedal;
+    juce::String _ampFidelity;
+    juce::String _pedalFidelity;
     std::array<std::vector<float>, 2> _splitLeft{};
     std::array<std::vector<float>, 2> _splitRight{};
     std::array<std::vector<float>, 2> _alignLeft{};
