@@ -117,9 +117,11 @@ class AmpProfilerPanel : public juce::Component,
 
     void showProfiles();
     void loadProfile(const juce::String& id);
+    void refreshNetworkSize();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
     CustomKnob _outputKnob{"Gain", -12.0f, 12.0f, 0.0f, "dB"};
     juce::TextButton _levelMatch{"Level Match"};
+    juce::TextButton _networkSize{"Lourd"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _levelMatchAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _ampEnabledAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _outputAttachment;
@@ -215,7 +217,9 @@ class PedalDrivePanel : public juce::Component,
 
     void showProfiles();
     void loadProfile(const juce::String& id);
+    void refreshNetworkSize();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+    juce::TextButton _networkSize{"Lourd"};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PedalDrivePanel)
 };

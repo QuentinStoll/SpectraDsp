@@ -6,6 +6,7 @@
 #include "EqBandLayout.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
+#include "UiSettings.h"
 
 namespace {
 constexpr int kKnobWidth = 124;
@@ -571,6 +572,15 @@ AmpProfilerPanel::AmpProfilerPanel(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_library);
     addAndMakeVisible(_outputKnob);
     addAndMakeVisible(_levelMatch);
+    addAndMakeVisible(_networkSize);
+    _networkSize.setTooltip("Lourd plays the 8-channel network. Léger plays the lighter one.");
+    _networkSize.onClick = [this]() {
+        const auto next = _processor.getNeuralQuality() == SpectraAmp::Quality::Full ? SpectraAmp::Quality::Light
+                                                                                     : SpectraAmp::Quality::Full;
+        UiSettings::saveNeuralQualitySetting(static_cast<int>(next));
+        _processor.setNeuralQuality(next);
+        refreshNetworkSize();
+    };
     _levelMatch.setClickingTogglesState(true);
     _levelMatch.setTooltip("Plays every amp at the same level (NAM's -18 dB normalization). Off keeps the raw model level.");
     _levelMatchAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
@@ -645,6 +655,7 @@ void AmpProfilerPanel::refreshAssets() {
     _ampEnabled.setVisible(loaded);
     _outputKnob.setEnabled(loaded && enabled);
     _levelMatch.setEnabled(loaded && enabled);
+    refreshNetworkSize();
     const auto* entry = _processor.getProfileCatalog().find(_processor.getActiveAmpProfileId(), ProfileCatalog::Kind::Amp);
     if (loaded && entry != nullptr) {
         _bypassLabel.setText(enabled ? entry->title : "BYPASSED", juce::dontSendNotification);
@@ -673,9 +684,21 @@ void AmpProfilerPanel::resized() {
     auto side = area.removeFromRight(kSideKnobWidth);
     area.removeFromRight(8);
     _library.setBounds(area);
-    auto matchArea = side.removeFromBottom(juce::jmin(24, side.getHeight() / 4));
+    auto matchArea = side.removeFromBottom(juce::jmin(24, side.getHeight() / 5));
     _levelMatch.setBounds(matchArea.withSizeKeepingCentre(juce::jmin(side.getWidth(), 100), matchArea.getHeight()));
+    side.removeFromBottom(4);
+    auto netArea = side.removeFromBottom(juce::jmin(24, side.getHeight() / 4));
+    _networkSize.setBounds(netArea.withSizeKeepingCentre(juce::jmin(side.getWidth(), 100), netArea.getHeight()));
     _outputKnob.setBounds(side.withSizeKeepingCentre(side.getWidth(), juce::jmin(kKnobRowHeight, side.getHeight())));
+}
+
+void AmpProfilerPanel::refreshNetworkSize() {
+    const auto quality = _processor.getNeuralQuality();
+    const auto heavy = quality == SpectraAmp::Quality::Full;
+    _networkSize.setToggleState(heavy, juce::dontSendNotification);
+    _networkSize.setButtonText(quality == SpectraAmp::Quality::Light ? "Léger"
+                               : heavy                               ? "Lourd"
+                                                                     : "Auto");
 }
 
 CabinetIrPanel::CabinetIrPanel(ProfilerAudioProcessor& processor)
@@ -883,6 +906,15 @@ PedalDrivePanel::PedalDrivePanel(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_title);
     addAndMakeVisible(_bypassLabel);
     addAndMakeVisible(_library);
+    addAndMakeVisible(_networkSize);
+    _networkSize.setTooltip("Lourd plays the 8-channel network. Léger plays the lighter one.");
+    _networkSize.onClick = [this]() {
+        const auto next = _processor.getNeuralQuality() == SpectraAmp::Quality::Full ? SpectraAmp::Quality::Light
+                                                                                     : SpectraAmp::Quality::Full;
+        UiSettings::saveNeuralQualitySetting(static_cast<int>(next));
+        _processor.setNeuralQuality(next);
+        refreshNetworkSize();
+    };
     addAndMakeVisible(_model);
     addAndMakeVisible(_enabled);
     addAndMakeVisible(_driveKnob);
@@ -1001,7 +1033,17 @@ void PedalDrivePanel::refreshBypassState() {
     const auto note = _processor.pedalFidelityNote();
     _bypassLabel.setTooltip(note);
     _title.setTooltip(note);
+    refreshNetworkSize();
     resized();
+}
+
+void PedalDrivePanel::refreshNetworkSize() {
+    const auto quality = _processor.getNeuralQuality();
+    const auto heavy = quality == SpectraAmp::Quality::Full;
+    _networkSize.setToggleState(heavy, juce::dontSendNotification);
+    _networkSize.setButtonText(quality == SpectraAmp::Quality::Light ? "Léger"
+                               : heavy                               ? "Lourd"
+                                                                     : "Auto");
 }
 
 void PedalDrivePanel::paint(juce::Graphics&) {}
@@ -1017,6 +1059,9 @@ void PedalDrivePanel::resized() {
     area.removeFromTop(6);
 
     const auto cloneLoaded = _processor.isPedalModelLoaded();
+    auto netArea = area.removeFromBottom(24);
+    _networkSize.setBounds(netArea.removeFromRight(100));
+    area.removeFromBottom(6);
     if (cloneLoaded) {
         auto side = area.removeFromRight(kKnobWidth);
         area.removeFromRight(8);

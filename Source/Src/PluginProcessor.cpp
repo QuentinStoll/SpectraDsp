@@ -303,6 +303,7 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     _outputLimiterParam = _apvts.getRawParameterValue("outputLimiter");
     // A pedal clone sits in front of the amp: its level sets the drive, so it is never matched.
     _spectraPedal.setLevelMatch(false);
+    setNeuralQuality(static_cast<SpectraAmp::Quality>(UiSettings::loadNeuralQualitySetting()));
     _isCabEnabledParam = _apvts.getRawParameterValue("isCabEnabled");
     _cabLowCutParam = _apvts.getRawParameterValue("cabLowCut");
     _isPedalEnabledParam = _apvts.getRawParameterValue("isPedalEnabled");
@@ -2353,6 +2354,15 @@ void ProfilerAudioProcessor::unloadPedal() {
 
 bool ProfilerAudioProcessor::isPedalModelLoaded() const noexcept {
     return _spectraPedal.isLoaded();
+}
+
+void ProfilerAudioProcessor::setNeuralQuality(SpectraAmp::Quality quality) {
+    _spectraAmp.setQuality(quality);
+    _spectraPedal.setQuality(quality);
+}
+
+SpectraAmp::Quality ProfilerAudioProcessor::getNeuralQuality() const noexcept {
+    return _spectraAmp.quality();
 }
 
 void ProfilerAudioProcessor::ensurePedalInChain() {

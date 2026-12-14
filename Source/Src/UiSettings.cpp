@@ -7,6 +7,7 @@ const juce::String uiSettingsFileName{"ui_settings.json"};
 const juce::Identifier backgroundColourPresetId{"backgroundColourPreset"};
 const juce::Identifier troubleshootingSettingId{"troubleshootingSetting"};
 const juce::Identifier hardwareInfoSettingId{"hardwareInfoSetting"};
+const juce::Identifier neuralQualitySettingId{"neuralQualitySetting"};
 
 constexpr int defaultBackgroundColourPreset = 1;
 constexpr int firstBackgroundColourPreset = 1;
@@ -14,6 +15,9 @@ constexpr int lastBackgroundColourPreset = 5;
 constexpr int defaultToggleSetting = 1;
 constexpr int firstToggleSetting = 1;
 constexpr int lastToggleSetting = 2;
+constexpr int defaultNeuralQualitySetting = 1;
+constexpr int firstNeuralQualitySetting = 1;
+constexpr int lastNeuralQualitySetting = 3;
 
 juce::File getUiSettingsFile() {
     return getFileInSettingsFolder(uiSettingsFileName);
@@ -56,6 +60,7 @@ void saveUiSettingsObject(const juce::DynamicObject& settingsObject) {
     appendProperty(backgroundColourPresetId);
     appendProperty(troubleshootingSettingId);
     appendProperty(hardwareInfoSettingId);
+    appendProperty(neuralQualitySettingId);
 
     json << "}";
     getUiSettingsFile().replaceWithText(json);
@@ -125,6 +130,27 @@ void saveHardwareInfoSetting(int settingId) {
     auto settingsObject = loadUiSettingsObject();
     settingsObject.setProperty(hardwareInfoSettingId,
                                normaliseToggleSetting(settingId));
+    saveUiSettingsObject(settingsObject);
+}
+
+int normaliseNeuralQualitySetting(int settingId) {
+    if (settingId < firstNeuralQualitySetting || settingId > lastNeuralQualitySetting) {
+        return defaultNeuralQualitySetting;
+    }
+
+    return settingId;
+}
+
+int loadNeuralQualitySetting() {
+    const auto settingsObject = loadUiSettingsObject();
+    return normaliseNeuralQualitySetting(
+        loadIntSetting(settingsObject, neuralQualitySettingId, defaultNeuralQualitySetting));
+}
+
+void saveNeuralQualitySetting(int settingId) {
+    auto settingsObject = loadUiSettingsObject();
+    settingsObject.setProperty(neuralQualitySettingId,
+                               normaliseNeuralQualitySetting(settingId));
     saveUiSettingsObject(settingsObject);
 }
 }  // namespace UiSettings
