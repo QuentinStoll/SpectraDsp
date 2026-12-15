@@ -5,6 +5,11 @@
 // Audio device policy for the standalone application.
 namespace StandaloneAudio {
 
+// Windows standalone builds with PROFILER_ENABLE_ASIO also expose Steinberg ASIO
+// device types next to WASAPI (shared and exclusive). ASIO drivers such as Helix
+// appear in Options > Audio/MIDI Settings when installed; only one ASIO client
+// can usually open a given driver at a time.
+//
 // Windows only. WASAPI exclusive mode takes the whole output endpoint, so while
 // Spectra runs no other application (YouTube in a browser, for instance) can
 // play through that device. Spectra no longer starts in exclusive mode: when

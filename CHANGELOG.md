@@ -15,6 +15,7 @@ Notable changes for every published release are recorded below, newest first. Re
 
 ### Added
 
+- Windows standalone builds enable Steinberg ASIO next to WASAPI (`PROFILER_ENABLE_ASIO`, on by default). Settings credits the ASIO trademark; release license bundles include the bundled ASIO SDK notice from JUCE.
 - The input gate has Threshold (shown in dB, Off at the minimum), Decay (20 to 500 ms), and Depth (1.5:1 to 10:1) controls, like a Helix input gate. The Gate block in the chain keeps its own full controls.
 - Level Match in the Amp panel plays every amplifier at the same level, using NAM's -18 dB loudness normalization. It is on by default, ignored for models with an output calibration, and never applied to pedal clones.
 - Soft output Limiter in the Master panel, on by default. Peaks above -1 dBFS ease toward 0 dBFS so high-gain tones do not hard-clip the sound card.

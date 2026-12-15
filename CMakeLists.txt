@@ -15,6 +15,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PROFILER_BUILD_TESTS "Build Profiler automated tests" ON)
 option(PROFILER_ENABLE_COVERAGE "Run Profiler tests with coverage reporting" OFF)
+# Windows standalone only: JUCE 8.0.12+ ships Steinberg ASIO headers (GPLv3 dual-license).
+# Enabling this adds an ASIO device type beside WASAPI. No effect on macOS/Linux.
+option(PROFILER_ENABLE_ASIO "Enable ASIO audio devices on Windows" ON)
 set(PROFILER_COVERAGE_MINIMUM 70 CACHE STRING "Minimum required line coverage percentage")
 
 if(NOT PROFILER_COVERAGE_MINIMUM MATCHES "^[0-9]+$")

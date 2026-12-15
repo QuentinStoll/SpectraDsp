@@ -128,6 +128,11 @@ target_sources(${PLUGIN_NAME} PRIVATE
 # add_library(${PLUGIN_NAME} STATIC ${SOURCES})
 add_compile_definitions(JUCE_VST3_CAN_REPLACE_VST2=0)
 
+# PUBLIC so juce_audio_devices sees JUCE_ASIO while compiling the standalone path.
+if(WIN32 AND PROFILER_ENABLE_ASIO)
+    target_compile_definitions(${PLUGIN_NAME} PUBLIC JUCE_ASIO=1)
+endif()
+
 # Link JUCE modules from juce_setup.cmake
 set(PROFILER_PLATFORM_LIBS)
 if(UNIX AND NOT APPLE)
