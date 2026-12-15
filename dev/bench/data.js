@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797366042368,
+  "lastUpdate": 1797366774815,
   "repoUrl": "https://github.com/QuentinStoll/SpectraDsp",
   "entries": {
     "Profiler audio": [
@@ -2508,6 +2508,72 @@ window.BENCHMARK_DATA = {
           {
             "name": "Drop realtime ratio",
             "value": 0.00593845,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "114921049+QuentinStoll@users.noreply.github.com",
+            "name": "Quentin Stoll",
+            "username": "QuentinStoll"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8ec0db4c76e9f5d0a12dc0aaabbb8caa42cb267e",
+          "message": "Merge pull request #245 from QuentinStoll/fix/capture-hiss-click\n\nfix(capture): find latency clicks when pedal hiss matches the click peak",
+          "timestamp": "2026-12-15T21:20:33+01:00",
+          "tree_id": "cc4348c74ffb8f45fe5d2e454d452d7de1e43aee",
+          "url": "https://github.com/QuentinStoll/SpectraDsp/commit/8ec0db4c76e9f5d0a12dc0aaabbb8caa42cb267e"
+        },
+        "date": 1797366774036,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Pedal latency",
+            "value": 3,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer latency",
+            "value": 1056,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop latency",
+            "value": 960,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Gate lookahead",
+            "value": 384,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Pedal realtime ratio",
+            "value": 0.0041675,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer realtime ratio",
+            "value": 0.24349,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop realtime ratio",
+            "value": 0.00421415,
             "unit": "x realtime",
             "extra": "48 kHz"
           }
