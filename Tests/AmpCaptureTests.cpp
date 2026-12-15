@@ -69,6 +69,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testSilentReturn();
         });
 
+        runCase("amp capture finds a click buried in pedal hiss", [this] {
+            testNoisyPedal();
+        });
+
         runCase("amp capture checks the replicate and writes a nam output", [this] {
             testReplicateAndOutput();
         });
@@ -153,6 +157,40 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expect(analysis.detected, "A hair louder sample later in the click should not move it.");
         expectEquals(analysis.blipLatency[0], 777);
         expectEquals(analysis.blipLatency[1], 777);
+    }
+
+    void testNoisyPedal() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        constexpr int delay = 777;
+        juce::Random random(3);
+        std::vector<float> recorded(sent.size() + AmpCapture::kTailFrames, 0.0f);
+        for (auto& sample : recorded) {
+            sample = 0.05f * (random.nextFloat() * 2.0f - 1.0f);
+        }
+        for (int sample = AmpCapture::kNoiseStart; sample < AmpCapture::kNoiseEnd; sample += 180) {
+            recorded[static_cast<std::size_t>(sample)] = 0.3f;
+        }
+        for (const auto blip : AmpCapture::kBlips) {
+            for (int tap = 200; tap < AmpCapture::kLookback; tap += 400) {
+                recorded[static_cast<std::size_t>(blip + delay + tap)] = 0.3f;
+            }
+            for (int tap = 0; tap < 40; ++tap) {
+                recorded[static_cast<std::size_t>(blip + delay + tap)] = 0.2f;
+            }
+        }
+
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A short click should come out of loud pedal hiss.");
+        expect(std::abs(analysis.blipLatency[0] - delay) <= 8,
+               "The first click should land near the delay, got " + juce::String(analysis.blipLatency[0]));
+        expect(std::abs(analysis.blipLatency[1] - delay) <= 8,
+               "The second click should land near the delay, got " + juce::String(analysis.blipLatency[1]));
+
+        for (auto& sample : recorded) {
+            sample = 0.08f * (random.nextFloat() * 2.0f - 1.0f);
+        }
+        const auto hissOnly = AmpCapture::analyse(sent, recorded);
+        expect(!hissOnly.detected, "Hiss without a click is not a latency.");
     }
 
     void testSilentReturn() {

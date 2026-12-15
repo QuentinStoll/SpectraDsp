@@ -56,6 +56,75 @@ int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     return -1 - kLookahead;
 }
 
+// Loudest 1 ms chunk. Hiss peaks are tall but short; a click fills the whole chunk.
+double maxWindowEnergy(const std::vector<float>& recorded, int begin, int count, int window) {
+    if (count <= window || begin < 0 || begin + count > static_cast<int>(recorded.size())) {
+        return 0.0;
+    }
+    double energy = 0.0;
+    for (int index = 0; index < window; ++index) {
+        const double sample = recorded[static_cast<std::size_t>(begin + index)];
+        energy += sample * sample;
+    }
+    double best = energy;
+    for (int offset = 1; offset <= count - window; ++offset) {
+        const double leave = recorded[static_cast<std::size_t>(begin + offset - 1)];
+        const double enter = recorded[static_cast<std::size_t>(begin + offset + window - 1)];
+        energy += enter * enter - leave * leave;
+        if (energy < 0.0) {
+            energy = 0.0;
+        }
+        best = std::max(best, energy);
+    }
+    return best;
+}
+
+// Used only when the peak test misses. A Death Metal-style hiss can match the
+// click's tallest sample, but the click still fills a millisecond and the hiss does not.
+int clickOnsetEnergy(const std::vector<float>& recorded, int blip, double noiseWindowEnergy) {
+    constexpr int window = 48;
+    const auto begin = blip - kLookahead;
+    const auto count = kLookahead + kLookback;
+    if (begin < 0 || begin + count > static_cast<int>(recorded.size())) {
+        return -1 - kLookahead;
+    }
+
+    double energy = 0.0;
+    for (int index = 0; index < window; ++index) {
+        const double sample = recorded[static_cast<std::size_t>(begin + index)];
+        energy += sample * sample;
+    }
+    int best = 0;
+    double bestEnergy = energy;
+    for (int offset = 1; offset <= count - window; ++offset) {
+        const double leave = recorded[static_cast<std::size_t>(begin + offset - 1)];
+        const double enter = recorded[static_cast<std::size_t>(begin + offset + window - 1)];
+        energy += enter * enter - leave * leave;
+        if (energy < 0.0) {
+            energy = 0.0;
+        }
+        if (energy > bestEnergy) {
+            bestEnergy = energy;
+            best = offset;
+        }
+    }
+
+    if (bestEnergy < std::max(noiseWindowEnergy * 2.0, 1.0e-8)) {
+        return -1 - kLookahead;
+    }
+
+    int peak = best;
+    float peakAbs = 0.0f;
+    for (int index = 0; index < window; ++index) {
+        const auto sample = std::abs(recorded[static_cast<std::size_t>(begin + best + index)]);
+        if (sample > peakAbs) {
+            peakAbs = sample;
+            peak = best + index;
+        }
+    }
+    return peak - kLookahead;
+}
+
 // Two passes of the same pedal differ by their hiss. The silent gap measures
 // that hiss. While the pedal plays, the hiss can sit a little higher than in
 // the gap. The allowance is that rise, and it stays close to the prediction so
@@ -139,8 +208,13 @@ Analysis analyse(const std::vector<float>& sent, const std::vector<float>& recor
     }
     analysis.noiseRms = static_cast<float>(std::sqrt(noiseEnergy / (kNoiseEnd - kNoiseStart)));
 
+    const auto noiseWindowEnergy = maxWindowEnergy(recorded, kNoiseStart, kNoiseEnd - kNoiseStart, 48);
     for (std::size_t blip = 0; blip < kBlips.size(); ++blip) {
-        analysis.blipLatency[blip] = clickOnset(recorded, kBlips[blip], background);
+        auto onset = clickOnset(recorded, kBlips[blip], background);
+        if (onset < 0) {
+            onset = clickOnsetEnergy(recorded, kBlips[blip], noiseWindowEnergy);
+        }
+        analysis.blipLatency[blip] = onset;
     }
     if (analysis.blipLatency[0] < 0 || analysis.blipLatency[1] < 0) {
         return analysis;
