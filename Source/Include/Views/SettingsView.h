@@ -50,6 +50,7 @@ class SettingsView : public juce::Component {
     juce::Label _neuralQualityLabel;
     CustomComboBox _neuralQualityMenu;
     juce::Label _versionLabel;
+    juce::Label _asioTrademarkLabel;
     CustomTextButton _updateButton{"Check for updates"};
 
     void applyBackgroundColour();

@@ -153,6 +153,18 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
     _versionLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     addAndMakeVisible(_versionLabel);
 
+    // Steinberg asks ASIO-compatible apps to credit the trademark. Shown on
+    // Windows builds that compile with JUCE_ASIO (standalone device picker).
+#if JUCE_WINDOWS && JUCE_ASIO
+    _asioTrademarkLabel.setText("ASIO is a trademark of Steinberg Media Technologies GmbH",
+                                juce::dontSendNotification);
+    _asioTrademarkLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
+    _asioTrademarkLabel.setFont(ProfilerStyle::Fonts::regular(12.0f));
+    addAndMakeVisible(_asioTrademarkLabel);
+#else
+    _asioTrademarkLabel.setVisible(false);
+#endif
+
     _updateButton.onClick = [this]() {
         if (onCheckForUpdates) {
             onCheckForUpdates();
@@ -192,6 +204,11 @@ void SettingsView::resized() {
     _neuralQualityLabel.setVisible(showGeneral);
     _neuralQualityMenu.setVisible(showGeneral);
     _versionLabel.setVisible(showGeneral);
+#if JUCE_WINDOWS && JUCE_ASIO
+    _asioTrademarkLabel.setVisible(showGeneral);
+#else
+    _asioTrademarkLabel.setVisible(false);
+#endif
     _updateButton.setVisible(showGeneral);
     for (auto [panel, page] : {std::pair<juce::Component*, Page>{&_capturePanel, Page::CloneIr},
                                std::pair<juce::Component*, Page>{&_ampPanel, Page::CloneAmp},
@@ -250,6 +267,11 @@ void SettingsView::resized() {
     _versionLabel.setBounds(settingLine.removeFromLeft(180));
     settingLine.removeFromLeft(20);
     _updateButton.setBounds(settingLine.removeFromLeft(220));
+
+#if JUCE_WINDOWS && JUCE_ASIO
+    area.removeFromTop(12);
+    _asioTrademarkLabel.setBounds(area.removeFromTop(24));
+#endif
 }
 
 void SettingsView::applyBackgroundColour() {

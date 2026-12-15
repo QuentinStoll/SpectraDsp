@@ -23,6 +23,7 @@ GIT_DEPENDENCIES = {
 DEPENDENCY_NOTICES = {
     "juce": (
         "LICENSE.md",
+        "modules/juce_audio_devices/native/asio/LICENSE.txt",
         "modules/juce_audio_formats/codecs/flac/Flac Licence.txt",
         "modules/juce_audio_formats/codecs/oggvorbis/Ogg Vorbis Licence.txt",
         "modules/juce_audio_plugin_client/AU/AudioUnitSDK/LICENSE.txt",
