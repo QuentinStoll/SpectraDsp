@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797284257309,
+  "lastUpdate": 1797366042368,
   "repoUrl": "https://github.com/QuentinStoll/SpectraDsp",
   "entries": {
     "Profiler audio": [
@@ -2442,6 +2442,72 @@ window.BENCHMARK_DATA = {
           {
             "name": "Drop realtime ratio",
             "value": 0.0049859,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "114921049+QuentinStoll@users.noreply.github.com",
+            "name": "Quentin Stoll",
+            "username": "QuentinStoll"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "59b925e4e307594d1b1556f670c281232efce377",
+          "message": "Merge pull request #244 from QuentinStoll/feature/windows-asio-standalone-ff2f\n\nfeat: enable Steinberg ASIO for Windows standalone",
+          "timestamp": "2026-12-15T21:04:05+01:00",
+          "tree_id": "c01c24717d59a1f568d9ef61e344201fc406b63f",
+          "url": "https://github.com/QuentinStoll/SpectraDsp/commit/59b925e4e307594d1b1556f670c281232efce377"
+        },
+        "date": 1797366041460,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Pedal latency",
+            "value": 3,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer latency",
+            "value": 1056,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop latency",
+            "value": 960,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Gate lookahead",
+            "value": 384,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Pedal realtime ratio",
+            "value": 0.00429025,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer realtime ratio",
+            "value": 0.26930325,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop realtime ratio",
+            "value": 0.00593845,
             "unit": "x realtime",
             "extra": "48 kHz"
           }
