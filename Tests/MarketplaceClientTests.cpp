@@ -280,7 +280,7 @@ class MarketplaceClientTests : public juce::UnitTest {
 
         expect(Marketplace::saveSession(file, session));
 #if !JUCE_WINDOWS
-        struct stat info {};
+        struct stat info{};
         expect(::stat(file.getFullPathName().toRawUTF8(), &info) == 0);
         expectEquals(static_cast<int>(info.st_mode & 0077), 0);
 #endif
