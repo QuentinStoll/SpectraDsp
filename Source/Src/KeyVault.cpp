@@ -4,8 +4,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <dpapi.h>
 #include <windows.h>
+// dpapi.h uses the types of windows.h: it has to stay after it.
+#include <dpapi.h>
 #endif
 
 namespace {
