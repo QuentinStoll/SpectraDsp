@@ -13,6 +13,7 @@ constexpr int kKnobWidth = 124;
 constexpr int kKnobGap = 24;
 constexpr int kKnobRowHeight = 112;
 constexpr int kSideKnobWidth = 112;
+constexpr const char* importWavId = "import-wav-ir";
 
 void configurePanelTitle(juce::Label& label, const juce::String& text) {
     label.setText(text.toUpperCase(), juce::dontSendNotification);
@@ -586,7 +587,13 @@ AmpProfilerPanel::AmpProfilerPanel(ProfilerAudioProcessor& processor)
     _levelMatchAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor._apvts, "ampLevelMatch", _levelMatch);
     _processor.getProfileCatalog().addChangeListener(this);
-    _library.onCardClicked = [this](const juce::String& id) { loadProfile(id); };
+    _library.onSoundChosen = [this](const juce::String& id) { loadProfile(id); };
+    _library.onExtraChosen = [this](const juce::String& id) { loadProfile(id); };
+    _library.onDownloadRequested = [this](std::vector<juce::String> ids, const juce::String& thenLoad) {
+        if (onDownloadRequested) {
+            onDownloadRequested(std::move(ids), thenLoad);
+        }
+    };
 
     _ampEnabledAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor._apvts, "isAmpEnabled", _ampEnabled);
@@ -609,20 +616,8 @@ AmpProfilerPanel::~AmpProfilerPanel() {
 }
 
 void AmpProfilerPanel::showProfiles() {
-    std::vector<ProfileLibraryView::Card> cards;
-    const auto activeId = _processor.getActiveAmpProfileId();
-    for (const auto& entry : _processor.getProfileCatalog().entries(ProfileCatalog::Kind::Amp)) {
-        ProfileLibraryView::Card card;
-        card.id = entry.id;
-        card.title = entry.title.isNotEmpty() ? entry.title : "Amp profile";
-        card.author = entry.author;
-        card.summary = entry.summary;
-        card.badge = entry.badge.isNotEmpty() ? entry.badge : "AMP";
-        card.coverUrl = entry.coverUrl;
-        card.selected = entry.id == activeId;
-        cards.push_back(std::move(card));
-    }
-    _library.setCards(std::move(cards));
+    _library.setContent(_processor.getProfileCatalog().entries(ProfileCatalog::Kind::Amp),
+                        _processor.getActiveAmpProfileId(), {});
 }
 
 void AmpProfilerPanel::loadProfile(const juce::String& id) {
@@ -714,7 +709,13 @@ CabinetIrPanel::CabinetIrPanel(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_library);
     addAndMakeVisible(_lowCutKnob);
     _processor.getProfileCatalog().addChangeListener(this);
-    _library.onCardClicked = [this](const juce::String& id) { loadProfile(id); };
+    _library.onSoundChosen = [this](const juce::String& id) { loadProfile(id); };
+    _library.onExtraChosen = [this](const juce::String& id) { loadProfile(id); };
+    _library.onDownloadRequested = [this](std::vector<juce::String> ids, const juce::String& thenLoad) {
+        if (onDownloadRequested) {
+            onDownloadRequested(std::move(ids), thenLoad);
+        }
+    };
 
     _cabEnabledAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor._apvts, "isCabEnabled", _cabEnabled);
@@ -737,34 +738,13 @@ CabinetIrPanel::~CabinetIrPanel() {
 }
 
 void CabinetIrPanel::showProfiles() {
-    std::vector<ProfileLibraryView::Card> cards;
-    ProfileLibraryView::Card importCard;
-    importCard.id = ProfileLibraryView::importWavId;
-    importCard.title = "Import WAV IR";
-    importCard.summary = "Load a wav, aiff, or flac impulse response.";
-    importCard.badge = "WAV";
-    importCard.spectra = false;
-    importCard.importWav = true;
-    importCard.selected = _processor.isIRLoaded() && _processor.getActiveIrProfileId().isEmpty();
-    cards.push_back(std::move(importCard));
-
     const auto activeId = _processor.getActiveIrProfileId();
-    for (const auto& entry : _processor.getProfileCatalog().entries(ProfileCatalog::Kind::Ir)) {
-        ProfileLibraryView::Card card;
-        card.id = entry.id;
-        card.title = entry.title.isNotEmpty() ? entry.title : "IR profile";
-        card.author = entry.author;
-        card.summary = entry.summary;
-        card.badge = entry.badge.isNotEmpty() ? entry.badge : "IR";
-        card.coverUrl = entry.coverUrl;
-        card.selected = entry.id == activeId;
-        cards.push_back(std::move(card));
-    }
-    _library.setCards(std::move(cards));
+    _library.setContent(_processor.getProfileCatalog().entries(ProfileCatalog::Kind::Ir), activeId,
+                        {{importWavId, "Import WAV IR", "wav, aiff, flac", _processor.isIRLoaded() && activeId.isEmpty()}});
 }
 
 void CabinetIrPanel::loadProfile(const juce::String& id) {
-    if (id == ProfileLibraryView::importWavId) {
+    if (id == importWavId) {
         importWavIr();
         return;
     }
@@ -926,7 +906,13 @@ PedalDrivePanel::PedalDrivePanel(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_levelKnob);
 
     _processor.getProfileCatalog().addChangeListener(this);
-    _library.onCardClicked = [this](const juce::String& id) { loadProfile(id); };
+    _library.onSoundChosen = [this](const juce::String& id) { loadProfile(id); };
+    _library.onExtraChosen = [this](const juce::String& id) { loadProfile(id); };
+    _library.onDownloadRequested = [this](std::vector<juce::String> ids, const juce::String& thenLoad) {
+        if (onDownloadRequested) {
+            onDownloadRequested(std::move(ids), thenLoad);
+        }
+    };
 
     _enabledAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor._apvts, "isPedalEnabled", _enabled);
@@ -954,30 +940,10 @@ PedalDrivePanel::~PedalDrivePanel() {
 }
 
 void PedalDrivePanel::showProfiles() {
-    std::vector<ProfileLibraryView::Card> cards;
     const auto cloneLoaded = _processor.isPedalModelLoaded();
-    ProfileLibraryView::Card circuit;
-    circuit.id = circuitId;
-    circuit.title = "Circuit";
-    circuit.summary = "Screamer, distortion, or boost.";
-    circuit.badge = "CIRCUIT";
-    circuit.spectra = false;
-    circuit.selected = !cloneLoaded;
-    cards.push_back(std::move(circuit));
-
-    const auto activeId = _processor.getActivePedalProfileId();
-    for (const auto& entry : _processor.getProfileCatalog().entries(ProfileCatalog::Kind::Pedal)) {
-        ProfileLibraryView::Card card;
-        card.id = entry.id;
-        card.title = entry.title.isNotEmpty() ? entry.title : "Pedal profile";
-        card.author = entry.author;
-        card.summary = entry.summary;
-        card.badge = entry.badge.isNotEmpty() ? entry.badge : "PEDAL";
-        card.coverUrl = entry.coverUrl;
-        card.selected = cloneLoaded && entry.id == activeId;
-        cards.push_back(std::move(card));
-    }
-    _library.setCards(std::move(cards));
+    _library.setContent(_processor.getProfileCatalog().entries(ProfileCatalog::Kind::Pedal),
+                        cloneLoaded ? _processor.getActivePedalProfileId() : juce::String{},
+                        {{circuitId, "Circuit", "Screamer, distortion, boost", !cloneLoaded}});
 }
 
 void PedalDrivePanel::loadProfile(const juce::String& id) {

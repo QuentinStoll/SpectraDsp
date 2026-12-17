@@ -3183,15 +3183,15 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
     return true;
 }
 
-bool ProfilerAudioProcessor::importEncryptedProfile(ProfileCatalog::Kind kind,
-                                                    const juce::String& id,
-                                                    const juce::String& title,
-                                                    const juce::MemoryBlock& cipher,
-                                                    const juce::MemoryBlock& key,
-                                                    int conditionProfile,
-                                                    float conditionAmount,
-                                                    bool local,
-                                                    juce::String* errorMessage) {
+bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
+                                                   const juce::String& id,
+                                                   const juce::String& title,
+                                                   const juce::MemoryBlock& cipher,
+                                                   const juce::MemoryBlock& key,
+                                                   int conditionProfile,
+                                                   float conditionAmount,
+                                                   bool local,
+                                                   juce::String* errorMessage) {
     const auto* bytes = static_cast<const char*>(cipher.getData());
     const auto plainAudio = cipher.getSize() >= 4 &&
                             (std::memcmp(bytes, "RIFF", 4) == 0 || std::memcmp(bytes, "FORM", 4) == 0 ||
@@ -3209,7 +3209,20 @@ bool ProfilerAudioProcessor::importEncryptedProfile(ProfileCatalog::Kind kind,
     if (key.getSize() == 32) {
         _profileCatalog.rememberKey(id, kind, key);
     }
-    return loadCatalogProfile(kind, id, errorMessage);
+    return true;
+}
+
+bool ProfilerAudioProcessor::importEncryptedProfile(ProfileCatalog::Kind kind,
+                                                    const juce::String& id,
+                                                    const juce::String& title,
+                                                    const juce::MemoryBlock& cipher,
+                                                    const juce::MemoryBlock& key,
+                                                    int conditionProfile,
+                                                    float conditionAmount,
+                                                    bool local,
+                                                    juce::String* errorMessage) {
+    return storeEncryptedProfile(kind, id, title, cipher, key, conditionProfile, conditionAmount, local, errorMessage) &&
+           loadCatalogProfile(kind, id, errorMessage);
 }
 
 bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,

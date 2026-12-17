@@ -69,6 +69,7 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/Components/CustomToggleButton.cpp
     Src/Components/FileDropZone.cpp
     Src/Components/ProfileLibraryView.cpp
+    Src/Components/SoundPickerView.cpp
     Src/Components/BlockPickerPage.cpp
     Src/Components/RouteMixPanel.cpp
     Src/Components/UpdateOfferDialog.cpp
@@ -117,6 +118,7 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/ProfileManager.cpp
     Src/PresetManager.cpp
     Src/ProfileCatalog.cpp
+    Src/SoundGroups.cpp
     Src/UiSettings.cpp
     Src/PluginEditor.cpp
     Src/PluginProcessor.cpp

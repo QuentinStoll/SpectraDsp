@@ -33,9 +33,14 @@ class MarketplaceAccountPanel : public juce::Component,
                        float conditionAmount,
                        juce::String* errorMessage)>
         onEncryptedProfile;
+    // Même contrat, sans charger le profil dans la chaîne.
+    decltype(onEncryptedProfile) onStoredProfile;
 
     void start();
     void downloadById(const juce::String& id);
+    // Télécharge plusieurs sons d'un coup. `done` reçoit un message à afficher.
+    void downloadSounds(std::vector<juce::String> ids,
+                        std::function<void(bool success, const juce::String& message)> done);
     void setSavedPresetCount(int count);
 
     LibraryState getLibraryState() const noexcept;

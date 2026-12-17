@@ -129,6 +129,16 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     bool resetPresetToEmpty(int presetIndex, juce::String* errorMessage = nullptr);
     bool presetMatchesCurrentChain(int presetIndex) const;
     bool applyPreset(int presetIndex, juce::String* errorMessage = nullptr);
+    // Range le profil chiffré sans le charger dans la chaîne.
+    bool storeEncryptedProfile(ProfileCatalog::Kind kind,
+                               const juce::String& id,
+                               const juce::String& title,
+                               const juce::MemoryBlock& cipher,
+                               const juce::MemoryBlock& key,
+                               int conditionProfile,
+                               float conditionAmount,
+                               bool local,
+                               juce::String* errorMessage = nullptr);
     bool importEncryptedProfile(ProfileCatalog::Kind kind,
                                 const juce::String& id,
                                 const juce::String& title,

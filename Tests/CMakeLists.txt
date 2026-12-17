@@ -30,6 +30,7 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/ProfileManager.cpp
     ../Source/Src/PresetManager.cpp
     ../Source/Src/ProfileCatalog.cpp
+    ../Source/Src/SoundGroups.cpp
     ../Source/Src/UiSettings.cpp
     ../Source/Src/MarketplaceClient.cpp
     ../Source/Src/AppUpdate.cpp
@@ -180,6 +181,7 @@ endfunction()
 
 add_profiler_preset_test(RestoreChain "preset restores the chain")
 add_profiler_preset_test(EncryptedCatalog "catalog keeps profiles encrypted")
+add_profiler_preset_test(PackSounds "catalog groups pack sounds")
 
 function(add_profiler_audio_processor_test test_name case_name)
     add_test(NAME ProfilerTests.AudioProcessor.${test_name}

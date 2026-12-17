@@ -4,6 +4,8 @@
 
 #include <vector>
 
+#include "MarketplaceClient.h"
+
 // Account amp and IR profiles. The audio stays encrypted on disk.
 // Keys, when the server issues one, live only in this process.
 class ProfileCatalog : public juce::ChangeBroadcaster {
@@ -17,6 +19,16 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
     static juce::String nameOf(Kind kind);
     static Kind kindFromName(const juce::String& name);
 
+    // Place d'un profil dans un pack. Tout est vide pour un profil seul.
+    struct Sound {
+        juce::String packId;
+        juce::String packTitle;
+        juce::String name;
+        juce::String gain;
+        juce::String variant;
+        std::vector<Marketplace::KnobSetting> settings;
+    };
+
     struct Entry {
         juce::String id;
         juce::String title;
@@ -29,6 +41,7 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
         float conditionAmount = 0.0f;
         bool cipherOnDisk = false;
         bool local = false;
+        Sound sound;
     };
 
     struct Listing {
@@ -41,6 +54,7 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
         Kind kind = Kind::Amp;
         int conditionProfile = 0;
         float conditionAmount = 0.0f;
+        Sound sound;
     };
 
     explicit ProfileCatalog(juce::File directory = {});

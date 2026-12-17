@@ -5,6 +5,7 @@
 #include "PluginProcessor.h"
 #include "PresetManager.h"
 #include "ProfileCatalog.h"
+#include "SoundGroups.h"
 #include "TestRunner.h"
 
 namespace profiler_tests {
@@ -33,6 +34,7 @@ class PresetCatalogTests : public juce::UnitTest {
     void runTest() override {
         runCase("preset restores the chain", [this] { testPresetRestoresChain(); });
         runCase("catalog keeps profiles encrypted", [this] { testCatalogKeepsProfilesEncrypted(); });
+        runCase("catalog groups pack sounds", [this] { testCatalogGroupsPackSounds(); });
     }
 
    private:
@@ -51,6 +53,65 @@ class PresetCatalogTests : public juce::UnitTest {
         const auto folder = baseFolder.getChildFile(juce::Uuid().toDashedString());
         expect(folder.createDirectory().wasOk());
         return ScopedTestFolder(folder);
+    }
+
+    static ProfileCatalog::Listing packSound(const juce::String& id, const juce::String& gain, const juce::String& variant) {
+        ProfileCatalog::Listing listing;
+        listing.id = id;
+        listing.title = "Modern Cut - " + id;
+        listing.kind = ProfileCatalog::Kind::Pedal;
+        listing.sound = {"pack-1", "Modern Cut", id, gain, variant, {{"Gain", 2.0f}}};
+        return listing;
+    }
+
+    void testCatalogGroupsPackSounds() {
+        auto root = makeTestFolder();
+        {
+            ProfileCatalog catalog(root.folder);
+            ProfileCatalog::Listing alone;
+            alone.id = "own";
+            alone.title = "My pedal";
+            alone.kind = ProfileCatalog::Kind::Pedal;
+            catalog.syncAccount({packSound("chug-high", "high", "Chug"), packSound("12h-mid", "mid", "12h"), alone,
+                                 packSound("12h-low", "low", "12h"), packSound("chug-ultra", "ultra", "Chug")});
+        }
+
+        // Le rangement survit au redémarrage.
+        ProfileCatalog catalog(root.folder);
+        const auto groups = SoundGroups::group(catalog.entries(ProfileCatalog::Kind::Pedal));
+        expectEquals(static_cast<int>(groups.size()), 2);
+        const auto& pack = groups.front();
+        expectEquals(pack.title, juce::String("Modern Cut"));
+        expectEquals(static_cast<int>(pack.sounds.size()), 4);
+        expectEquals(pack.sounds[0].id, juce::String("12h-low"));
+        expectEquals(pack.sounds[3].id, juce::String("chug-ultra"));
+        expectEquals(pack.downloaded(), 0);
+        expectEquals(static_cast<int>(pack.sounds[0].sound.settings.size()), 1);
+        expectEquals(SoundGroups::soundName(pack.sounds[2]), juce::String::fromUTF8("High \xc2\xb7 Chug"));
+        expectEquals(groups.back().title, juce::String("My pedal"));
+        expect(!groups.back().isPack());
+
+        const auto grid = SoundGroups::grid(pack);
+        expect(grid.isValid());
+        expectEquals(grid.gains.size(), 4);
+        expectEquals(static_cast<int>(grid.rows.size()), 2);
+        expectEquals(grid.rows[0].cells[2], -1);
+        expectEquals(grid.rows[1].cells[3], 3);
+        expect(!SoundGroups::grid(groups.back()).isValid());
+
+        // Sans gain, ou avec deux sons dans la même case, le pack devient une liste.
+        auto unsorted = pack;
+        unsorted.sounds[0].sound.gain.clear();
+        expect(!SoundGroups::grid(unsorted).isValid());
+        auto collision = pack;
+        collision.sounds[1].sound.gain = "low";
+        expect(!SoundGroups::grid(collision).isValid());
+
+        expect(SoundGroups::matches(pack, "modern"));
+        expect(!SoundGroups::matches(pack, "velvet"));
+        expectEquals(SoundGroups::clockLabel(0.0f), juce::String("12h"));
+        expectEquals(SoundGroups::clockLabel(-3.0f), juce::String("9h"));
+        expectEquals(SoundGroups::clockLabel(2.5f), juce::String("2h30"));
     }
 
     void testPresetRestoresChain() {

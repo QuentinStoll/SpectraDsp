@@ -10,8 +10,9 @@
 #include "Components/CustomKnob.h"
 #include "Components/CustomLevelMeter.h"
 #include "Components/CustomToggleButton.h"
-#include "Components/ProfileLibraryView.h"
+#include "Components/SoundPickerView.h"
 #include "Modules/BasicEqModule.h"
+#include "Stylesheet.h"
 
 class ProfilerAudioProcessor;
 
@@ -104,19 +105,21 @@ class AmpProfilerPanel : public juce::Component,
     std::function<void(const juce::String&, bool)> onStatusMessage;
     std::function<void()> onAssetsChanged;
     std::function<void(const juce::String& profileId)> onProfileUnavailable;
+    std::function<void(std::vector<juce::String> ids, const juce::String& thenLoad)> onDownloadRequested;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void loadProfile(const juce::String& id);
+    void setDownloading(bool downloading) { _library.setDownloading(downloading); }
 
    private:
     ProfilerAudioProcessor& _processor;
     juce::Label _title{"", "Amp"};
     juce::Label _bypassLabel{"", "No model loaded"};
     CustomToggleButton _ampEnabled{"Amp Enabled"};
-    ProfileLibraryView _library;
+    SoundPickerView _library{ProfilerStyle::Colors::rigAmp};
 
     void showProfiles();
-    void loadProfile(const juce::String& id);
     void refreshNetworkSize();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
     CustomKnob _outputKnob{"Gain", -12.0f, 12.0f, 0.0f, "dB"};
@@ -140,20 +143,22 @@ class CabinetIrPanel : public juce::Component,
     std::function<void(const juce::String&, bool)> onStatusMessage;
     std::function<void()> onAssetsChanged;
     std::function<void(const juce::String& profileId)> onProfileUnavailable;
+    std::function<void(std::vector<juce::String> ids, const juce::String& thenLoad)> onDownloadRequested;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void loadProfile(const juce::String& id);
+    void setDownloading(bool downloading) { _library.setDownloading(downloading); }
 
    private:
     ProfilerAudioProcessor& _processor;
     juce::Label _title{"", "Cabinet / IR"};
     juce::Label _bypassLabel{"", "No IR loaded"};
     CustomToggleButton _cabEnabled{"Cab Enabled"};
-    ProfileLibraryView _library;
+    SoundPickerView _library{ProfilerStyle::Colors::rigCab};
     std::unique_ptr<juce::FileChooser> _irChooser;
 
     void showProfiles();
-    void loadProfile(const juce::String& id);
     void importWavIr();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
     CustomKnob _lowCutKnob{"Low Cut", 20.0f, 250.0f, 80.0f, "Hz", 1.0f};
@@ -192,10 +197,13 @@ class PedalDrivePanel : public juce::Component,
     std::function<void(const juce::String&, bool)> onStatusMessage;
     std::function<void()> onAssetsChanged;
     std::function<void(const juce::String& profileId)> onProfileUnavailable;
+    std::function<void(std::vector<juce::String> ids, const juce::String& thenLoad)> onDownloadRequested;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
     void refreshBypassState();
+    void loadProfile(const juce::String& id);
+    void setDownloading(bool downloading) { _library.setDownloading(downloading); }
 
    private:
     static constexpr const char* circuitId = "pedal-circuit";
@@ -203,7 +211,7 @@ class PedalDrivePanel : public juce::Component,
     ProfilerAudioProcessor& _processor;
     juce::Label _title{"", "Overdrive"};
     juce::Label _bypassLabel{"", "Bypassed"};
-    ProfileLibraryView _library;
+    SoundPickerView _library{ProfilerStyle::Colors::rigPedal};
     CustomComboBox _model;
     CustomToggleButton _enabled{"Pedal Enabled"};
     CustomKnob _driveKnob{"Drive", 0.0f, 10.0f, 4.0f, ""};
@@ -216,7 +224,6 @@ class PedalDrivePanel : public juce::Component,
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _levelAttachment;
 
     void showProfiles();
-    void loadProfile(const juce::String& id);
     void refreshNetworkSize();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
     juce::TextButton _networkSize{"Lourd"};

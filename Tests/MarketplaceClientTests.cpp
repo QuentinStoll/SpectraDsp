@@ -183,6 +183,18 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(library.items[1].irFileUrl.isEmpty());
         expect(library.items[1].hasIntegratedIr);
         expect(library.items[1].source == "free");
+        expect(library.items[0].packId.isEmpty());
+        expect(library.items[0].settings.empty());
+
+        transport->responseBody = R"({"user":{"id":"user-1"},"library":[{"id":"file-1","title":"Modern Cut - High","packId":"pack-9","packTitle":"Modern Cut","profileTitle":"High - Chug","gainLevel":"high","variant":"Chug","settings":[{"name":"Gain","value":2},{"name":"","value":1},{"name":"Tone","value":40}],"kind":"pedal"}]})";
+        const auto pack = client.fetchLibrary("access-secret");
+        expectEquals(static_cast<int>(pack.items.size()), 1);
+        expectEquals(pack.items[0].packId, juce::String("pack-9"));
+        expectEquals(pack.items[0].packTitle, juce::String("Modern Cut"));
+        expectEquals(pack.items[0].gainLevel, juce::String("high"));
+        expectEquals(pack.items[0].variant, juce::String("Chug"));
+        expectEquals(static_cast<int>(pack.items[0].settings.size()), 2);
+        expect(pack.items[0].settings[1].value == 5.0f);
 
         transport->statusCode = 401;
         auto expired = client.fetchLibrary("access-secret");

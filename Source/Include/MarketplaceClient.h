@@ -42,6 +42,12 @@ struct LoginResult {
     juce::String message;
 };
 
+// Position d'un potard au moment de la capture : heures autour de midi (-5 à 5).
+struct KnobSetting {
+    juce::String name;
+    float value = 0.0f;
+};
+
 struct LibraryItem {
     juce::String entitlementId;
     juce::String acquiredAt;
@@ -58,6 +64,13 @@ struct LibraryItem {
     bool hasSeparateIr = false;
     juce::String conditionProfile{"off"};
     float conditionAmount = 0.0f;
+    // Sons d'un pack. Vides pour un serveur plus ancien et pour les captures personnelles.
+    juce::String packId;
+    juce::String packTitle;
+    juce::String profileTitle;
+    juce::String gainLevel;
+    juce::String variant;
+    std::vector<KnobSetting> settings;
 };
 
 inline juce::String badgeFor(const LibraryItem& item) {

@@ -33,56 +33,15 @@ bool remoteCoverUrl(const juce::String& url) {
 }
 }  // namespace
 
-class ProfileCardButton : public juce::Component {
-   public:
-    ProfileCardButton(ProfileLibraryView::Card card, std::function<void(const juce::String&)> clicked)
-        : _card(std::move(card)),
-          _clicked(std::move(clicked)) {
-        setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        if (_card.coverUrl.isNotEmpty()) {
-            juce::Component::SafePointer<ProfileCardButton> safe(this);
-            const auto url = _card.coverUrl;
-            ProfileLibraryView::loadCover(url, [safe, url](juce::Image image) {
-                if (safe == nullptr || safe->_card.coverUrl != url || !image.isValid()) {
-                    return;
-                }
-                safe->_card.image = std::move(image);
-                safe->repaint();
-            });
-        }
-    }
-
-    void paint(juce::Graphics& g) override {
-        ProfileLibraryView::paintCard(g, getLocalBounds().toFloat(), _card);
-    }
-
-    void mouseUp(const juce::MouseEvent& event) override {
-        if (!event.mouseWasClicked() || !_clicked) {
-            return;
-        }
-        auto clicked = _clicked;
-        const auto id = _card.id;
-        juce::MessageManager::callAsync([clicked, id]() {
-            if (clicked) {
-                clicked(id);
-            }
-        });
-    }
-
-   private:
-    ProfileLibraryView::Card _card;
-    std::function<void(const juce::String&)> _clicked;
-};
-
 void ProfileLibraryView::paintCard(juce::Graphics& g, juce::Rectangle<float> area, const Card& card) {
     auto bounds = area.reduced(1.0f);
     g.setColour(juce::Colour(0xff101218));
     g.fillRoundedRectangle(bounds, 12.0f);
 
     auto art = bounds.removeFromTop(juce::jmax(64.0f, bounds.getHeight() * 0.42f));
-    juce::ColourGradient gradient(card.importWav ? juce::Colour(0xff12324a) : juce::Colour(0xff2c1452),
+    juce::ColourGradient gradient(juce::Colour(0xff2c1452),
                                   art.getTopLeft(),
-                                  card.importWav ? juce::Colour(0xff1a4a62) : juce::Colour(0xff6d2454),
+                                  juce::Colour(0xff6d2454),
                                   art.getBottomRight(),
                                   false);
     juce::Path artPath;
@@ -98,7 +57,7 @@ void ProfileLibraryView::paintCard(juce::Graphics& g, juce::Rectangle<float> are
         g.fillPath(artPath);
         g.setColour(juce::Colours::white.withAlpha(0.16f));
         g.setFont(ProfilerStyle::Fonts::black(juce::jmin(34.0f, art.getHeight() * 0.42f)));
-        g.drawFittedText(card.importWav ? "WAV" : "PROFIL", art.toNearestInt(), juce::Justification::centred, 1);
+        g.drawFittedText("PROFIL", art.toNearestInt(), juce::Justification::centred, 1);
     }
     g.restoreState();
 
@@ -131,15 +90,8 @@ void ProfileLibraryView::paintCard(juce::Graphics& g, juce::Rectangle<float> are
         g.drawFittedText(card.summary, text.toNearestInt(), juce::Justification::topLeft, 3);
     }
 
-    g.setColour(card.selected ? ProfilerStyle::Colors::accentCyan : juce::Colour(0xff2a2c34));
-    g.drawRoundedRectangle(area.reduced(1.0f), 12.0f, card.selected ? 2.0f : 1.0f);
-}
-
-ProfileLibraryView::ProfileLibraryView() {
-    _viewport.setViewedComponent(&_row, false);
-    _viewport.setScrollBarsShown(false, true);
-    _viewport.getHorizontalScrollBar().setColour(juce::ScrollBar::thumbColourId, ProfilerStyle::Colors::accentCyan);
-    addAndMakeVisible(_viewport);
+    g.setColour(juce::Colour(0xff2a2c34));
+    g.drawRoundedRectangle(area.reduced(1.0f), 12.0f, 1.0f);
 }
 
 void ProfileLibraryView::loadCover(const juce::String& url, std::function<void(juce::Image)> ready) {
@@ -193,51 +145,4 @@ void ProfileLibraryView::loadCover(const juce::String& url, std::function<void(j
             }
         });
     }).detach();
-}
-
-void ProfileLibraryView::setCards(std::vector<Card> cards) {
-    _empty = cards.empty();
-    _viewport.setVisible(!_empty);
-    _buttons.clear();
-    _row.removeAllChildren();
-    for (const auto& card : cards) {
-        auto button = std::make_unique<ProfileCardButton>(card, [this](const juce::String& id) {
-            if (onCardClicked) {
-                onCardClicked(id);
-            }
-        });
-        _row.addAndMakeVisible(*button);
-        _buttons.push_back(std::move(button));
-    }
-    layoutCards();
-    repaint();
-}
-
-void ProfileLibraryView::resized() {
-    _viewport.setBounds(getLocalBounds());
-    layoutCards();
-}
-
-void ProfileLibraryView::paint(juce::Graphics& g) {
-    if (!_empty) {
-        return;
-    }
-    g.setColour(ProfilerStyle::Colors::textMuted);
-    g.setFont(ProfilerStyle::Fonts::regular(13.0f));
-    g.drawFittedText("Sign in on the Library page to see the profiles on this account.",
-                     getLocalBounds().reduced(12),
-                     juce::Justification::centred,
-                     2);
-}
-
-void ProfileLibraryView::layoutCards() {
-    constexpr int cardWidth = 176;
-    constexpr int gap = 10;
-    const auto height = juce::jmax(1, _viewport.getHeight());
-    int x = 0;
-    for (auto* child : _row.getChildren()) {
-        child->setBounds(x, 0, cardWidth, height);
-        x += cardWidth + gap;
-    }
-    _row.setSize(juce::jmax(x, _viewport.getWidth()), height);
 }

@@ -238,6 +238,26 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
         showOverlay(OverlayMode::Library);
         _libraryView.downloadAccountProfile(id);
     };
+    const auto downloadFor = [this](auto& panel) {
+        return [this, &panel](std::vector<juce::String> ids, const juce::String& thenLoad) {
+            panel.setDownloading(true);
+            showStatus("Downloading...", true);
+            juce::Component::SafePointer<ProfilerAudioProcessorEditor> safe(this);
+            _libraryView.downloadSounds(std::move(ids), [safe, &panel, thenLoad](bool success, const juce::String& message) {
+                if (safe == nullptr) {
+                    return;
+                }
+                panel.setDownloading(false);
+                safe->showStatus(message, success);
+                if (success && thenLoad.isNotEmpty() && panel.isVisible()) {
+                    panel.loadProfile(thenLoad);
+                }
+            });
+        };
+    };
+    _ampPanel.onDownloadRequested = downloadFor(_ampPanel);
+    _cabinetPanel.onDownloadRequested = downloadFor(_cabinetPanel);
+    _pedalPanel.onDownloadRequested = downloadFor(_pedalPanel);
     _pedalPanel.onStatusMessage = [this](const juce::String& message, bool success) {
         showStatus(message, success);
     };
@@ -611,7 +631,8 @@ void ProfilerAudioProcessorEditor::resized() {
     _topBar.setBounds(area.removeFromTop(75));
 
     if (_overlayMode == OverlayMode::None) {
-        constexpr int editHeight = 248;
+        // La grille des sons respire sur un grand écran sans manger la chaîne sur un petit.
+        const auto editHeight = juce::jlimit(248, 340, area.getHeight() - 300);
         _editHost.setBounds(area.removeFromBottom(juce::jmin(editHeight, juce::jmax(0, area.getHeight() - 160))));
         _signalChain.setBounds(area);
 

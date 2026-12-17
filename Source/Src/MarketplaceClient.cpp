@@ -250,6 +250,21 @@ LibraryItem parseItem(const juce::var& item) {
         libraryItem.conditionProfile = conditionProfile;
     }
     libraryItem.conditionAmount = juce::jlimit(0.0f, 100.0f, jsonFloat(item, "conditionAmount", 0.0f));
+    libraryItem.packId = jsonString(item, "packId");
+    libraryItem.packTitle = jsonString(item, "packTitle");
+    libraryItem.profileTitle = jsonString(item, "profileTitle");
+    libraryItem.gainLevel = jsonString(item, "gainLevel");
+    libraryItem.variant = jsonString(item, "variant");
+    if (auto* object = item.getDynamicObject()) {
+        if (auto* settings = object->getProperty("settings").getArray()) {
+            for (const auto& setting : *settings) {
+                const auto name = jsonString(setting, "name");
+                if (name.isNotEmpty()) {
+                    libraryItem.settings.push_back({name, juce::jlimit(-5.0f, 5.0f, jsonFloat(setting, "value", 0.0f))});
+                }
+            }
+        }
+    }
     return libraryItem;
 }
 }  // namespace
