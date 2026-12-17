@@ -93,6 +93,7 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
     addAndMakeVisible(_presetPanel);
     addAndMakeVisible(_marketplacePanel);
     addAndMakeVisible(_accountPanel);
+    _accountPanel.setDeviceId(_audioProcessor.spectraDeviceId());
     addChildComponent(_notificationBanner);
 
     _presetPanel.onPresetLoaded = [this](const juce::String& warning) {
@@ -128,6 +129,33 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
             }
         }
         catalog.syncAccount(listings);
+    };
+    _accountPanel.onSessionEnded = [this]() {
+        _audioProcessor.getProfileCatalog().forgetAccountKeys();
+    };
+    _accountPanel.onMissingKeys = [this]() {
+        const auto& catalog = _audioProcessor.getProfileCatalog();
+        std::vector<juce::String> ids;
+        for (const auto kind : {ProfileCatalog::Kind::Amp, ProfileCatalog::Kind::Pedal, ProfileCatalog::Kind::Ir}) {
+            for (const auto& entry : catalog.entries(kind)) {
+                juce::MemoryBlock key;
+                if (entry.cipherOnDisk && !entry.local && !entry.id.endsWith("-cab") && !catalog.copyKey(entry.id, kind, key)) {
+                    ids.push_back(entry.id);
+                }
+                key.fillWith(0);
+            }
+        }
+        return ids;
+    };
+    _accountPanel.onKeyFetched = [this](const juce::String& id, const juce::MemoryBlock& key) {
+        auto& catalog = _audioProcessor.getProfileCatalog();
+        for (const auto kind : {ProfileCatalog::Kind::Amp, ProfileCatalog::Kind::Pedal, ProfileCatalog::Kind::Ir}) {
+            const auto* entry = catalog.find(id, kind);
+            if (entry != nullptr && entry->cipherOnDisk) {
+                catalog.rememberKey(id, kind, key);
+            }
+        }
+        refreshMarketplace();
     };
     _accountPanel.onEncryptedProfile = [this](const juce::String& accessToken, const juce::String& id, const juce::String& title,
                                               const juce::String& kind, const juce::MemoryBlock& cipher, const juce::MemoryBlock& key,

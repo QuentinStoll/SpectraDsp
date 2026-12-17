@@ -22,6 +22,8 @@ class AmpCapturePanel : public juce::Component,
     explicit AmpCapturePanel(ProfilerAudioProcessor& processor, Target target = Target::Amp);
     ~AmpCapturePanel() override;
 
+    bool isBusy() const noexcept { return _busy || _polling; }
+
     void paint(juce::Graphics& g) override;
     void resized() override;
 

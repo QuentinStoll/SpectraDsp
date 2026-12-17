@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "Localisation.h"
+
 namespace {
 const juce::StringArray& gainOrder() {
     static const juce::StringArray order{"clean", "low", "mid", "high", "ultra"};
@@ -110,7 +112,7 @@ bool matches(const Group& group, const juce::String& search) {
 juce::String clockLabel(float value) {
     const auto total = ((24 + juce::roundToInt(value * 2.0f)) % 24 + 24) % 24;
     const auto hour = total / 2 == 0 ? 12 : total / 2;
-    return juce::String(hour) + (total % 2 == 0 ? "h" : "h30");
+    return tr(total % 2 == 0 ? "{0}:00" : "{0}:30", {juce::String(hour)});
 }
 
 }  // namespace SoundGroups

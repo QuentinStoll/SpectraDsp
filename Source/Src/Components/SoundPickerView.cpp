@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Components/ProfileLibraryView.h"
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -10,7 +12,7 @@ constexpr int kListWidth = 214;
 constexpr int kKnobsWidth = 216;
 constexpr int kColumnGap = 10;
 constexpr int kSearchHeight = 26;
-constexpr int kListRowHeight = 38;
+constexpr int kListRowHeight = 44;
 constexpr int kHeaderHeight = 16;
 constexpr int kFooterHeight = 28;
 constexpr int kVariantWidth = 58;
@@ -113,7 +115,7 @@ class SoundPickerView::Cell : public juce::Button {
 
 SoundPickerView::SoundPickerView(juce::Colour accent)
     : _accent(accent) {
-    _search.setTextToShowWhenEmpty("Search a pack", ProfilerStyle::Colors::textMuted);
+    _search.setTextToShowWhenEmpty(tr("Search a pack"), ProfilerStyle::Colors::textMuted);
     _search.setFont(ProfilerStyle::Fonts::regular(11.0f));
     _search.setColour(juce::TextEditor::backgroundColourId, juce::Colours::black);
     _search.setColour(juce::TextEditor::textColourId, ProfilerStyle::Colors::text);
@@ -140,8 +142,8 @@ SoundPickerView::SoundPickerView(juce::Colour accent)
         button->setColour(juce::TextButton::buttonColourId, juce::Colours::black);
         addChildComponent(*button);
     }
-    _previous.setTooltip("Previous sound");
-    _next.setTooltip("Next sound");
+    _previous.setTooltip(tr("Previous sound"));
+    _next.setTooltip(tr("Next sound"));
     _previous.onClick = [this]() { step(-1); };
     _next.onClick = [this]() { step(1); };
 
@@ -178,14 +180,46 @@ void SoundPickerView::setContent(const std::vector<ProfileCatalog::Entry>& entri
     } else if (!stillThere) {
         wanted = _groups.empty() ? juce::String{} : _groups.front().key;
     }
+    loadCovers();
     applySearch();
     showGroup(wanted);
+}
+
+// La pochette du pack est celle publiée sur le marketplace.
+juce::String SoundPickerView::coverUrlOf(const SoundGroups::Group& group) {
+    for (const auto& sound : group.sounds) {
+        if (sound.coverUrl.isNotEmpty()) {
+            return sound.coverUrl;
+        }
+    }
+    return {};
+}
+
+void SoundPickerView::loadCovers() {
+    for (const auto& group : _groups) {
+        const auto url = coverUrlOf(group);
+        if (url.isEmpty() || !_requestedCovers.insert(url).second) {
+            continue;
+        }
+        juce::Component::SafePointer<SoundPickerView> safe(this);
+        ProfileLibraryView::loadCover(url, [safe, url](juce::Image image) {
+            if (safe == nullptr) {
+                return;
+            }
+            if (!image.isValid()) {
+                safe->_requestedCovers.erase(url);
+                return;
+            }
+            safe->_covers[url] = image;
+            safe->_list.repaint();
+        });
+    }
 }
 
 void SoundPickerView::setDownloading(bool downloading) {
     _downloading = downloading;
     _download.setEnabled(!downloading);
-    _download.setButtonText(downloading ? "Downloading..." : "Download the pack");
+    _download.setButtonText(downloading ? tr("Downloading...") : tr("Download the pack"));
 }
 
 const SoundGroups::Group* SoundPickerView::shownGroup() const {
@@ -251,7 +285,8 @@ void SoundPickerView::rebuildCells() {
             cell->id = id;
             cell->chosen = id == _activeId;
             cell->available = entry->cipherOnDisk;
-            cell->setTooltip(SoundGroups::soundName(*entry) + (entry->cipherOnDisk ? "" : " (not downloaded)"));
+            cell->setTooltip(SoundGroups::soundName(*entry) +
+                             (entry->cipherOnDisk ? juce::String{} : " " + tr("(not downloaded)")));
             cell->onClick = [this, id]() { choose(id); };
         } else {
             cell->setEnabled(false);
@@ -276,9 +311,9 @@ void SoundPickerView::rebuildCells() {
     } else {
         for (const auto& entry : group->sounds) {
             const auto name = group->isPack() ? SoundGroups::soundName(entry)
-                                              : (entry.id == _activeId ? juce::String("Loaded")
-                                                 : entry.cipherOnDisk  ? juce::String("Load")
-                                                                       : juce::String("Download"));
+                                              : (entry.id == _activeId ? tr("Loaded")
+                                                 : entry.cipherOnDisk  ? tr("Load")
+                                                                       : tr("Download"));
             add(name, &entry);
         }
     }
@@ -448,24 +483,24 @@ void SoundPickerView::paint(juce::Graphics& g) {
     if (group == nullptr) {
         g.setColour(ProfilerStyle::Colors::textMuted);
         g.setFont(ProfilerStyle::Fonts::regular(11.0f));
-        g.drawFittedText("No profile on this account yet.", _centre, juce::Justification::centred, 2);
+        g.drawFittedText(tr("No profile on this account yet."), _centre, juce::Justification::centred, 2);
         return;
     }
 
     if (_knobs != nullptr) {
         g.setColour(ProfilerStyle::Colors::textMuted);
         g.setFont(ProfilerStyle::Fonts::regular(9.0f));
-        g.drawText("SETTINGS AT CAPTURE", _knobArea.withHeight(kHeaderHeight), juce::Justification::centred, false);
+        g.drawText(tr("SETTINGS AT CAPTURE"), _knobArea.withHeight(kHeaderHeight), juce::Justification::centred, false);
     }
 
     const auto pack = group->isPack();
     if (pack && waitingForDownload()) {
         g.setColour(ProfilerStyle::Colors::text);
         g.setFont(ProfilerStyle::Fonts::regular(11.0f));
-        g.drawFittedText("Bought, not downloaded yet", _centre.withBottom(_download.getY() - 6).removeFromBottom(20),
+        g.drawFittedText(tr("Bought, not downloaded yet"), _centre.withBottom(_download.getY() - 6).removeFromBottom(20),
                          juce::Justification::centred, 1);
         g.setColour(ProfilerStyle::Colors::textMuted);
-        g.drawFittedText("All " + juce::String(static_cast<int>(group->sounds.size())) + " sounds arrive at once",
+        g.drawFittedText(tr("All {0} sounds arrive at once", {juce::String(static_cast<int>(group->sounds.size()))}),
                          _centre.withTop(_download.getBottom() + 6).removeFromTop(20), juce::Justification::centred, 1);
         return;
     }
@@ -478,7 +513,7 @@ void SoundPickerView::paint(juce::Graphics& g) {
         g.setColour(ProfilerStyle::Colors::textMuted);
         g.setFont(ProfilerStyle::Fonts::regular(10.0f));
         if (group->author.isNotEmpty()) {
-            g.drawFittedText("By " + group->author, header, juce::Justification::centred, 1);
+            g.drawFittedText(tr("By {0}", {group->author}), header, juce::Justification::centred, 1);
         }
         return;
     }
@@ -486,7 +521,7 @@ void SoundPickerView::paint(juce::Graphics& g) {
     const auto* sound = shownSound();
     g.setColour(ProfilerStyle::Colors::text);
     g.setFont(ProfilerStyle::Fonts::bold(13.0f));
-    g.drawFittedText(sound->id == _activeId ? SoundGroups::soundName(*sound) : juce::String("Pick a sound"),
+    g.drawFittedText(sound->id == _activeId ? SoundGroups::soundName(*sound) : tr("Pick a sound"),
                      _centre.withTop(_centre.getBottom() - kFooterHeight).reduced(40, 0), juce::Justification::centred, 1);
 
     if (!_grid.isValid()) {
@@ -529,6 +564,7 @@ void SoundPickerView::paintListBoxItem(int row, juce::Graphics& g, int width, in
     juce::String title;
     juce::String detail;
     juce::String badgeText;
+    juce::Image cover;
     auto selected = false;
     if (row < static_cast<int>(_extras.size())) {
         const auto& extra = _extras[static_cast<size_t>(row)];
@@ -539,12 +575,16 @@ void SoundPickerView::paintListBoxItem(int row, juce::Graphics& g, int width, in
     } else {
         const auto& group = _groups[static_cast<size_t>(_visible[static_cast<size_t>(row) - _extras.size()])];
         title = group.title;
-        detail = group.isPack() ? juce::String(static_cast<int>(group.sounds.size())) + " sounds" : group.author;
+        detail = group.isPack() ? tr("{0} sounds", {juce::String(static_cast<int>(group.sounds.size()))}) : group.author;
         if (group.downloaded() == 0) {
-            detail << (detail.isEmpty() ? "" : juce::String::fromUTF8(" \xc2\xb7 ")) << "to download";
+            detail << (detail.isEmpty() ? "" : juce::String::fromUTF8(" \xc2\xb7 ")) << tr("to download");
         }
         badgeText = initials(title);
         selected = group.key == _shownKey;
+        const auto found = _covers.find(coverUrlOf(group));
+        if (found != _covers.end()) {
+            cover = found->second;
+        }
     }
 
     auto area = juce::Rectangle<int>(0, 0, width, height).reduced(1, 2);
@@ -555,11 +595,20 @@ void SoundPickerView::paintListBoxItem(int row, juce::Graphics& g, int width, in
         g.drawRoundedRectangle(area.toFloat().reduced(0.5f), 6.0f, 1.0f);
     }
     area.reduce(5, 3);
-    const auto badge = area.removeFromLeft(area.getHeight());
-    g.setColour(_accent);
-    g.drawRoundedRectangle(badge.toFloat(), 5.0f, 1.0f);
-    g.setFont(ProfilerStyle::Fonts::bold(10.0f));
-    g.drawFittedText(badgeText, badge, juce::Justification::centred, 1);
+    const auto badge = area.removeFromLeft(area.getHeight() * 4 / 3);
+    if (cover.isValid()) {
+        juce::Graphics::ScopedSaveState state(g);
+        juce::Path frame;
+        frame.addRoundedRectangle(badge.toFloat(), 5.0f);
+        g.reduceClipRegion(frame);
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(cover, badge.toFloat(), juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+    } else {
+        g.setColour(_accent);
+        g.drawRoundedRectangle(badge.toFloat(), 5.0f, 1.0f);
+        g.setFont(ProfilerStyle::Fonts::bold(10.0f));
+        g.drawFittedText(badgeText, badge, juce::Justification::centred, 1);
+    }
     area.removeFromLeft(8);
     g.setColour(ProfilerStyle::Colors::text);
     g.setFont(ProfilerStyle::Fonts::bold(11.0f));

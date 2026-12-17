@@ -1,6 +1,21 @@
 #pragma once
 #include <JuceHeader.h>
 
+#if !JUCE_WINDOWS
+#include <sys/stat.h>
+#endif
+
+/**
+ * Restricts a file holding secrets to its owner. Windows user folders already are.
+ */
+inline void keepPrivate(const juce::File& file) {
+#if JUCE_WINDOWS
+    juce::ignoreUnused(file);
+#else
+    ::chmod(file.getFullPathName().toRawUTF8(), S_IRUSR | S_IWUSR);
+#endif
+}
+
 /**
  * Returns the JUCE File object pointing to the application's data subfolder.
  * Path: [AppData]/[PluginName]

@@ -11,6 +11,7 @@
 #include "Components/CustomLevelMeter.h"
 #include "Components/CustomToggleButton.h"
 #include "Components/SoundPickerView.h"
+#include "Localisation.h"
 #include "Modules/BasicEqModule.h"
 #include "Stylesheet.h"
 
@@ -79,13 +80,13 @@ class InputGatePanel : public juce::Component {
 
    private:
     juce::AudioProcessorValueTreeState& _apvts;
-    juce::Label _title{"", "Input / Gate"};
-    juce::Label _summary{"", "Input trim and noise gate (threshold, decay, depth) before the amp model."};
-    juce::TextButton _bypass{"Bypass"};
-    CustomKnob _inputTrimKnob{"Input Trim", -12.0f, 12.0f, 0.0f, "dB"};
-    CustomKnob _noiseGateKnob{"Threshold", 0.0f, 60.0f, 10.0f, "dB"};
-    CustomKnob _noiseDecayKnob{"Decay", 20.0f, 500.0f, 250.0f, "ms", 1.0f};
-    CustomKnob _noiseDepthKnob{"Depth", 1.5f, 10.0f, 3.0f, ":1"};
+    juce::Label _title{"", tr("Input / Gate")};
+    juce::Label _summary{"", tr("Input trim and noise gate (threshold, decay, depth) before the amp model.")};
+    juce::TextButton _bypass{tr("Bypass")};
+    CustomKnob _inputTrimKnob{tr("Input Trim"), -12.0f, 12.0f, 0.0f, "dB"};
+    CustomKnob _noiseGateKnob{tr("Threshold"), 0.0f, 60.0f, 10.0f, "dB"};
+    CustomKnob _noiseDecayKnob{tr("Decay"), 20.0f, 500.0f, 250.0f, "ms", 1.0f};
+    CustomKnob _noiseDepthKnob{tr("Depth"), 1.5f, 10.0f, 3.0f, ":1"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _inputAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _noiseAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _decayAttachment;
@@ -114,17 +115,17 @@ class AmpProfilerPanel : public juce::Component,
 
    private:
     ProfilerAudioProcessor& _processor;
-    juce::Label _title{"", "Amp"};
-    juce::Label _bypassLabel{"", "No model loaded"};
-    CustomToggleButton _ampEnabled{"Amp Enabled"};
+    juce::Label _title{"", tr("Amp")};
+    juce::Label _bypassLabel{"", tr("No model loaded")};
+    CustomToggleButton _ampEnabled{tr("Amp Enabled")};
     SoundPickerView _library{ProfilerStyle::Colors::rigAmp};
 
     void showProfiles();
     void refreshNetworkSize();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
-    CustomKnob _outputKnob{"Gain", -12.0f, 12.0f, 0.0f, "dB"};
-    juce::TextButton _levelMatch{"Level Match"};
-    juce::TextButton _networkSize{"Lourd"};
+    CustomKnob _outputKnob{tr("Gain"), -12.0f, 12.0f, 0.0f, "dB"};
+    juce::TextButton _levelMatch{tr("Level Match")};
+    juce::TextButton _networkSize{tr("Auto")};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _levelMatchAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _ampEnabledAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _outputAttachment;
@@ -152,16 +153,16 @@ class CabinetIrPanel : public juce::Component,
 
    private:
     ProfilerAudioProcessor& _processor;
-    juce::Label _title{"", "Cabinet / IR"};
-    juce::Label _bypassLabel{"", "No IR loaded"};
-    CustomToggleButton _cabEnabled{"Cab Enabled"};
+    juce::Label _title{"", tr("Cabinet / IR")};
+    juce::Label _bypassLabel{"", tr("No IR loaded")};
+    CustomToggleButton _cabEnabled{tr("Cab Enabled")};
     SoundPickerView _library{ProfilerStyle::Colors::rigCab};
     std::unique_ptr<juce::FileChooser> _irChooser;
 
     void showProfiles();
     void importWavIr();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
-    CustomKnob _lowCutKnob{"Low Cut", 20.0f, 250.0f, 80.0f, "Hz", 1.0f};
+    CustomKnob _lowCutKnob{tr("Low Cut"), 20.0f, 250.0f, 80.0f, "Hz", 1.0f};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _cabEnabledAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _lowCutAttachment;
 
@@ -178,9 +179,9 @@ class EqPostFxPanel : public juce::Component {
     void refreshBypassState();
 
    private:
-    juce::Label _title{"", "EQ / Post-FX"};
-    juce::Label _bypassLabel{"", "Bypassed"};
-    CustomToggleButton _eqEnabled{"EQ Enabled"};
+    juce::Label _title{"", tr("EQ / Post-FX")};
+    juce::Label _bypassLabel{"", tr("Bypassed")};
+    CustomToggleButton _eqEnabled{tr("EQ Enabled")};
     EqResponseDisplay _eqDisplay;
     BasicEqModule _eqModule;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _eqAttachment;
@@ -209,14 +210,14 @@ class PedalDrivePanel : public juce::Component,
     static constexpr const char* circuitId = "pedal-circuit";
 
     ProfilerAudioProcessor& _processor;
-    juce::Label _title{"", "Overdrive"};
-    juce::Label _bypassLabel{"", "Bypassed"};
+    juce::Label _title{"", tr("Overdrive")};
+    juce::Label _bypassLabel{"", tr("Bypassed")};
     SoundPickerView _library{ProfilerStyle::Colors::rigPedal};
     CustomComboBox _model;
-    CustomToggleButton _enabled{"Pedal Enabled"};
-    CustomKnob _driveKnob{"Drive", 0.0f, 10.0f, 4.0f, ""};
-    CustomKnob _toneKnob{"Tone", 0.0f, 100.0f, 65.0f, "%", 1.0f};
-    CustomKnob _levelKnob{"Level", -24.0f, 24.0f, 0.0f, "dB"};
+    CustomToggleButton _enabled{tr("Pedal Enabled")};
+    CustomKnob _driveKnob{tr("Drive"), 0.0f, 10.0f, 4.0f, ""};
+    CustomKnob _toneKnob{tr("Tone"), 0.0f, 100.0f, 65.0f, "%", 1.0f};
+    CustomKnob _levelKnob{tr("Level"), -24.0f, 24.0f, 0.0f, "dB"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _enabledAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> _modelAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _driveAttachment;
@@ -226,7 +227,7 @@ class PedalDrivePanel : public juce::Component,
     void showProfiles();
     void refreshNetworkSize();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
-    juce::TextButton _networkSize{"Lourd"};
+    juce::TextButton _networkSize{tr("Auto")};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PedalDrivePanel)
 };
@@ -242,11 +243,11 @@ class MasterVolumePanel : public juce::Component,
 
    private:
     ProfilerAudioProcessor& _processor;
-    juce::Label _title{"", "Master Volume"};
-    juce::Label _summary{"", "Output level after the signal chain."};
-    CustomKnob _masterKnob{"Master", 0.0f, 100.0f, 50.0f, "%", 1.0f};
-    CustomKnob _outputTrimKnob{"Output Trim", -12.0f, 12.0f, 0.0f, "dB"};
-    juce::TextButton _outputLimiter{"Limiter"};
+    juce::Label _title{"", tr("Master Volume")};
+    juce::Label _summary{"", tr("Output level after the signal chain.")};
+    CustomKnob _masterKnob{tr("Master"), 0.0f, 100.0f, 50.0f, "%", 1.0f};
+    CustomKnob _outputTrimKnob{tr("Output Trim"), -12.0f, 12.0f, 0.0f, "dB"};
+    juce::TextButton _outputLimiter{tr("Limiter")};
     Gui::VerticalLevelMeter _outputMeter;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _masterAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> _outputAttachment;

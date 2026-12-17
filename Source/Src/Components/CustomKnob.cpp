@@ -1,5 +1,6 @@
 #include "Components/CustomKnob.h"
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -45,7 +46,7 @@ CustomKnob::CustomKnob(const juce::String& name, float min, float max, float def
     _slider.setDoubleClickReturnValue(true, defaultValue);
     _slider.setMouseDragSensitivity(kNormalDragSensitivity);
 
-    _label.setText(juce::String(name).toUpperCase(), juce::dontSendNotification);
+    _label.setText(upperText(name), juce::dontSendNotification);
     _label.setJustificationType(juce::Justification::centred);
     _label.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     _label.setMinimumHorizontalScale(0.75f);

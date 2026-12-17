@@ -1,5 +1,6 @@
 #include "Components/UpdateOfferDialog.h"
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -220,7 +221,7 @@ void UpdateOfferDialog::paint(juce::Graphics& g) {
 
     g.setColour(ProfilerStyle::Colors::text);
     g.setFont(ProfilerStyle::Fonts::medium(18.0f * kScale));
-    g.drawText("Update available", placed.title, juce::Justification::centredLeft, true);
+    g.drawText(tr("Update available"), placed.title, juce::Justification::centredLeft, true);
 
     g.setColour(ProfilerStyle::Colors::text);
     g.setFont(ProfilerStyle::Fonts::medium(22.0f * kScale));
@@ -263,8 +264,8 @@ void UpdateOfferDialog::paint(juce::Graphics& g) {
         g.setFont(ProfilerStyle::Fonts::medium(13.0f * kScale));
         g.drawText(label, bounds, juce::Justification::centred, true);
     };
-    paintButton(later, "Later", false, _hovered == Hit::Later, _pressed == Hit::Later);
-    paintButton(install, "Install", true, _hovered == Hit::Install, _pressed == Hit::Install);
+    paintButton(later, tr("Later"), false, _hovered == Hit::Later, _pressed == Hit::Later);
+    paintButton(install, tr("Install"), true, _hovered == Hit::Install, _pressed == Hit::Install);
 }
 
 void UpdateOfferDialog::mouseMove(const juce::MouseEvent& event) {

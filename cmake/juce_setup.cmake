@@ -43,6 +43,7 @@ set(JUCE_MODULES_AVAILABLE
     juce_audio_processors
     juce_audio_utils
     juce_core
+    juce_cryptography
     juce_data_structures
     juce_dsp
     juce_events

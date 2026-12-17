@@ -3,9 +3,10 @@
 #include <JuceHeader.h>
 
 namespace UiSettings {
-int loadBackgroundColourPreset();
-void saveBackgroundColourPreset(int presetId);
-int normaliseBackgroundColourPreset(int presetId);
+
+// Langue de l'interface : 0 suit le système, 1 anglais, 2 français.
+int loadLanguageSetting();
+void saveLanguageSetting(int settingId);
 
 int loadTroubleshootingSetting();
 void saveTroubleshootingSetting(int settingId);

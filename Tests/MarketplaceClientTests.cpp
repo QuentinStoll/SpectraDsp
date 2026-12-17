@@ -1,3 +1,7 @@
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 #include <array>
 
 #include "MarketplaceClient.h"
@@ -225,6 +229,19 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(missingUrl.status == Marketplace::Status::BadRequest);
         expect(transport->url == hostedUrl);
 
+        transport->responseBody = R"({"id":"file-1","key":"d3JhcHBlZA=="})";
+        const auto key = client.ampKey("access-secret", "file-1", "ab12");
+        expect(key.status == Marketplace::Status::Success);
+        expect(transport->method == "POST", "A key is asked for one computer.");
+        expect(transport->url == "https://spectradsp.com/api/v1/plugin/captures/amp/file-1/key");
+        expect(transport->jsonBody.contains("ab12"));
+        expectEquals(key.message, juce::String("d3JhcHBlZA=="));
+        expect(client.ampKey("access-secret", "file-1", {}).status == Marketplace::Status::BadRequest);
+        transport->responseBody = "profile-bytes";
+
+        client.download("http://spectradsp.com/files/lead.profilerprofile", "access-secret");
+        expect(transport->bearerToken.isEmpty(), "The token never leaves unencrypted.");
+
         Marketplace::Session session;
         session.accessToken = "expired-access";
         session.refreshToken = "refresh-secret";
@@ -262,12 +279,27 @@ class MarketplaceClientTests : public juce::UnitTest {
         session.email = "a@profiler.audio";
 
         expect(Marketplace::saveSession(file, session));
+#if !JUCE_WINDOWS
+        struct stat info {};
+        expect(::stat(file.getFullPathName().toRawUTF8(), &info) == 0);
+        expectEquals(static_cast<int>(info.st_mode & 0077), 0);
+#endif
+        expect(!file.loadFileAsString().contains("access-secret"), "The token is not written in clear.");
+        expect(!file.loadFileAsString().contains("refresh-secret"));
         Marketplace::Session loaded;
         expect(Marketplace::loadSession(file, loaded));
         expectEquals(loaded.accessToken, session.accessToken);
         expectEquals(loaded.refreshToken, session.refreshToken);
         expectEquals(loaded.expiresIn, 120);
         expectEquals(loaded.email, session.email);
+
+        // Une session d'une ancienne version reste lisible, et ne reste pas en clair.
+        file.replaceWithText(R"({"accessToken":"old-access","refreshToken":"old-refresh","expiresIn":10,"user":{"id":"user-1","email":"a@profiler.audio"}})");
+        expect(Marketplace::loadSession(file, loaded));
+        expectEquals(loaded.refreshToken, juce::String("old-refresh"));
+        expect(!file.loadFileAsString().contains("old-refresh"));
+        expect(Marketplace::loadSession(file, loaded));
+        expectEquals(loaded.accessToken, juce::String("old-access"));
 
         Marketplace::clearSession(file);
         expect(!file.existsAsFile());

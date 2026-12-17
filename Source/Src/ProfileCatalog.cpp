@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <utility>
 
+#include "KeyVault.h"
+#include "Localisation.h"
 #include "SettingsPath.h"
+#include "SpectraEngine.h"
 
 namespace {
 const juce::Identifier profilesId{"profiles"};
@@ -25,6 +28,7 @@ const juce::Identifier variantId{"variant"};
 const juce::Identifier settingsId{"settings"};
 const juce::Identifier nameId{"name"};
 const juce::Identifier valueId{"value"};
+const juce::Identifier keyId{"key"};
 
 void writeSound(juce::DynamicObject& object, const ProfileCatalog::Sound& sound) {
     if (sound.packId.isEmpty()) {
@@ -142,6 +146,16 @@ void ProfileCatalog::syncAccount(const std::vector<Listing>& listings) {
         }
     }
 
+    // Un achat sorti de la bibliothèque perd sa clé.
+    for (const auto& existing : _entries) {
+        const auto kept = std::any_of(next.begin(), next.end(), [&](const Entry& entry) {
+            return entry.id == existing.id && entry.kind == existing.kind;
+        });
+        if (!kept) {
+            forgetKey(keyToken(existing.id, existing.kind));
+        }
+    }
+
     _entries = std::move(next);
     saveIndex();
     sendChangeMessage();
@@ -157,7 +171,7 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
                                  juce::String* errorMessage) {
     if (id.isEmpty() || cipher.getSize() == 0) {
         if (errorMessage != nullptr) {
-            *errorMessage = "This profile has no encrypted data.";
+            *errorMessage = tr("This profile has no encrypted data.");
         }
         return false;
     }
@@ -165,7 +179,7 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
     const auto folder = directory();
     if (!folder.isDirectory() && !folder.createDirectory().wasOk()) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Could not create the profile folder.";
+            *errorMessage = tr("Could not create the profile folder.");
         }
         return false;
     }
@@ -173,12 +187,12 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
     const auto file = cipherFile(id, kind);
     if (!file.replaceWithData(cipher.getData(), cipher.getSize())) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Could not store the encrypted profile.";
+            *errorMessage = tr("Could not store the encrypted profile.");
         }
         return false;
     }
 
-    // A key must never sit beside the cipher. Drop any leftover from older builds.
+    // A clear key must never sit beside the cipher. Drop any leftover from older builds.
     const auto leftoverKey = file.withFileExtension(".key");
     if (leftoverKey.existsAsFile()) {
         leftoverKey.deleteFile();
@@ -202,7 +216,7 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
                                                                      : "AMP";
     }
     if (local && (kind == Kind::Ir || kind == Kind::Pedal) && entry->summary.isEmpty()) {
-        entry->summary = "Captured in Spectra.";
+        entry->summary = tr("Captured in Spectra.");
     }
     saveIndex();
     sendChangeMessage();
@@ -210,32 +224,54 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
 }
 
 void ProfileCatalog::rememberKey(const juce::String& id, Kind kind, const juce::MemoryBlock& key) {
-    if (key.getSize() != 32) {
+    if (!SpectraEngine::isProfileKey(key.getSize())) {
         return;
     }
 
     const auto token = keyToken(id, kind);
-    for (auto& stored : _keys) {
-        if (stored.first == token) {
-            stored.second.fillWith(0);
-            stored.second = key;
-            return;
+    cacheKey(token, key);
+
+    juce::MemoryBlock sealed;
+    if (!KeyVault::seal(key, token, sealed)) {
+        return;
+    }
+    const auto* entry = find(id, kind);
+    auto object = std::make_unique<juce::DynamicObject>();
+    object->setProperty(keyId, sealed.toBase64Encoding());
+    object->setProperty(localId, entry != nullptr && entry->local);
+    auto vault = readVault();
+    vault.getDynamicObject()->setProperty(juce::Identifier(token), juce::var(object.release()));
+    writeVault(vault);
+}
+
+void ProfileCatalog::forgetAccountKeys() {
+    auto vault = readVault();
+    auto& stored = vault.getDynamicObject()->getProperties();
+    juce::StringArray kept;
+    for (int index = stored.size(); --index >= 0;) {
+        const auto name = stored.getName(index);
+        const auto value = stored.getValueAt(index);
+        if (static_cast<bool>(value.getProperty(localId, false))) {
+            kept.add(name.toString());
+        } else {
+            vault.getDynamicObject()->removeProperty(name);
         }
     }
-
-    _keys.emplace_back(token, key);
+    writeVault(vault);
+    for (auto it = _keys.begin(); it != _keys.end();) {
+        if (kept.contains(it->first)) {
+            ++it;
+        } else {
+            it->second.fillWith(0);
+            it = _keys.erase(it);
+        }
+    }
+    sendChangeMessage();
 }
 
 void ProfileCatalog::remove(const juce::String& id, Kind kind) {
     cipherFile(id, kind).deleteFile();
-    const auto token = keyToken(id, kind);
-    for (auto it = _keys.begin(); it != _keys.end(); ++it) {
-        if (it->first == token) {
-            it->second.fillWith(0);
-            _keys.erase(it);
-            break;
-        }
-    }
+    forgetKey(keyToken(id, kind));
     _entries.erase(std::remove_if(_entries.begin(), _entries.end(), [&](const Entry& entry) {
                        return entry.id == id && entry.kind == kind;
                    }),
@@ -254,12 +290,20 @@ bool ProfileCatalog::copyKey(const juce::String& id, Kind kind, juce::MemoryBloc
     key.reset();
     const auto token = keyToken(id, kind);
     for (const auto& stored : _keys) {
-        if (stored.first == token && stored.second.getSize() == 32) {
+        if (stored.first == token && SpectraEngine::isProfileKey(stored.second.getSize())) {
             key = stored.second;
             return true;
         }
     }
-    return false;
+
+    const auto vault = readVault();
+    const auto item = vault.getProperty(juce::Identifier(token), {});
+    juce::MemoryBlock sealed;
+    if (!sealed.fromBase64Encoding(item.getProperty(keyId, {}).toString()) || !KeyVault::open(sealed, token, key)) {
+        return false;
+    }
+    cacheKey(token, key);
+    return true;
 }
 
 const ProfileCatalog::Entry* ProfileCatalog::find(const juce::String& id, Kind kind) const {
@@ -386,6 +430,52 @@ ProfileCatalog::Entry* ProfileCatalog::findMutable(const juce::String& id, Kind 
         }
     }
     return nullptr;
+}
+
+void ProfileCatalog::cacheKey(const juce::String& token, const juce::MemoryBlock& key) const {
+    for (auto& stored : _keys) {
+        if (stored.first == token) {
+            stored.second.fillWith(0);
+            stored.second = key;
+            return;
+        }
+    }
+    _keys.emplace_back(token, key);
+}
+
+void ProfileCatalog::forgetKey(const juce::String& token) {
+    for (auto it = _keys.begin(); it != _keys.end(); ++it) {
+        if (it->first == token) {
+            it->second.fillWith(0);
+            _keys.erase(it);
+            break;
+        }
+    }
+    auto vault = readVault();
+    if (vault.getDynamicObject()->hasProperty(juce::Identifier(token))) {
+        vault.getDynamicObject()->removeProperty(juce::Identifier(token));
+        writeVault(vault);
+    }
+}
+
+juce::File ProfileCatalog::vaultFile() const {
+    return directory().getChildFile("keys.vault");
+}
+
+juce::var ProfileCatalog::readVault() const {
+    const auto file = vaultFile();
+    const auto parsed = file.existsAsFile() ? juce::JSON::parse(file.loadFileAsString()) : juce::var{};
+    return parsed.getDynamicObject() != nullptr ? parsed : juce::var(new juce::DynamicObject());
+}
+
+void ProfileCatalog::writeVault(const juce::var& vault) const {
+    const auto folder = directory();
+    if (!folder.isDirectory() && !folder.createDirectory().wasOk()) {
+        return;
+    }
+    if (vaultFile().replaceWithText(juce::JSON::toString(vault, false))) {
+        keepPrivate(vaultFile());
+    }
 }
 
 void ProfileCatalog::wipeKeys() {

@@ -1,6 +1,7 @@
 #include "Modules/StudioTopBar.h"
 
 #include "BinaryData.h"
+#include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 
@@ -40,7 +41,7 @@ bool StudioTopBar::PresetTitleBox::keyPressed(const juce::KeyPress& key) {
     return false;
 }
 
-StudioTopBar::StudioTopBar(ProfilerAudioProcessor& processor)
+StudioTopBar::StudioTopBar(ProfilerAudioProcessor& processor, bool restoreLastPreset)
     : _audioProcessor(processor),
       _apvts(processor._apvts) {
     _logoMark.setImage(juce::ImageFileFormat::loadFrom(BinaryData::SpectraWordmark_png,
@@ -64,7 +65,8 @@ StudioTopBar::StudioTopBar(ProfilerAudioProcessor& processor)
         _presetMenu.getChildComponent(childIndex)->setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
     addAndMakeVisible(_muteButton);
-    _settingsButton.setTooltip("Clone");
+    _settingsButton.setButtonText(tr("Clone"));
+    _settingsButton.setTooltip(tr("Clone and settings"));
     addAndMakeVisible(_settingsButton);
 
     _muteButton.setClickingTogglesState(true);
@@ -72,7 +74,9 @@ StudioTopBar::StudioTopBar(ProfilerAudioProcessor& processor)
 
     _audioProcessor.getPresetManager().addChangeListener(this);
     refreshProfileMenu();
-    restoreLastUsedProfile();
+    if (restoreLastPreset) {
+        restoreLastUsedProfile();
+    }
 
     _presetMenu.onChange = [this]() {
         selectProfileFromMenu();
@@ -142,7 +146,7 @@ void StudioTopBar::refreshProfileMenu() {
     const auto names = presets.getNames();
 
     _presetMenu.clear(juce::dontSendNotification);
-    _presetMenu.addItem("Default Chain", 1);
+    _presetMenu.addItem(tr("Default Chain"), 1);
 
     for (int index = 0; index < names.size(); ++index) {
         const auto name = names[index].isNotEmpty() ? names[index] : "Preset " + juce::String(index + 1);
