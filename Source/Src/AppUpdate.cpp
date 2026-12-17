@@ -1,5 +1,6 @@
 #include "AppUpdate.h"
 
+#include "Localisation.h"
 #include "SettingsPath.h"
 
 #ifndef SPECTRA_RELEASE_TAG
@@ -181,7 +182,7 @@ Offer parseLatestJson(const juce::String& json,
 
     const auto parsed = juce::JSON::parse(json);
     if (!parsed.isObject()) {
-        offer.message = "Could not read the GitHub release.";
+        offer.message = tr("Could not read the GitHub release.");
         return offer;
     }
 
@@ -197,20 +198,20 @@ Offer parseLatestJson(const juce::String& json,
     }
 
     if (offer.latestTag.isEmpty()) {
-        offer.message = "The latest GitHub release has no version tag.";
+        offer.message = tr("The latest GitHub release has no version tag.");
         return offer;
     }
     if (offer.installerUrl.isEmpty()) {
-        offer.message = "No installer for this computer in " + displayTag(offer.latestTag) + ".";
+        offer.message = tr("No installer for this computer in {0}.", {displayTag(offer.latestTag)});
         return offer;
     }
     if (!isNewer(offer.latestTag, installedTag)) {
-        offer.message = "Spectra is up to date.";
+        offer.message = tr("Spectra is up to date.");
         return offer;
     }
 
     offer.available = true;
-    offer.message = "Spectra " + displayTag(offer.latestTag) + " is ready.";
+    offer.message = tr("Spectra {0} is ready.", {displayTag(offer.latestTag)});
     return offer;
 }
 
@@ -221,7 +222,7 @@ Offer checkLatest() {
         Offer offer;
         offer.currentTag = currentTag();
         offer.installerName = expectedInstallerName();
-        offer.message = "Could not reach GitHub for updates.";
+        offer.message = tr("Could not reach GitHub for updates.");
         return offer;
     }
     return parseLatestJson(body, expectedInstallerName(), currentTag());
@@ -255,7 +256,7 @@ bool downloadInstaller(const juce::String& url,
     auto stream = request.createInputStream(options);
     if (stream == nullptr || (status != 0 && status != 200)) {
         if (error != nullptr) {
-            *error = "Could not download the installer.";
+            *error = tr("Could not download the installer.");
         }
         return false;
     }
@@ -265,7 +266,7 @@ bool downloadInstaller(const juce::String& url,
     auto out = destination.createOutputStream();
     if (out == nullptr) {
         if (error != nullptr) {
-            *error = "Could not write the installer to disk.";
+            *error = tr("Could not write the installer to disk.");
         }
         return false;
     }
@@ -280,7 +281,7 @@ bool downloadInstaller(const juce::String& url,
         }
         if (!out->write(buffer, static_cast<size_t>(read))) {
             if (error != nullptr) {
-                *error = "Could not write the installer to disk.";
+                *error = tr("Could not write the installer to disk.");
             }
             return false;
         }
@@ -292,7 +293,7 @@ bool downloadInstaller(const juce::String& url,
     out.reset();
     if (written <= 0 || !destination.existsAsFile()) {
         if (error != nullptr) {
-            *error = "The downloaded installer was empty.";
+            *error = tr("The downloaded installer was empty.");
         }
         return false;
     }
@@ -305,7 +306,7 @@ bool downloadInstaller(const juce::String& url,
 bool launchInstaller(const juce::File& installer, juce::String* error) {
     if (!installer.existsAsFile()) {
         if (error != nullptr) {
-            *error = "The installer file is missing.";
+            *error = tr("The installer file is missing.");
         }
         return false;
     }
@@ -321,7 +322,7 @@ bool launchInstaller(const juce::File& installer, juce::String* error) {
     if (!installer.startAsProcess()) {
         installer.revealToUser();
         if (error != nullptr) {
-            *error = "Could not open the installer.";
+            *error = tr("Could not open the installer.");
         }
         return false;
     }

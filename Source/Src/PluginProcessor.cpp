@@ -25,6 +25,7 @@
 #if !(defined(PROFILER_HEADLESS_TESTS) && PROFILER_HEADLESS_TESTS)
 #include "PluginEditor.h"
 #endif
+#include "Localisation.h"
 #include "UiSettings.h"
 
 namespace {
@@ -276,6 +277,10 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
       _profileCatalog(std::move(catalogDirectory))
 #endif
 {
+    // Les tests construisent le processeur sans hôte : ils gardent les textes anglais.
+    if (wrapperType != wrapperType_Undefined) {
+        Localisation::apply(Localisation::saved());
+    }
     Log::logSystemInfoOnFileStart = (bool)(UiSettings::loadHardwareInfoSetting() - 1);
     Log::LogConfig config = Log::LogConfig::fromFile((juce::File)("/home/krt/dev/EIP/VstProfiler/.config/log_settings.json"));
     if (Log::LogRegistry::find(config.name) == nullptr) {
@@ -2331,7 +2336,7 @@ juce::String ProfilerAudioProcessor::fidelityNoteFromModel(const void* data, siz
     if (parts.isEmpty()) {
         return {};
     }
-    return "Fidelity ESR " + parts.joinIntoString(", ") + ". Under 0.01 is a close match. Above 0.1 is a poor clone.";
+    return tr("Fidelity ESR {0}. Under 0.01 is a close match. Above 0.1 is a poor clone.", {parts.joinIntoString(", ")});
 }
 
 bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, const juce::File& sourceFile) {
@@ -2603,6 +2608,10 @@ bool ProfilerAudioProcessor::unlockSpectraSession(const juce::String& accessToke
     return _spectra.unlock(accessToken);
 }
 
+juce::String ProfilerAudioProcessor::spectraDeviceId() const {
+    return _spectra.deviceId();
+}
+
 void ProfilerAudioProcessor::lockSpectraSession() {
     _spectra.lock();
 }
@@ -2613,31 +2622,31 @@ bool ProfilerAudioProcessor::beginIrCapture(juce::String* errorMessage) {
     std::vector<float> sweep;
     if (_irCapture.state.load(std::memory_order_acquire) == static_cast<int>(IrCaptureState::Recording)) {
         if (errorMessage != nullptr) {
-            *errorMessage = "A capture is already running.";
+            *errorMessage = tr("A capture is already running.");
         }
         return false;
     }
     if (wrapperType != juce::AudioProcessor::wrapperType_Standalone) {
         if (errorMessage != nullptr) {
-            *errorMessage = "IR capture runs in the standalone.";
+            *errorMessage = tr("IR capture runs in the standalone.");
         }
         return false;
     }
     if (!_spectra.isLoaded()) {
         if (errorMessage != nullptr) {
-            *errorMessage = "SpectraDsp is not loaded.";
+            *errorMessage = tr("SpectraDsp is not loaded.");
         }
         return false;
     }
     if (sampleRate < 8000.0) {
         if (errorMessage != nullptr) {
-            *errorMessage = "The audio device is not running.";
+            *errorMessage = tr("The audio device is not running.");
         }
         return false;
     }
     if (!_spectra.prepareIrSweep(sampleRate, sweep, recordFrames) || sweep.empty() || recordFrames < sweep.size()) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Could not prepare the sweep.";
+            *errorMessage = tr("Could not prepare the sweep.");
         }
         return false;
     }
@@ -2661,7 +2670,7 @@ bool ProfilerAudioProcessor::sealIrCapture(juce::MemoryBlock& sealed, std::array
     key.fill(0);
     if (_irCapture.state.load(std::memory_order_acquire) != static_cast<int>(IrCaptureState::Complete)) {
         if (errorMessage != nullptr) {
-            *errorMessage = "The sweep has not finished.";
+            *errorMessage = tr("The sweep has not finished.");
         }
         return false;
     }
@@ -2677,7 +2686,7 @@ bool ProfilerAudioProcessor::sealIrCapture(juce::MemoryBlock& sealed, std::array
         key.fill(0);
         sealed.reset();
         if (errorMessage != nullptr) {
-            *errorMessage = "Could not seal the impulse response.";
+            *errorMessage = tr("Could not seal the impulse response.");
         }
         return false;
     }
@@ -2690,7 +2699,7 @@ bool ProfilerAudioProcessor::storeCapturedIr(const juce::String& title,
                                              juce::String* errorMessage) {
     auto name = title.trim();
     if (name.isEmpty()) {
-        name = "Captured IR";
+        name = tr("Captured IR");
     }
 
     juce::MemoryBlock keyBlock(key.data(), key.size());
@@ -2755,16 +2764,16 @@ bool ProfilerAudioProcessor::beginAmpCapture(std::vector<float> send, juce::Stri
     releaseStoppedAmpCapture();
     if (_ampCapture.state.load(std::memory_order_acquire) != static_cast<int>(AmpCaptureState::Idle) ||
         _irCapture.state.load(std::memory_order_acquire) == static_cast<int>(IrCaptureState::Recording)) {
-        return fail("A capture is already running.");
+        return fail(tr("A capture is already running."));
     }
     if (wrapperType != juce::AudioProcessor::wrapperType_Standalone) {
-        return fail("Capture runs in the standalone.");
+        return fail(tr("Capture runs in the standalone."));
     }
     if (std::abs(getSampleRate() - AmpCapture::kSampleRate) > 0.5) {
-        return fail("Set the audio device to 48 kHz.");
+        return fail(tr("Set the audio device to 48 kHz."));
     }
     if (send.empty()) {
-        return fail("The reamp signal is empty.");
+        return fail(tr("The reamp signal is empty."));
     }
 
     const auto recordFrames = send.size() + static_cast<std::size_t>(AmpCapture::kTailFrames);
@@ -3048,7 +3057,7 @@ bool ProfilerAudioProcessor::overwritePresetWithCurrentChain(int presetIndex, ju
     const auto* target = _presetManager.getPreset(presetIndex);
     if (target == nullptr) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Preset not found.";
+            *errorMessage = tr("Preset not found.");
         }
         return false;
     }
@@ -3068,7 +3077,7 @@ bool ProfilerAudioProcessor::resetPresetToEmpty(int presetIndex, juce::String* e
     const auto* target = _presetManager.getPreset(presetIndex);
     if (target == nullptr) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Preset not found.";
+            *errorMessage = tr("Preset not found.");
         }
         return false;
     }
@@ -3123,7 +3132,7 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
     const auto* preset = _presetManager.getPreset(presetIndex);
     if (preset == nullptr) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Preset not found.";
+            *errorMessage = tr("Preset not found.");
         }
         return false;
     }
@@ -3198,7 +3207,7 @@ bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
                              bytes[0] == '{' || bytes[0] == '[');
     if (plainAudio) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Marketplace profiles must stay encrypted.";
+            *errorMessage = tr("Marketplace profiles must stay encrypted.");
         }
         return false;
     }
@@ -3206,7 +3215,7 @@ bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
     if (!_profileCatalog.storeCipher(id, title, kind, cipher, conditionProfile, conditionAmount, local, errorMessage)) {
         return false;
     }
-    if (key.getSize() == 32) {
+    if (SpectraEngine::isProfileKey(key.getSize())) {
         _profileCatalog.rememberKey(id, kind, key);
     }
     return true;
@@ -3231,9 +3240,15 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
     juce::MemoryBlock cipher;
     if (!_profileCatalog.readCipher(id, kind, cipher)) {
         if (errorMessage != nullptr) {
-            *errorMessage = "Download this profile from your library.";
+            *errorMessage = tr("Download this profile from your library.");
         }
         return false;
+    }
+
+    // Après un redémarrage, la session enregistrée suffit à rouvrir le moteur, sans internet.
+    Marketplace::Session session;
+    if (Marketplace::loadSession(Marketplace::defaultSessionFile(), session)) {
+        _spectra.unlock(session.accessToken);
     }
 
     juce::MemoryBlock key;
@@ -3274,9 +3289,9 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
 
     if (!loaded) {
         if (errorMessage != nullptr) {
-            *errorMessage = kind == ProfileCatalog::Kind::Amp     ? "Could not decrypt this amp profile."
-                            : kind == ProfileCatalog::Kind::Pedal ? "Could not decrypt this pedal profile."
-                                                                  : "Could not decrypt this IR profile.";
+            *errorMessage = kind == ProfileCatalog::Kind::Amp     ? tr("Could not decrypt this amp profile.")
+                            : kind == ProfileCatalog::Kind::Pedal ? tr("Could not decrypt this pedal profile.")
+                                                                  : tr("Could not decrypt this IR profile.");
         }
         return false;
     }

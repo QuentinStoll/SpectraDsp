@@ -3,10 +3,13 @@
 #include <JuceHeader.h>
 
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "Components/CustomTextButton.h"
+#include "Localisation.h"
 #include "SoundGroups.h"
 
 // Choix d'un son dans un bloc : les packs à gauche, la grille au centre,
@@ -52,7 +55,7 @@ class SoundPickerView : public juce::Component,
     std::vector<std::unique_ptr<Cell>> _cells;
     juce::TextButton _previous{juce::String::fromUTF8("\xe2\x97\x80")};
     juce::TextButton _next{juce::String::fromUTF8("\xe2\x96\xb6")};
-    CustomTextButton _download{"Download the pack", ProfilerStyle::Theme::Orange};
+    CustomTextButton _download{tr("Download the pack"), ProfilerStyle::Theme::Orange};
 
     std::vector<SoundGroups::Group> _groups;
     std::vector<int> _visible;  // index des groupes retenus par la recherche
@@ -62,10 +65,14 @@ class SoundPickerView : public juce::Component,
     juce::String _shownKey;
     juce::Rectangle<int> _centre;
     bool _downloading = false;
+    std::map<juce::String, juce::Image> _covers;
+    std::set<juce::String> _requestedCovers;
 
     const SoundGroups::Group* shownGroup() const;
     const ProfileCatalog::Entry* shownSound() const;
     bool waitingForDownload() const;
+    static juce::String coverUrlOf(const SoundGroups::Group& group);
+    void loadCovers();
     void applySearch();
     void showGroup(const juce::String& key);
     void rebuildCells();

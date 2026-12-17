@@ -17,6 +17,7 @@ class ProfilView : public juce::Component,
     std::function<void(const juce::String& warning)> onPresetLoaded;
 
     void downloadAccountProfile(const juce::String& id);
+    bool isBusy() const noexcept { return _accountPanel.isBusy(); }
     void downloadSounds(std::vector<juce::String> ids,
                         std::function<void(bool success, const juce::String& message)> done);
 

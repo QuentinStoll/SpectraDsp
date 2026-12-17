@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Localisation.h"
+
 namespace AmpCapture {
 namespace {
 
@@ -149,22 +151,22 @@ bool loadReamp(const juce::File& file, std::vector<float>& samples, juce::String
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (reader == nullptr) {
-        setError(errorMessage, "Could not read " + file.getFileName() + ".");
+        setError(errorMessage, tr("Could not read {0}.", {file.getFileName()}));
         return false;
     }
     if (std::abs(reader->sampleRate - kSampleRate) > 0.5) {
-        setError(errorMessage, "The reamp file must be 48 kHz.");
+        setError(errorMessage, tr("The reamp file must be 48 kHz."));
         return false;
     }
     if (reader->lengthInSamples < kRoundTripFrames || reader->lengthInSamples > kStandardFrames * 2) {
-        setError(errorMessage, "This is not NAM's standard input.wav.");
+        setError(errorMessage, tr("This is not NAM's standard input.wav."));
         return false;
     }
 
     const auto frames = static_cast<int>(reader->lengthInSamples);
     juce::AudioBuffer<float> buffer(1, frames);
     if (!reader->read(&buffer, 0, frames, 0, true, false)) {
-        setError(errorMessage, "Could not decode " + file.getFileName() + ".");
+        setError(errorMessage, tr("Could not decode {0}.", {file.getFileName()}));
         return false;
     }
     samples.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + frames);
@@ -333,7 +335,7 @@ bool writeWav(const juce::File& file, const std::vector<float>& samples, juce::S
     file.deleteFile();
     std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
     if (stream == nullptr) {
-        setError(errorMessage, "Could not create " + file.getFullPathName() + ".");
+        setError(errorMessage, tr("Could not create {0}.", {file.getFullPathName()}));
         return false;
     }
 
@@ -344,13 +346,13 @@ bool writeWav(const juce::File& file, const std::vector<float>& samples, juce::S
                                           .withNumChannels(1)
                                           .withBitsPerSample(24));
     if (writer == nullptr) {
-        setError(errorMessage, "Could not write " + file.getFileName() + ".");
+        setError(errorMessage, tr("Could not write {0}.", {file.getFileName()}));
         return false;
     }
 
     const float* channels[] = {samples.data()};
     if (!writer->writeFromFloatArrays(channels, 1, static_cast<int>(samples.size()))) {
-        setError(errorMessage, "Could not write " + file.getFileName() + ".");
+        setError(errorMessage, tr("Could not write {0}.", {file.getFileName()}));
         return false;
     }
     return true;

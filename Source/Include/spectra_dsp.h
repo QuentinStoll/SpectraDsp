@@ -10,6 +10,8 @@ extern "C" {
 
 #define SPECTRA_ABI_VERSION 2
 #define SPECTRA_IR_KEY_SIZE 32
+#define SPECTRA_WRAPPED_KEY_SIZE 132
+#define SPECTRA_DEVICE_ID_SIZE 32
 
 typedef enum SpectraStatus {
     SPECTRA_OK = 0,
@@ -47,6 +49,8 @@ SPECTRA_API int spectra_abi_version(void);
 
 SPECTRA_API int spectra_session_unlock(const char* access_token);
 SPECTRA_API void spectra_session_lock(void);
+
+SPECTRA_API int spectra_device_id(uint8_t* out, size_t out_size);
 
 SPECTRA_API int spectra_decrypt_model(const uint8_t* cipher, size_t cipher_size, SpectraBuffer* plain);
 SPECTRA_API int spectra_decrypt_ir(const uint8_t* cipher, size_t cipher_size, SpectraBuffer* plain);

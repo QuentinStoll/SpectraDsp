@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "EqBandLayout.h"
+#include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 #include "UiSettings.h"
@@ -16,7 +17,7 @@ constexpr int kSideKnobWidth = 112;
 constexpr const char* importWavId = "import-wav-ir";
 
 void configurePanelTitle(juce::Label& label, const juce::String& text) {
-    label.setText(text.toUpperCase(), juce::dontSendNotification);
+    label.setText(upperText(text), juce::dontSendNotification);
     label.setFont(ProfilerStyle::Fonts::moduleTitle());
     label.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     label.setJustificationType(juce::Justification::centredLeft);
@@ -24,7 +25,7 @@ void configurePanelTitle(juce::Label& label, const juce::String& text) {
 }
 
 void configureBypassLabel(juce::Label& label) {
-    label.setText(label.getText().toUpperCase(), juce::dontSendNotification);
+    label.setText(upperText(label.getText()), juce::dontSendNotification);
     label.setFont(ProfilerStyle::Fonts::control());
     label.setColour(juce::Label::textColourId, juce::Colour(0xffffb020));
     label.setJustificationType(juce::Justification::centredRight);
@@ -487,7 +488,7 @@ void EqResponseDisplay::paint(juce::Graphics& g) {
 
 InputGatePanel::InputGatePanel(juce::AudioProcessorValueTreeState& apvts)
     : _apvts(apvts) {
-    configurePanelTitle(_title, "Input");
+    configurePanelTitle(_title, tr("Input"));
     _summary.setFont(ProfilerStyle::Fonts::regular(12.0f));
     _summary.setColour(juce::Label::textColourId, ProfilerStyle::Colors::caption);
     _summary.setJustificationType(juce::Justification::centredLeft);
@@ -510,11 +511,11 @@ InputGatePanel::InputGatePanel(juce::AudioProcessorValueTreeState& apvts)
     // The stored value is the distance above -60 dBFS; show the threshold itself, as a Helix does.
     auto& threshold = _noiseGateKnob.getSlider();
     threshold.textFromValueFunction = [](double value) {
-        return value <= 0.0 ? juce::String("Off") : juce::String(value - 60.0, 1) + " dB";
+        return value <= 0.0 ? tr("Off") : juce::String(value - 60.0, 1) + " dB";
     };
     threshold.valueFromTextFunction = [](const juce::String& text) {
         const auto parsed = text.getDoubleValue();
-        return text.containsIgnoreCase("off") ? 0.0 : (parsed < 0.0 ? parsed + 60.0 : parsed);
+        return text.containsIgnoreCase("off") || text.containsIgnoreCase(tr("Off")) ? 0.0 : (parsed < 0.0 ? parsed + 60.0 : parsed);
     };
     _noiseDecayKnob.getSlider().setNumDecimalPlacesToDisplay(0);
     threshold.updateText();
@@ -564,7 +565,7 @@ void InputGatePanel::resized() {
 
 AmpProfilerPanel::AmpProfilerPanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
-    configurePanelTitle(_title, "Amp");
+    configurePanelTitle(_title, tr("Amp"));
     configureBypassLabel(_bypassLabel);
     _ampEnabled.setLabelVisible(false);
     addAndMakeVisible(_title);
@@ -574,7 +575,7 @@ AmpProfilerPanel::AmpProfilerPanel(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_outputKnob);
     addAndMakeVisible(_levelMatch);
     addAndMakeVisible(_networkSize);
-    _networkSize.setTooltip("Lourd plays the 8-channel network. Léger plays the lighter one.");
+    _networkSize.setTooltip(tr("Heavy plays the 8-channel network. Light plays the smaller one."));
     _networkSize.onClick = [this]() {
         const auto next = _processor.getNeuralQuality() == SpectraAmp::Quality::Full ? SpectraAmp::Quality::Light
                                                                                      : SpectraAmp::Quality::Full;
@@ -583,7 +584,7 @@ AmpProfilerPanel::AmpProfilerPanel(ProfilerAudioProcessor& processor)
         refreshNetworkSize();
     };
     _levelMatch.setClickingTogglesState(true);
-    _levelMatch.setTooltip("Plays every amp at the same level (NAM's -18 dB normalization). Off keeps the raw model level.");
+    _levelMatch.setTooltip(tr("Plays every amp at the same level (NAM's -18 dB normalization). Off keeps the raw model level."));
     _levelMatchAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor._apvts, "ampLevelMatch", _levelMatch);
     _processor.getProfileCatalog().addChangeListener(this);
@@ -624,7 +625,7 @@ void AmpProfilerPanel::loadProfile(const juce::String& id) {
     juce::String error;
     if (_processor.loadCatalogProfile(ProfileCatalog::Kind::Amp, id, &error)) {
         if (onStatusMessage) {
-            onStatusMessage("Amp profile loaded", true);
+            onStatusMessage(tr("Amp profile loaded"), true);
         }
     } else if (onProfileUnavailable) {
         onProfileUnavailable(id);
@@ -645,7 +646,7 @@ void AmpProfilerPanel::changeListenerCallback(juce::ChangeBroadcaster* source) {
 
 void AmpProfilerPanel::refreshAssets() {
     const int ordinal = _processor.blockOrdinal(SignalChain::Stage::Amp);
-    _title.setText(ordinal > 0 ? "Amp " + juce::String(ordinal) : "Amp", juce::dontSendNotification);
+    _title.setText(ordinal > 0 ? tr("Amp") + " " + juce::String(ordinal) : tr("Amp"), juce::dontSendNotification);
     showProfiles();
     const auto loaded = _processor.isAmpModelLoaded();
     const auto enabled = _ampEnabled.getToggleState();
@@ -655,9 +656,9 @@ void AmpProfilerPanel::refreshAssets() {
     refreshNetworkSize();
     const auto* entry = _processor.getProfileCatalog().find(_processor.getActiveAmpProfileId(), ProfileCatalog::Kind::Amp);
     if (loaded && entry != nullptr) {
-        _bypassLabel.setText(enabled ? entry->title : "BYPASSED", juce::dontSendNotification);
+        _bypassLabel.setText(enabled ? entry->title : tr("BYPASSED"), juce::dontSendNotification);
     } else {
-        _bypassLabel.setText(loaded ? "BYPASSED" : "NO MODEL LOADED", juce::dontSendNotification);
+        _bypassLabel.setText(loaded ? tr("BYPASSED") : tr("NO MODEL LOADED"), juce::dontSendNotification);
     }
     _bypassLabel.setVisible(!loaded || !enabled || entry != nullptr);
     const auto note = _processor.ampFidelityNote();
@@ -693,14 +694,14 @@ void AmpProfilerPanel::refreshNetworkSize() {
     const auto quality = _processor.getNeuralQuality();
     const auto heavy = quality == SpectraAmp::Quality::Full;
     _networkSize.setToggleState(heavy, juce::dontSendNotification);
-    _networkSize.setButtonText(quality == SpectraAmp::Quality::Light ? "Léger"
-                               : heavy                               ? "Lourd"
-                                                                     : "Auto");
+    _networkSize.setButtonText(quality == SpectraAmp::Quality::Light ? tr("Light")
+                               : heavy                               ? tr("Heavy")
+                                                                     : tr("Auto"));
 }
 
 CabinetIrPanel::CabinetIrPanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
-    configurePanelTitle(_title, "Cab");
+    configurePanelTitle(_title, tr("Cab"));
     configureBypassLabel(_bypassLabel);
     _cabEnabled.setLabelVisible(false);
     addAndMakeVisible(_title);
@@ -740,7 +741,7 @@ CabinetIrPanel::~CabinetIrPanel() {
 void CabinetIrPanel::showProfiles() {
     const auto activeId = _processor.getActiveIrProfileId();
     _library.setContent(_processor.getProfileCatalog().entries(ProfileCatalog::Kind::Ir), activeId,
-                        {{importWavId, "Import WAV IR", "wav, aiff, flac", _processor.isIRLoaded() && activeId.isEmpty()}});
+                        {{importWavId, tr("Import WAV IR"), "wav, aiff, flac", _processor.isIRLoaded() && activeId.isEmpty()}});
 }
 
 void CabinetIrPanel::loadProfile(const juce::String& id) {
@@ -752,7 +753,7 @@ void CabinetIrPanel::loadProfile(const juce::String& id) {
     juce::String error;
     if (_processor.loadCatalogProfile(ProfileCatalog::Kind::Ir, id, &error)) {
         if (onStatusMessage) {
-            onStatusMessage("IR profile loaded", true);
+            onStatusMessage(tr("IR profile loaded"), true);
         }
     } else if (onProfileUnavailable) {
         onProfileUnavailable(id);
@@ -766,7 +767,7 @@ void CabinetIrPanel::loadProfile(const juce::String& id) {
 }
 
 void CabinetIrPanel::importWavIr() {
-    _irChooser = std::make_unique<juce::FileChooser>("Select an IR file", juce::File{}, "*.wav;*.aiff;*.aif;*.flac");
+    _irChooser = std::make_unique<juce::FileChooser>(tr("Select an IR file"), juce::File{}, "*.wav;*.aiff;*.aif;*.flac");
     const juce::Component::SafePointer<CabinetIrPanel> safeThis(this);
     _irChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                             [safeThis](const juce::FileChooser& chooser) {
@@ -777,7 +778,7 @@ void CabinetIrPanel::importWavIr() {
                                 if (file.existsAsFile()) {
                                     const auto loaded = safeThis->_processor.loadIRFile(file);
                                     if (safeThis->onStatusMessage) {
-                                        safeThis->onStatusMessage(loaded ? "IR loaded" : "Could not load IR file", loaded);
+                                        safeThis->onStatusMessage(loaded ? tr("IR loaded") : tr("Could not load IR file"), loaded);
                                     }
                                     safeThis->refreshAssets();
                                     if (safeThis->onAssetsChanged) {
@@ -796,7 +797,7 @@ void CabinetIrPanel::changeListenerCallback(juce::ChangeBroadcaster* source) {
 
 void CabinetIrPanel::refreshAssets() {
     const int ordinal = _processor.blockOrdinal(SignalChain::Stage::Cab);
-    _title.setText(ordinal > 0 ? "Cabinet " + juce::String(ordinal) : "Cabinet / IR", juce::dontSendNotification);
+    _title.setText(ordinal > 0 ? tr("Cabinet") + " " + juce::String(ordinal) : tr("Cabinet / IR"), juce::dontSendNotification);
     showProfiles();
     const auto loaded = _processor.isIRLoaded();
     const auto enabled = _cabEnabled.getToggleState();
@@ -804,11 +805,11 @@ void CabinetIrPanel::refreshAssets() {
     _lowCutKnob.setEnabled(loaded && enabled);
     const auto* entry = _processor.getProfileCatalog().find(_processor.getActiveIrProfileId(), ProfileCatalog::Kind::Ir);
     if (loaded && entry != nullptr) {
-        _bypassLabel.setText(enabled ? entry->title : "BYPASSED", juce::dontSendNotification);
+        _bypassLabel.setText(enabled ? entry->title : tr("BYPASSED"), juce::dontSendNotification);
     } else if (loaded && _processor.getActiveIrProfileId().isEmpty()) {
-        _bypassLabel.setText(enabled ? "IMPORT WAV IR" : "BYPASSED", juce::dontSendNotification);
+        _bypassLabel.setText(enabled ? tr("IMPORT WAV IR") : tr("BYPASSED"), juce::dontSendNotification);
     } else {
-        _bypassLabel.setText(loaded ? "BYPASSED" : "NO IR LOADED", juce::dontSendNotification);
+        _bypassLabel.setText(loaded ? tr("BYPASSED") : tr("NO IR LOADED"), juce::dontSendNotification);
     }
     _bypassLabel.setVisible(!loaded || !enabled || entry != nullptr || _processor.getActiveIrProfileId().isEmpty());
     resized();
@@ -835,7 +836,7 @@ void CabinetIrPanel::resized() {
 EqPostFxPanel::EqPostFxPanel(juce::AudioProcessorValueTreeState& apvts)
     : _eqDisplay(apvts),
       _eqModule(apvts) {
-    configurePanelTitle(_title, "Eq");
+    configurePanelTitle(_title, tr("Eq"));
     configureBypassLabel(_bypassLabel);
     _eqEnabled.setLabelVisible(false);
     addAndMakeVisible(_title);
@@ -880,18 +881,18 @@ void EqPostFxPanel::resized() {
 
 PedalDrivePanel::PedalDrivePanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
-    configurePanelTitle(_title, "Pedal");
+    configurePanelTitle(_title, tr("Pedal"));
     configureBypassLabel(_bypassLabel);
     _enabled.setLabelVisible(false);
 
     _model.addItem("Screamer", 1);
-    _model.addItem("Distortion", 2);
+    _model.addItem(tr("Distortion"), 2);
     _model.addItem("Boost", 3);
     addAndMakeVisible(_title);
     addAndMakeVisible(_bypassLabel);
     addAndMakeVisible(_library);
     addAndMakeVisible(_networkSize);
-    _networkSize.setTooltip("Lourd plays the 8-channel network. Léger plays the lighter one.");
+    _networkSize.setTooltip(tr("Heavy plays the 8-channel network. Light plays the smaller one."));
     _networkSize.onClick = [this]() {
         const auto next = _processor.getNeuralQuality() == SpectraAmp::Quality::Full ? SpectraAmp::Quality::Light
                                                                                      : SpectraAmp::Quality::Full;
@@ -943,21 +944,21 @@ void PedalDrivePanel::showProfiles() {
     const auto cloneLoaded = _processor.isPedalModelLoaded();
     _library.setContent(_processor.getProfileCatalog().entries(ProfileCatalog::Kind::Pedal),
                         cloneLoaded ? _processor.getActivePedalProfileId() : juce::String{},
-                        {{circuitId, "Circuit", "Screamer, distortion, boost", !cloneLoaded}});
+                        {{circuitId, tr("Circuit"), tr("Screamer, distortion, boost"), !cloneLoaded}});
 }
 
 void PedalDrivePanel::loadProfile(const juce::String& id) {
     if (id == circuitId) {
         _processor.unloadPedal();
         if (onStatusMessage) {
-            onStatusMessage("Pedal circuit", true);
+            onStatusMessage(tr("Pedal circuit"), true);
         }
     } else {
         juce::String error;
         if (_processor.loadCatalogProfile(ProfileCatalog::Kind::Pedal, id, &error)) {
             _processor.ensurePedalInChain();
             if (onStatusMessage) {
-                onStatusMessage("Pedal profile loaded", true);
+                onStatusMessage(tr("Pedal profile loaded"), true);
             }
         } else if (onProfileUnavailable) {
             onProfileUnavailable(id);
@@ -979,7 +980,7 @@ void PedalDrivePanel::changeListenerCallback(juce::ChangeBroadcaster* source) {
 
 void PedalDrivePanel::refreshBypassState() {
     const int ordinal = _processor.blockOrdinal(SignalChain::Stage::Pedal);
-    _title.setText(ordinal > 0 ? "Pedal " + juce::String(ordinal) : "Pedal", juce::dontSendNotification);
+    _title.setText(ordinal > 0 ? tr("Pedal") + " " + juce::String(ordinal) : tr("Pedal"), juce::dontSendNotification);
     showProfiles();
     const auto cloneLoaded = _processor.isPedalModelLoaded();
     const auto enabled = _enabled.getToggleState();
@@ -993,13 +994,13 @@ void PedalDrivePanel::refreshBypassState() {
     _levelKnob.setEnabled(enabled);
     const auto* entry = _processor.getProfileCatalog().find(_processor.getActivePedalProfileId(), ProfileCatalog::Kind::Pedal);
     if (!enabled) {
-        _bypassLabel.setText("BYPASSED", juce::dontSendNotification);
+        _bypassLabel.setText(tr("BYPASSED"), juce::dontSendNotification);
     } else if (cloneLoaded && entry != nullptr) {
         _bypassLabel.setText(entry->title, juce::dontSendNotification);
     } else if (cloneLoaded) {
-        _bypassLabel.setText("PEDAL CLONE", juce::dontSendNotification);
+        _bypassLabel.setText(tr("PEDAL CLONE"), juce::dontSendNotification);
     } else {
-        _bypassLabel.setText("CIRCUIT", juce::dontSendNotification);
+        _bypassLabel.setText(tr("CIRCUIT"), juce::dontSendNotification);
     }
     _bypassLabel.setVisible(true);
     const auto note = _processor.pedalFidelityNote();
@@ -1013,9 +1014,9 @@ void PedalDrivePanel::refreshNetworkSize() {
     const auto quality = _processor.getNeuralQuality();
     const auto heavy = quality == SpectraAmp::Quality::Full;
     _networkSize.setToggleState(heavy, juce::dontSendNotification);
-    _networkSize.setButtonText(quality == SpectraAmp::Quality::Light ? "Léger"
-                               : heavy                               ? "Lourd"
-                                                                     : "Auto");
+    _networkSize.setButtonText(quality == SpectraAmp::Quality::Light ? tr("Light")
+                               : heavy                               ? tr("Heavy")
+                                                                     : tr("Auto"));
 }
 
 void PedalDrivePanel::paint(juce::Graphics&) {}
@@ -1059,7 +1060,7 @@ void PedalDrivePanel::resized() {
 
 MasterVolumePanel::MasterVolumePanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
-    configurePanelTitle(_title, "Master");
+    configurePanelTitle(_title, tr("Master"));
     _summary.setFont(ProfilerStyle::Fonts::regular(12.0f));
     _summary.setColour(juce::Label::textColourId, ProfilerStyle::Colors::caption);
     _summary.setJustificationType(juce::Justification::centredLeft);
@@ -1072,7 +1073,7 @@ MasterVolumePanel::MasterVolumePanel(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_outputLimiter);
     addAndMakeVisible(_outputMeter);
     _outputLimiter.setClickingTogglesState(true);
-    _outputLimiter.setTooltip("Soft-limits peaks above -1 dBFS so high-gain tones do not hard-clip the output.");
+    _outputLimiter.setTooltip(tr("Soft-limits peaks above -1 dBFS so high-gain tones do not hard-clip the output."));
 
     _masterAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor._apvts, "master", _masterKnob.getSlider());

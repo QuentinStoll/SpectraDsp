@@ -2,6 +2,7 @@
 
 #include "Components/CustomTextButton.h"
 #include "Components/ProfileLibraryView.h"
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -26,11 +27,11 @@ class MarketplaceGridPanel::Card : public juce::Component {
 
     void setEntry(const Entry& entry, bool busy) {
         _card.id = entry.item.id;
-        _card.title = entry.item.title.isNotEmpty() ? entry.item.title : "Profile";
+        _card.title = entry.item.title.isNotEmpty() ? entry.item.title : tr("Profile");
         _card.author = entry.item.authorName;
         _ids = entry.ids;
         _card.badge = Marketplace::badgeFor(entry.item);
-        _card.summary = entry.ids.size() > 1 ? juce::String(static_cast<int>(entry.ids.size())) + " sounds" : juce::String{};
+        _card.summary = entry.ids.size() > 1 ? tr("{0} sounds", {juce::String(static_cast<int>(entry.ids.size()))}) : juce::String{};
         if (_card.coverUrl != entry.item.coverUrl) {
             _card.coverUrl = entry.item.coverUrl;
             _card.image = {};
@@ -47,7 +48,7 @@ class MarketplaceGridPanel::Card : public juce::Component {
             }
         }
         _downloaded = entry.downloaded;
-        _button.setButtonText(_downloaded ? "Downloaded" : "Download");
+        _button.setButtonText(_downloaded ? tr("Downloaded") : tr("Download"));
         _button.setTheme(_downloaded ? ProfilerStyle::Theme::Dark : ProfilerStyle::Theme::Orange);
         _button.setColour(juce::TextButton::textColourOffId,
                           _downloaded ? ProfilerStyle::Colors::text : juce::Colours::black);
@@ -76,7 +77,7 @@ class MarketplaceGridPanel::Card : public juce::Component {
 };
 
 MarketplaceGridPanel::MarketplaceGridPanel() {
-    _title.setText("Marketplace", juce::dontSendNotification);
+    _title.setText(tr("Marketplace"), juce::dontSendNotification);
     _title.setFont(ProfilerStyle::Fonts::bold(22.0f));
     _title.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     addAndMakeVisible(_title);
@@ -133,7 +134,7 @@ void MarketplaceGridPanel::setContent(MarketplaceAccountPanel::LibraryState stat
         _cards[index]->setEntry(entries[index], busy);
     }
 
-    _countLabel.setText(state == State::Ready ? juce::String(static_cast<int>(entries.size())) + " items on this account."
+    _countLabel.setText(state == State::Ready ? tr("{0} items on this account.", {juce::String(static_cast<int>(entries.size()))})
                                               : juce::String{},
                         juce::dontSendNotification);
     _messageLabel.setText(state == State::Ready ? message : juce::String{}, juce::dontSendNotification);
@@ -149,14 +150,14 @@ juce::String MarketplaceGridPanel::emptyText() const {
     using State = MarketplaceAccountPanel::LibraryState;
     switch (_state) {
         case State::SignedOut:
-            return "Sign in to see your profiles";
+            return tr("Sign in to see your profiles");
         case State::Loading:
-            return "Loading profiles...";
+            return tr("Loading profiles...");
         case State::Failed:
-            return _message + "\nRetrying automatically.";
+            return _message + "\n" + tr("Retrying automatically.");
         case State::Ready:
         default:
-            return "No amp or IR profiles on this account yet.";
+            return tr("No amp or IR profiles on this account yet.");
     }
 }
 

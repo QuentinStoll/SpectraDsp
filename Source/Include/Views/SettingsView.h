@@ -15,12 +15,13 @@ class SettingsView : public juce::Component {
    public:
     explicit SettingsView(ProfilerAudioProcessor& processor);
 
-    static void applySavedBackgroundColour();
-
     std::function<void()> onCheckForUpdates;
+    // La langue est déjà appliquée : il reste à reconstruire les écrans.
+    std::function<void()> onLanguageChanged;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    bool isBusy() const noexcept { return _capturePanel.isBusy() || _ampPanel.isBusy() || _pedalPanel.isBusy(); }
 
    private:
     enum class Page {
@@ -41,20 +42,17 @@ class SettingsView : public juce::Component {
     AmpCapturePanel _pedalPanel;
 
     juce::Label _titleLabel;
-    juce::Label _backgroundLabel;
-    CustomComboBox _backgroundMenu;
     juce::Label _troubleshootingLabel;
     CustomComboBox _troubleshootingMenu;
     juce::Label _hardwareInfoLabel;
     CustomComboBox _hardwareInfoMenu;
     juce::Label _neuralQualityLabel;
     CustomComboBox _neuralQualityMenu;
+    juce::Label _languageLabel;
+    CustomComboBox _languageMenu;
     juce::Label _versionLabel;
     juce::Label _asioTrademarkLabel;
     CustomTextButton _updateButton{"Check for updates"};
-
-    void applyBackgroundColour();
-    void refreshColours();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsView)
 };

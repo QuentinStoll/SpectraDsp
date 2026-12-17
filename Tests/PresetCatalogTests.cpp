@@ -2,10 +2,12 @@
 
 #include <utility>
 
+#include "KeyVault.h"
 #include "PluginProcessor.h"
 #include "PresetManager.h"
 #include "ProfileCatalog.h"
 #include "SoundGroups.h"
+#include "SpectraEngine.h"
 #include "TestRunner.h"
 
 namespace profiler_tests {
@@ -35,6 +37,9 @@ class PresetCatalogTests : public juce::UnitTest {
         runCase("preset restores the chain", [this] { testPresetRestoresChain(); });
         runCase("catalog keeps profiles encrypted", [this] { testCatalogKeepsProfilesEncrypted(); });
         runCase("catalog groups pack sounds", [this] { testCatalogGroupsPackSounds(); });
+        runCase("key vault seals a key for this computer", [this] { testKeyVault(); });
+        runCase("catalog forgets keys that left the account", [this] { testCatalogForgetsKeys(); });
+        runCase("downloaded amp opens again after a restart", [this] { testAmpSurvivesRestart(); });
     }
 
    private:
@@ -62,6 +67,122 @@ class PresetCatalogTests : public juce::UnitTest {
         listing.kind = ProfileCatalog::Kind::Pedal;
         listing.sound = {"pack-1", "Modern Cut", id, gain, variant, {{"Gain", 2.0f}}};
         return listing;
+    }
+
+    static juce::MemoryBlock makeKey(int value) {
+        juce::MemoryBlock key;
+        key.setSize(32);
+        key.fillWith(static_cast<juce::uint8>(value));
+        return key;
+    }
+
+    void testKeyVault() {
+        const auto key = makeKey(0x5A);
+        juce::MemoryBlock sealed;
+        expect(KeyVault::seal(key, "amp:one", sealed));
+        expect(sealed != key);
+
+        juce::MemoryBlock opened;
+        expect(KeyVault::open(sealed, "amp:one", opened));
+        expect(opened == key);
+        expect(!KeyVault::open(sealed, "amp:two", opened), "A sealed key belongs to one profile.");
+
+        sealed[sealed.getSize() - 1] = static_cast<char>(sealed[sealed.getSize() - 1] ^ 1);
+        expect(!KeyVault::open(sealed, "amp:one", opened), "A changed blob is refused.");
+        expect(!KeyVault::seal(juce::MemoryBlock(), "amp:one", sealed), "There is nothing to seal.");
+
+        // Une clé emballée et une session sont plus longues qu'une clé brute.
+        juce::MemoryBlock longSecret(4000, false);
+        juce::Random(7).fillBitsRandomly(longSecret.getData(), longSecret.getSize());
+        expect(KeyVault::seal(longSecret, "session", sealed));
+        expect(KeyVault::open(sealed, "session", opened));
+        expect(opened == longSecret);
+    }
+
+    void testCatalogForgetsKeys() {
+        auto root = makeTestFolder();
+        juce::MemoryBlock cipher;
+        cipher.setSize(16);
+        cipher.fillWith(0x11);
+        juce::MemoryBlock found;
+        {
+            ProfileCatalog catalog(root.folder);
+            for (const auto* id : {"kept", "gone"}) {
+                expect(catalog.storeCipher(id, id, ProfileCatalog::Kind::Amp, cipher, 0, 0.0f, false));
+                catalog.rememberKey(id, ProfileCatalog::Kind::Amp, makeKey(1));
+            }
+            expect(catalog.storeCipher("mine", "mine", ProfileCatalog::Kind::Ir, cipher, 0, 0.0f, true));
+            catalog.rememberKey("mine", ProfileCatalog::Kind::Ir, makeKey(2));
+
+            ProfileCatalog::Listing listing;
+            listing.id = "kept";
+            catalog.syncAccount({listing});
+        }
+        {
+            ProfileCatalog catalog(root.folder);
+            expect(catalog.copyKey("kept", ProfileCatalog::Kind::Amp, found));
+            expect(!catalog.copyKey("gone", ProfileCatalog::Kind::Amp, found), "A removed purchase loses its key.");
+
+            juce::MemoryBlock wrapped(SpectraEngine::kWrappedKeySize, true);
+            juce::Random(11).fillBitsRandomly(wrapped.getData(), wrapped.getSize());
+            catalog.rememberKey("kept", ProfileCatalog::Kind::Amp, wrapped);
+            ProfileCatalog reloaded(root.folder);
+            expect(reloaded.copyKey("kept", ProfileCatalog::Kind::Amp, found));
+            expect(found == wrapped, "A wrapped key survives a restart too.");
+            catalog.forgetAccountKeys();
+            expect(!catalog.copyKey("kept", ProfileCatalog::Kind::Amp, found), "Signing out drops account keys.");
+        }
+        ProfileCatalog catalog(root.folder);
+        expect(!catalog.copyKey("kept", ProfileCatalog::Kind::Amp, found));
+        expect(catalog.copyKey("mine", ProfileCatalog::Kind::Ir, found), "A capture made here keeps its key.");
+    }
+
+    // Scelle un petit modèle avec le moteur, le range, puis l'ouvre avec un processeur neuf.
+    void testAmpSurvivesRestart() {
+        const auto path = juce::SystemStats::getEnvironmentVariable("SPECTRA_DSP_PATH", {});
+        juce::DynamicLibrary library;
+        if (path.isEmpty()) {
+            expect(true, "No Spectra engine here.");
+            return;
+        }
+        expect(library.open(path), "The engine given by SPECTRA_DSP_PATH should load.");
+        struct Buffer {
+            uint8_t* data;
+            size_t size;
+        };
+        const auto unlock = reinterpret_cast<int (*)(const char*)>(library.getFunction("spectra_session_unlock"));
+        const auto seal = reinterpret_cast<int (*)(const uint8_t*, size_t, uint8_t*, size_t, Buffer*)>(
+            library.getFunction("spectra_model_seal"));
+        const auto release = reinterpret_cast<void (*)(Buffer*)>(library.getFunction("spectra_buffer_free"));
+        expect(unlock != nullptr && seal != nullptr && release != nullptr);
+        if (unlock == nullptr || seal == nullptr || release == nullptr) {
+            return;
+        }
+
+        const juce::String model{
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})"};
+        juce::MemoryBlock key;
+        key.setSize(32);
+        Buffer sealed{};
+        expectEquals(unlock("test"), 0);
+        expectEquals(seal(reinterpret_cast<const uint8_t*>(model.toRawUTF8()), model.getNumBytesAsUTF8(),
+                          static_cast<uint8_t*>(key.getData()), key.getSize(), &sealed),
+                     0);
+        const juce::MemoryBlock cipher(sealed.data, sealed.size);
+        release(&sealed);
+
+        const auto id = "restart-" + juce::Uuid().toDashedString();
+        juce::String error;
+        {
+            ProfilerAudioProcessor processor;
+            expect(processor.storeEncryptedProfile(ProfileCatalog::Kind::Amp, id, "Restart", cipher, key, 0, 0.0f, false,
+                                                   &error),
+                   error);
+        }
+        ProfilerAudioProcessor processor;
+        processor.unlockSpectraSession("test");
+        expect(processor.loadCatalogProfile(ProfileCatalog::Kind::Amp, id, &error), "Opens without a download: " + error);
+        processor.getProfileCatalog().remove(id, ProfileCatalog::Kind::Amp);
     }
 
     void testCatalogGroupsPackSounds() {
@@ -109,9 +230,9 @@ class PresetCatalogTests : public juce::UnitTest {
 
         expect(SoundGroups::matches(pack, "modern"));
         expect(!SoundGroups::matches(pack, "velvet"));
-        expectEquals(SoundGroups::clockLabel(0.0f), juce::String("12h"));
-        expectEquals(SoundGroups::clockLabel(-3.0f), juce::String("9h"));
-        expectEquals(SoundGroups::clockLabel(2.5f), juce::String("2h30"));
+        expectEquals(SoundGroups::clockLabel(0.0f), juce::String("12:00"));
+        expectEquals(SoundGroups::clockLabel(-3.0f), juce::String("9:00"));
+        expectEquals(SoundGroups::clockLabel(2.5f), juce::String("2:30"));
     }
 
     void testPresetRestoresChain() {
@@ -178,7 +299,10 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(files.size() >= 2);
         bool sawCipher = false;
         for (const auto& file : files) {
-            expect(file.getFileExtension() == ".spectra" || file.getFileName() == "catalog.json");
+            expect(file.getFileExtension() == ".spectra" || file.getFileName() == "catalog.json" ||
+                   file.getFileName() == "keys.vault");
+            // La clé n'apparaît en clair dans aucun fichier.
+            expect(!file.loadFileAsString().contains(key.toBase64Encoding()));
             juce::MemoryBlock bytes;
             expect(file.loadFileAsData(bytes));
             expect(bytes.getSize() < 4 || static_cast<unsigned char>(bytes[0]) != 0xAB);
@@ -191,7 +315,8 @@ class PresetCatalogTests : public juce::UnitTest {
 
         ProfileCatalog reloaded(root.folder);
         juce::MemoryBlock storedKey;
-        expect(!reloaded.copyKey("amp-1", ProfileCatalog::Kind::Amp, storedKey));
+        expect(reloaded.copyKey("amp-1", ProfileCatalog::Kind::Amp, storedKey), "The key survives a restart.");
+        expect(storedKey == key);
         juce::MemoryBlock storedCipher;
         expect(reloaded.readCipher("amp-1", ProfileCatalog::Kind::Amp, storedCipher));
         expect(storedCipher.getSize() == cipher.getSize());

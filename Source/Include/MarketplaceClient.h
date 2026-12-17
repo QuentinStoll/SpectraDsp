@@ -192,7 +192,10 @@ class Client {
     AmpTrainResult startAmpTrain(const juce::String& accessToken, const juce::String& captureId) const;
     TrainingCreditsResult fetchTrainingCredits(const juce::String& accessToken) const;
     AmpStatusResult ampStatus(const juce::String& accessToken, const juce::String& captureId) const;
-    AmpStatusResult ampKey(const juce::String& accessToken, const juce::String& captureId) const;
+    // La clé revient emballée pour le moteur de l'ordinateur nommé par deviceId.
+    AmpStatusResult ampKey(const juce::String& accessToken,
+                           const juce::String& captureId,
+                           const juce::String& deviceId) const;
 
     static bool isSixDigitCode(const juce::String& code);
 

@@ -10,7 +10,8 @@ class ProfilerAudioProcessor;
 class StudioTopBar : public juce::Component,
                      private juce::ChangeListener {
    public:
-    explicit StudioTopBar(ProfilerAudioProcessor& processor);
+    // restoreLastPreset est faux quand l'écran est reconstruit : les réglages en cours restent.
+    explicit StudioTopBar(ProfilerAudioProcessor& processor, bool restoreLastPreset = true);
     ~StudioTopBar() override;
 
     void paint(juce::Graphics& g) override;

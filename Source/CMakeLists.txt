@@ -118,8 +118,11 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/ProfileManager.cpp
     Src/PresetManager.cpp
     Src/ProfileCatalog.cpp
+    Src/KeyVault.cpp
     Src/SoundGroups.cpp
     Src/UiSettings.cpp
+    Src/Localisation.cpp
+    Src/LocalisationFrench.cpp
     Src/PluginEditor.cpp
     Src/PluginProcessor.cpp
     Src/ChainBlocks.cpp
@@ -139,6 +142,9 @@ endif()
 set(PROFILER_PLATFORM_LIBS)
 if(UNIX AND NOT APPLE)
     list(APPEND PROFILER_PLATFORM_LIBS CURL::libcurl)
+endif()
+if(WIN32)
+    list(APPEND PROFILER_PLATFORM_LIBS crypt32)
 endif()
 
 target_link_libraries(${PLUGIN_NAME} PRIVATE

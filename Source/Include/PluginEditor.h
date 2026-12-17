@@ -45,32 +45,40 @@ class ProfilerAudioProcessorEditor : public juce::AudioProcessorEditor,
         Export
     };
 
+    // Tout ce qui affiche du texte : reconstruit d'un bloc au changement de langue.
+    // L'ordre des membres est celui de leur construction.
+    struct Views {
+        Views(ProfilerAudioProcessor& processor, bool restoreLastPreset);
+
+        juce::Component content;
+
+        StudioTopBar topBar;
+        SignalChainStrip signalChain;
+        juce::Component editHost;
+        InputGatePanel inputGatePanel;
+        AmpProfilerPanel ampPanel;
+        CabinetIrPanel cabinetPanel;
+        EqPostFxPanel eqPanel;
+        PedalDrivePanel pedalPanel;
+        MasterVolumePanel masterPanel;
+        FxEditPanel fxPanel;
+        RouteMixPanel routeMixPanel;
+        BlockPickerPage blockPicker;
+
+        SettingsView settingsView;
+        juce::TextButton closeOverlayButton;
+        juce::Component settingsHost;
+
+        ProfilView libraryView;
+        juce::Viewport exportViewport;
+        ExportProfilModule exportModule;
+        NotificationBanner notificationBanner;
+        UpdateOfferDialog updateOffer;
+    };
+
     ProfilerAudioProcessor& _audioProcessor;
     CustomLookAndFeel _customLookAndFeel;
-    juce::Component _content;
-
-    StudioTopBar _topBar;
-    SignalChainStrip _signalChain;
-    juce::Component _editHost;
-    InputGatePanel _inputGatePanel;
-    AmpProfilerPanel _ampPanel;
-    CabinetIrPanel _cabinetPanel;
-    EqPostFxPanel _eqPanel;
-    PedalDrivePanel _pedalPanel;
-    MasterVolumePanel _masterPanel;
-    FxEditPanel _fxPanel;
-    RouteMixPanel _routeMixPanel;
-    BlockPickerPage _blockPicker;
-
-    SettingsView _settingsView;
-    juce::TextButton _closeOverlayButton{"Close"};
-    juce::Component _settingsHost;
-
-    ProfilView _libraryView;
-    juce::Viewport _exportViewport;
-    ExportProfilModule _exportModule;
-    NotificationBanner _notificationBanner;
-    UpdateOfferDialog _updateOffer;
+    std::unique_ptr<Views> _ui;
     juce::TooltipWindow _tooltipWindow{this, 700};
     OverlayMode _overlayMode = OverlayMode::None;
     int _hostChromePasses = 0;
@@ -78,6 +86,10 @@ class ProfilerAudioProcessorEditor : public juce::AudioProcessorEditor,
     bool _windowIconApplied = false;
     bool _updateInProgress = false;
     std::shared_ptr<std::atomic<bool>> _updateAlive;
+
+    void buildViews();
+    void rebuildViews();
+    void translateHostChrome();
 
     void applyStandaloneWindowChrome();
     void applyWindowIcon();

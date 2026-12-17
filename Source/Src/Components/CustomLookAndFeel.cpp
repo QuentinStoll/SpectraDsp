@@ -594,7 +594,9 @@ void CustomLookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label) {
         const auto font = getLabelFont(label);
         g.setColour(label.findColour(juce::Label::textColourId).withMultipliedAlpha(label.isEnabled() ? 1.0f : 0.45f));
         g.setFont(font);
-        g.drawText(label.getText(), label.getLocalBounds(), label.getJustificationType(), false);
+        // Les textes français sont plus longs : on passe à la ligne quand la hauteur le permet.
+        const auto lines = juce::jmax(1, static_cast<int>(static_cast<float>(label.getHeight()) / font.getHeight()));
+        g.drawFittedText(label.getText(), label.getLocalBounds(), label.getJustificationType(), lines, 0.85f);
     }
 }
 

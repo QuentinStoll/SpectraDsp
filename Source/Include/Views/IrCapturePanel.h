@@ -17,6 +17,8 @@ class IrCapturePanel : public juce::Component,
     explicit IrCapturePanel(ProfilerAudioProcessor& processor);
     ~IrCapturePanel() override;
 
+    bool isBusy() const noexcept { return _busy; }
+
     void paint(juce::Graphics& g) override;
     void resized() override;
 

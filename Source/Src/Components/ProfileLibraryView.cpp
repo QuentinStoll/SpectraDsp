@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -57,7 +58,7 @@ void ProfileLibraryView::paintCard(juce::Graphics& g, juce::Rectangle<float> are
         g.fillPath(artPath);
         g.setColour(juce::Colours::white.withAlpha(0.16f));
         g.setFont(ProfilerStyle::Fonts::black(juce::jmin(34.0f, art.getHeight() * 0.42f)));
-        g.drawFittedText("PROFIL", art.toNearestInt(), juce::Justification::centred, 1);
+        g.drawFittedText(tr("PROFILE"), art.toNearestInt(), juce::Justification::centred, 1);
     }
     g.restoreState();
 
@@ -80,7 +81,7 @@ void ProfileLibraryView::paintCard(juce::Graphics& g, juce::Rectangle<float> are
     if (card.author.isNotEmpty()) {
         g.setColour(ProfilerStyle::Colors::accentCyan);
         g.setFont(ProfilerStyle::Fonts::bold(11.0f));
-        g.drawFittedText("By " + card.author, text.removeFromTop(16).toNearestInt(), juce::Justification::centredLeft, 1);
+        g.drawFittedText(tr("By {0}", {card.author}), text.removeFromTop(16).toNearestInt(), juce::Justification::centredLeft, 1);
     }
 
     if (card.summary.isNotEmpty()) {

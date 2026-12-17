@@ -4,14 +4,11 @@
 
 namespace {
 const juce::String uiSettingsFileName{"ui_settings.json"};
-const juce::Identifier backgroundColourPresetId{"backgroundColourPreset"};
 const juce::Identifier troubleshootingSettingId{"troubleshootingSetting"};
 const juce::Identifier hardwareInfoSettingId{"hardwareInfoSetting"};
 const juce::Identifier neuralQualitySettingId{"neuralQualitySetting"};
+const juce::Identifier languageSettingId{"languageSetting"};
 
-constexpr int defaultBackgroundColourPreset = 1;
-constexpr int firstBackgroundColourPreset = 1;
-constexpr int lastBackgroundColourPreset = 5;
 constexpr int defaultToggleSetting = 1;
 constexpr int firstToggleSetting = 1;
 constexpr int lastToggleSetting = 2;
@@ -57,10 +54,10 @@ void saveUiSettingsObject(const juce::DynamicObject& settingsObject) {
              << settingsObject.getProperty(propertyId).toString();
     };
 
-    appendProperty(backgroundColourPresetId);
     appendProperty(troubleshootingSettingId);
     appendProperty(hardwareInfoSettingId);
     appendProperty(neuralQualitySettingId);
+    appendProperty(languageSettingId);
 
     json << "}";
     getUiSettingsFile().replaceWithText(json);
@@ -86,24 +83,14 @@ int loadIntSetting(const juce::DynamicObject& settingsObject,
 }  // namespace
 
 namespace UiSettings {
-int normaliseBackgroundColourPreset(int presetId) {
-    if (presetId < firstBackgroundColourPreset || presetId > lastBackgroundColourPreset) {
-        return defaultBackgroundColourPreset;
-    }
-
-    return presetId;
+int loadLanguageSetting() {
+    const auto value = loadIntSetting(loadUiSettingsObject(), languageSettingId, 0);
+    return value == 1 || value == 2 ? value : 0;
 }
 
-int loadBackgroundColourPreset() {
-    const auto settingsObject = loadUiSettingsObject();
-    return normaliseBackgroundColourPreset(
-        loadIntSetting(settingsObject, backgroundColourPresetId, defaultBackgroundColourPreset));
-}
-
-void saveBackgroundColourPreset(int presetId) {
+void saveLanguageSetting(int settingId) {
     auto settingsObject = loadUiSettingsObject();
-    settingsObject.setProperty(backgroundColourPresetId,
-                               normaliseBackgroundColourPreset(presetId));
+    settingsObject.setProperty(languageSettingId, settingId == 1 || settingId == 2 ? settingId : 0);
     saveUiSettingsObject(settingsObject);
 }
 

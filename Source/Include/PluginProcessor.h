@@ -93,6 +93,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     bool loadProtectedIr(const void* data, size_t size);
     bool isSpectraLoaded() const noexcept;
     bool unlockSpectraSession(const juce::String& accessToken);
+    juce::String spectraDeviceId() const;
     void lockSpectraSession();
     bool beginIrCapture(juce::String* errorMessage);
     bool irCaptureFinished() const noexcept;

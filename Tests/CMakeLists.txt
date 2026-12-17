@@ -14,6 +14,7 @@ set(PROFILER_TEST_SOURCES
     FxQualityTests.cpp
     AmpConditionTests.cpp
     AudioContractTests.cpp
+    LocalisationTests.cpp
 )
 
 add_executable(ProfilerTests EXCLUDE_FROM_ALL
@@ -30,7 +31,10 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/ProfileManager.cpp
     ../Source/Src/PresetManager.cpp
     ../Source/Src/ProfileCatalog.cpp
+    ../Source/Src/KeyVault.cpp
     ../Source/Src/SoundGroups.cpp
+    ../Source/Src/Localisation.cpp
+    ../Source/Src/LocalisationFrench.cpp
     ../Source/Src/UiSettings.cpp
     ../Source/Src/MarketplaceClient.cpp
     ../Source/Src/AppUpdate.cpp
@@ -46,6 +50,7 @@ target_include_directories(ProfilerTests PRIVATE
 )
 
 target_compile_definitions(ProfilerTests PRIVATE
+    SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Source"
     JUCE_UNIT_TESTS=1
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_REPORT_APP_USAGE=0
@@ -68,6 +73,7 @@ target_link_libraries(ProfilerTests PRIVATE
     juce::juce_core
     juce::juce_data_structures
     juce::juce_dsp
+    juce::juce_cryptography
     juce::juce_events
     juce::juce_graphics
     juce::juce_gui_basics
@@ -79,6 +85,9 @@ target_link_libraries(ProfilerTests PRIVATE
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(ProfilerTests PRIVATE CURL::libcurl)
+endif()
+if(WIN32)
+    target_link_libraries(ProfilerTests PRIVATE crypt32)
 endif()
 
 apply_compiler_options(ProfilerTests)
@@ -182,6 +191,9 @@ endfunction()
 add_profiler_preset_test(RestoreChain "preset restores the chain")
 add_profiler_preset_test(EncryptedCatalog "catalog keeps profiles encrypted")
 add_profiler_preset_test(PackSounds "catalog groups pack sounds")
+add_profiler_preset_test(KeyVault "key vault seals a key for this computer")
+add_profiler_preset_test(ForgetKeys "catalog forgets keys that left the account")
+add_profiler_preset_test(AmpAfterRestart "downloaded amp opens again after a restart")
 
 function(add_profiler_audio_processor_test test_name case_name)
     add_test(NAME ProfilerTests.AudioProcessor.${test_name}
@@ -302,3 +314,11 @@ endfunction()
 
 add_profiler_app_update_test(TagOrder "app update tag order")
 add_profiler_app_update_test(ParseLatest "app update parse latest")
+
+function(add_profiler_localisation_test test_name case_name)
+    add_test(NAME ProfilerTests.Localisation.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_localisation_test(FrenchCoverage "every interface text has a French version")
+add_profiler_localisation_test(Switch "language switch keeps accents and values")
