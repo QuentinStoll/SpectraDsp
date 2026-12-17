@@ -494,6 +494,140 @@ void MarketplaceAccountPanel::downloadById(const juce::String& id) {
     }
 }
 
+void MarketplaceAccountPanel::downloadSounds(std::vector<juce::String> ids,
+                                             std::function<void(bool, const juce::String&)> done) {
+    if (_busy) {
+        done(false, "A download is already running.");
+        return;
+    }
+    if (_session.accessToken.isEmpty() && _session.refreshToken.isEmpty()) {
+        done(false, "Sign in from the Library to download.");
+        return;
+    }
+
+    // Le baffle d'un ampli arrive avec son ampli.
+    for (auto& id : ids) {
+        if (id.endsWith("-cab")) {
+            id = id.dropLastCharacters(4);
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+
+    struct Sound {
+        juce::String id;
+        juce::String title;
+        juce::String kind;
+        juce::MemoryBlock cipher;
+        juce::MemoryBlock key;
+        juce::MemoryBlock cab;
+        int conditionProfile = 0;
+        float conditionAmount = 0.0f;
+    };
+
+    _libraryMessage = "Downloading " + juce::String(static_cast<int>(ids.size())) + " sounds...";
+    setBusy(true);
+    const auto session = _session;
+    juce::Component::SafePointer<MarketplaceAccountPanel> safeThis(this);
+    _jobs.addJob([safeThis, ids, session, done]() {
+        auto working = session;
+        auto sounds = std::make_shared<std::vector<Sound>>();
+        juce::String error;
+        if (safeThis != nullptr) {
+            const auto library = safeThis->_client.loadSavedSession(working);
+            if (library.status != Marketplace::Status::Success) {
+                error = library.message.isNotEmpty() ? library.message : "Could not reach the marketplace.";
+            } else {
+                for (const auto& id : ids) {
+                    const auto fresh = std::find_if(library.items.begin(), library.items.end(),
+                                                    [&](const Marketplace::LibraryItem& item) { return item.id == id; });
+                    if (safeThis == nullptr || fresh == library.items.end()) {
+                        error = "A sound of this pack is no longer in your library.";
+                        continue;
+                    }
+
+                    Sound sound;
+                    sound.id = id;
+                    sound.title = fresh->title;
+                    sound.kind = fresh->kind == "ir" || fresh->kind == "pedal" ? fresh->kind : juce::String("amp");
+                    const auto isIr = sound.kind == "ir";
+                    const auto url = isIr && fresh->irFileUrl.isNotEmpty() ? fresh->irFileUrl : fresh->fileUrl;
+                    if (url.isEmpty()) {
+                        error = "A sound of this pack is not ready yet.";
+                        continue;
+                    }
+                    const auto downloaded = safeThis->_client.download(url, working.accessToken);
+                    if (downloaded.status != Marketplace::Status::Success) {
+                        error = downloaded.message.isNotEmpty() ? downloaded.message : "A download failed.";
+                        continue;
+                    }
+                    sound.cipher = downloaded.body;
+
+                    if (!isIr) {
+                        const auto keyResult = safeThis->_client.ampKey(working.accessToken, id);
+                        juce::MemoryOutputStream decoded;
+                        if (keyResult.status != Marketplace::Status::Success ||
+                            !juce::Base64::convertFromBase64(decoded, keyResult.message) || decoded.getDataSize() != 32) {
+                            error = "Could not open a sound of this pack.";
+                            continue;
+                        }
+                        sound.key = decoded.getMemoryBlock();
+                        sound.conditionProfile = Marketplace::conditionProfileIndex(fresh->conditionProfile);
+                        sound.conditionAmount = fresh->conditionAmount;
+                        if (fresh->hasSeparateIr && !fresh->hasIntegratedIr) {
+                            const auto impulse = safeThis->_client.download(fresh->irFileUrl, working.accessToken);
+                            if (impulse.status == Marketplace::Status::Success) {
+                                sound.cab = impulse.body;
+                            } else {
+                                error = "Could not download a cabinet.";
+                            }
+                        }
+                    }
+                    sounds->push_back(std::move(sound));
+                }
+            }
+        }
+
+        juce::MessageManager::callAsync([safeThis, working, sounds, error, done]() {
+            if (safeThis == nullptr) {
+                return;
+            }
+            if (working.accessToken.isNotEmpty() && working.accessToken != safeThis->_session.accessToken) {
+                safeThis->_session.accessToken = working.accessToken;
+                safeThis->_session.refreshToken = working.refreshToken;
+                Marketplace::saveSession(Marketplace::defaultSessionFile(), safeThis->_session);
+            }
+
+            auto failure = error;
+            int stored = 0;
+            for (auto& sound : *sounds) {
+                juce::String storeError;
+                auto ok = safeThis->onStoredProfile != nullptr &&
+                          safeThis->onStoredProfile(working.accessToken, sound.id, sound.title, sound.kind, sound.cipher,
+                                                    sound.key, sound.conditionProfile, sound.conditionAmount, &storeError);
+                if (ok && sound.cab.getSize() > 0) {
+                    ok = safeThis->onStoredProfile(working.accessToken, sound.id + "-cab", sound.title + " IR", "ir",
+                                                   sound.cab, juce::MemoryBlock{}, 0, 0.0f, &storeError);
+                }
+                stored += ok ? 1 : 0;
+                if (!ok && failure.isEmpty()) {
+                    failure = storeError;
+                }
+                sound.cipher.fillWith(0);
+                sound.key.fillWith(0);
+                sound.cab.fillWith(0);
+            }
+
+            const auto success = failure.isEmpty() && stored > 0;
+            const auto message = success ? juce::String(stored) + (stored == 1 ? " sound downloaded." : " sounds downloaded.")
+                                         : failure;
+            safeThis->_libraryMessage = message;
+            safeThis->setBusy(false);
+            done(success, message);
+        });
+    });
+}
+
 void MarketplaceAccountPanel::downloadPack(int index) {
     if (_busy || index < 0 || index >= static_cast<int>(_items.size())) {
         return;
@@ -613,8 +747,10 @@ void MarketplaceAccountPanel::downloadPack(int index) {
             library = safeThis->_client.loadSavedSession(working);
             if (library.status == Marketplace::Status::Success) {
                 const Marketplace::LibraryItem* fresh = nullptr;
+                // Les sons d'un pack partagent le même droit d'achat : l'identifiant du son passe d'abord.
                 for (const auto& item : library.items) {
-                    if ((packId.isNotEmpty() && item.id == packId) || (entitlementId.isNotEmpty() && item.entitlementId == entitlementId)) {
+                    if (packId.isNotEmpty() ? item.id == packId
+                                            : (entitlementId.isNotEmpty() && item.entitlementId == entitlementId)) {
                         fresh = &item;
                         break;
                     }

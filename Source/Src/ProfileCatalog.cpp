@@ -17,6 +17,52 @@ const juce::Identifier authorId{"author"};
 const juce::Identifier summaryId{"summary"};
 const juce::Identifier badgeId{"badge"};
 const juce::Identifier coverId{"coverUrl"};
+const juce::Identifier packId{"packId"};
+const juce::Identifier packTitleId{"packTitle"};
+const juce::Identifier soundNameId{"soundName"};
+const juce::Identifier gainId{"gain"};
+const juce::Identifier variantId{"variant"};
+const juce::Identifier settingsId{"settings"};
+const juce::Identifier nameId{"name"};
+const juce::Identifier valueId{"value"};
+
+void writeSound(juce::DynamicObject& object, const ProfileCatalog::Sound& sound) {
+    if (sound.packId.isEmpty()) {
+        return;
+    }
+    object.setProperty(packId, sound.packId);
+    object.setProperty(packTitleId, sound.packTitle);
+    object.setProperty(soundNameId, sound.name);
+    object.setProperty(gainId, sound.gain);
+    object.setProperty(variantId, sound.variant);
+    juce::Array<juce::var> settings;
+    for (const auto& knob : sound.settings) {
+        auto item = std::make_unique<juce::DynamicObject>();
+        item->setProperty(nameId, knob.name);
+        item->setProperty(valueId, knob.value);
+        settings.add(juce::var(item.release()));
+    }
+    object.setProperty(settingsId, settings);
+}
+
+ProfileCatalog::Sound readSound(const juce::DynamicObject& object) {
+    ProfileCatalog::Sound sound;
+    sound.packId = object.getProperty(packId).toString();
+    sound.packTitle = object.getProperty(packTitleId).toString();
+    sound.name = object.getProperty(soundNameId).toString();
+    sound.gain = object.getProperty(gainId).toString();
+    sound.variant = object.getProperty(variantId).toString();
+    const auto settings = object.getProperty(settingsId);
+    if (auto* list = settings.getArray()) {
+        for (const auto& item : *list) {
+            if (auto* knob = item.getDynamicObject()) {
+                sound.settings.push_back({knob->getProperty(nameId).toString(),
+                                          static_cast<float>(static_cast<double>(knob->getProperty(valueId)))});
+            }
+        }
+    }
+    return sound;
+}
 
 juce::String kindToString(ProfileCatalog::Kind kind) {
     return ProfileCatalog::nameOf(kind);
@@ -79,6 +125,7 @@ void ProfileCatalog::syncAccount(const std::vector<Listing>& listings) {
         entry.coverUrl = listing.coverUrl;
         entry.conditionProfile = listing.conditionProfile;
         entry.conditionAmount = listing.conditionAmount;
+        entry.sound = listing.sound;
         entry.local = false;
         entry.cipherOnDisk = cipherFile(entry.id, entry.kind).existsAsFile();
 
@@ -291,6 +338,7 @@ void ProfileCatalog::loadIndex() {
             entry.summary = object->getProperty(summaryId).toString();
             entry.badge = object->getProperty(badgeId).toString();
             entry.coverUrl = object->getProperty(coverId).toString();
+            entry.sound = readSound(*object);
             if (entry.id.isEmpty()) {
                 continue;
             }
@@ -322,6 +370,7 @@ void ProfileCatalog::saveIndex() const {
         object->setProperty(summaryId, entry.summary);
         object->setProperty(badgeId, entry.badge);
         object->setProperty(coverId, entry.coverUrl);
+        writeSound(*object, entry.sound);
         list.add(juce::var(object.release()));
     }
 

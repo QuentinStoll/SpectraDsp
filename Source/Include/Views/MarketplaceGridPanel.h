@@ -14,6 +14,7 @@ class MarketplaceGridPanel : public juce::Component {
     struct Entry {
         Marketplace::LibraryItem item;
         bool downloaded = false;
+        std::vector<juce::String> ids;  // tous les sons de la carte
     };
 
     MarketplaceGridPanel();
@@ -24,7 +25,7 @@ class MarketplaceGridPanel : public juce::Component {
                     const juce::String& message,
                     bool busy);
 
-    std::function<void(const juce::String& id)> onDownloadClicked;
+    std::function<void(const std::vector<juce::String>& ids)> onDownloadClicked;
 
     void paint(juce::Graphics& g) override;
     void resized() override;

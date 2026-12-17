@@ -14,11 +14,11 @@ constexpr int kMinColumns = 2;
 
 class MarketplaceGridPanel::Card : public juce::Component {
    public:
-    explicit Card(std::function<void(const juce::String&)> download)
+    explicit Card(std::function<void(const std::vector<juce::String>&)> download)
         : _download(std::move(download)) {
         _button.onClick = [this]() {
             if (!_downloaded && _download) {
-                _download(_card.id);
+                _download(_ids);
             }
         };
         addAndMakeVisible(_button);
@@ -28,7 +28,9 @@ class MarketplaceGridPanel::Card : public juce::Component {
         _card.id = entry.item.id;
         _card.title = entry.item.title.isNotEmpty() ? entry.item.title : "Profile";
         _card.author = entry.item.authorName;
+        _ids = entry.ids;
         _card.badge = Marketplace::badgeFor(entry.item);
+        _card.summary = entry.ids.size() > 1 ? juce::String(static_cast<int>(entry.ids.size())) + " sounds" : juce::String{};
         if (_card.coverUrl != entry.item.coverUrl) {
             _card.coverUrl = entry.item.coverUrl;
             _card.image = {};
@@ -69,7 +71,8 @@ class MarketplaceGridPanel::Card : public juce::Component {
     ProfileLibraryView::Card _card;
     bool _downloaded = false;
     CustomTextButton _button{"Download", ProfilerStyle::Theme::Orange};
-    std::function<void(const juce::String&)> _download;
+    std::vector<juce::String> _ids;
+    std::function<void(const std::vector<juce::String>&)> _download;
 };
 
 MarketplaceGridPanel::MarketplaceGridPanel() {
@@ -117,9 +120,9 @@ void MarketplaceGridPanel::setContent(MarketplaceAccountPanel::LibraryState stat
         _cardHost.removeAllChildren();
         _cards.clear();
         for (size_t index = 0; index < entries.size(); ++index) {
-            auto card = std::make_unique<Card>([this](const juce::String& id) {
+            auto card = std::make_unique<Card>([this](const std::vector<juce::String>& ids) {
                 if (onDownloadClicked) {
-                    onDownloadClicked(id);
+                    onDownloadClicked(ids);
                 }
             });
             _cardHost.addAndMakeVisible(*card);
@@ -130,7 +133,7 @@ void MarketplaceGridPanel::setContent(MarketplaceAccountPanel::LibraryState stat
         _cards[index]->setEntry(entries[index], busy);
     }
 
-    _countLabel.setText(state == State::Ready ? juce::String(static_cast<int>(entries.size())) + " profiles on this account."
+    _countLabel.setText(state == State::Ready ? juce::String(static_cast<int>(entries.size())) + " items on this account."
                                               : juce::String{},
                         juce::dontSendNotification);
     _messageLabel.setText(state == State::Ready ? message : juce::String{}, juce::dontSendNotification);
