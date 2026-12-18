@@ -248,6 +248,9 @@ class PresetCatalogTests : public juce::UnitTest {
         ProfilerAudioProcessor processor(profiles, settings, presets, catalog);
         auto* master = processor._apvts.getParameter("master");
         expect(master != nullptr);
+        if (master == nullptr) {
+            return;
+        }
         master->setValueNotifyingHost(master->convertTo0to1(82.0f));
         processor.clearAllChainBlocks();
         processor.placeChainStage(SignalChain::Stage::Pedal, 3);

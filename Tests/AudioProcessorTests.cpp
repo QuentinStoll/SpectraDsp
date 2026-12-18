@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 #include "AmpCapture.h"
@@ -1789,6 +1791,20 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         expectRateAdapterPassesBand(rateProbe);
         expectRateAdapterRejectsAlias();
+        bool rejectedOversizedBlock = false;
+        try {
+            rateProbe.prepare(hostRate, matchedRate, std::numeric_limits<int>::max());
+        } catch (const std::invalid_argument&) {
+            rejectedOversizedBlock = true;
+        }
+        expect(rejectedOversizedBlock, "The rate adapter should reject block sizes that overflow its queue capacity.");
+        bool rejectedInvalidRate = false;
+        try {
+            rateProbe.prepare(0.0, matchedRate, blockSize);
+        } catch (const std::invalid_argument&) {
+            rejectedInvalidRate = true;
+        }
+        expect(rejectedInvalidRate, "The rate adapter should reject a zero sample rate before resampling.");
     }
 
     void expectRateAdapterPassesBand(SpectraRateAdapter& adapter) {
