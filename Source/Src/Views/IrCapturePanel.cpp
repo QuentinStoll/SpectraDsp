@@ -1,5 +1,6 @@
 #include "Views/IrCapturePanel.h"
 
+#include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 
@@ -11,7 +12,8 @@ void wipeKey(std::array<std::uint8_t, 32>& key) {
 
 IrCapturePanel::IrCapturePanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
-    _title.setText("Clone IR", juce::dontSendNotification);
+    _title.setText(tr("Clone IR"), juce::dontSendNotification);
+    _cloneButton.setButtonText(tr("Clone IR"));
     _title.setFont(ProfilerStyle::Fonts::bold(20.0f));
     _title.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     addAndMakeVisible(_title);
@@ -21,7 +23,7 @@ IrCapturePanel::IrCapturePanel(ProfilerAudioProcessor& processor)
     _body.setJustificationType(juce::Justification::topLeft);
     addAndMakeVisible(_body);
 
-    _nameLabel.setText("Name", juce::dontSendNotification);
+    _nameLabel.setText(tr("Name"), juce::dontSendNotification);
     _nameLabel.setFont(ProfilerStyle::Fonts::regular(13.0f));
     _nameLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     addAndMakeVisible(_nameLabel);
@@ -69,20 +71,20 @@ void IrCapturePanel::refreshAccountState() {
     Marketplace::Session session;
     const auto signedIn = Marketplace::loadSession(Marketplace::defaultSessionFile(), session) && session.accessToken.isNotEmpty();
     if (!standalone) {
-        _body.setText("IR capture plays a sweep and records the return. Use the standalone, which owns the audio device.",
+        _body.setText(tr("IR capture plays a sweep and records the return. Use the standalone, which owns the audio device."),
                       juce::dontSendNotification);
         _cloneButton.setEnabled(false);
-        _status.setText("Open Spectra standalone to clone an IR.", juce::dontSendNotification);
+        _status.setText(tr("Open Spectra standalone to clone an IR."), juce::dontSendNotification);
         return;
     }
 
-    _body.setText("The sweep is stored as an encrypted IR profile and opened in memory. The sealed copy is also sent to My creations on spectradsp.com.",
+    _body.setText(tr("The sweep is stored as an encrypted IR profile and opened in memory. The sealed copy is also sent to My creations on spectradsp.com."),
                   juce::dontSendNotification);
     _cloneButton.setEnabled(signedIn && !_busy);
     if (!signedIn) {
-        _status.setText("Sign in on the Library page to clone an IR.", juce::dontSendNotification);
+        _status.setText(tr("Sign in on the Library page to clone an IR."), juce::dontSendNotification);
     } else if (!_busy) {
-        _status.setText("Signed in as " + session.email + ".", juce::dontSendNotification);
+        _status.setText(tr("Signed in as {0}.", {session.email}), juce::dontSendNotification);
     }
 }
 
@@ -96,7 +98,7 @@ void IrCapturePanel::startCapture() {
         return;
     }
     if (_nameEditor.getText().trim().isEmpty()) {
-        _status.setText("Name the IR before cloning it.", juce::dontSendNotification);
+        _status.setText(tr("Name the IR before cloning it."), juce::dontSendNotification);
         return;
     }
 
@@ -108,7 +110,7 @@ void IrCapturePanel::startCapture() {
 
     _busy = true;
     _cloneButton.setEnabled(false);
-    _status.setText("Playing the sweep. Keep the return connected.", juce::dontSendNotification);
+    _status.setText(tr("Playing the sweep. Keep the return connected."), juce::dontSendNotification);
     startTimerHz(15);
 }
 
@@ -124,14 +126,14 @@ void IrCapturePanel::sealAndUpload() {
     Marketplace::Session session;
     if (!Marketplace::loadSession(Marketplace::defaultSessionFile(), session) || session.accessToken.isEmpty()) {
         _busy = false;
-        _status.setText("Sign in on the Library page to clone an IR.", juce::dontSendNotification);
+        _status.setText(tr("Sign in on the Library page to clone an IR."), juce::dontSendNotification);
         refreshAccountState();
         return;
     }
 
     if (!_processor.unlockSpectraSession(session.accessToken)) {
         _busy = false;
-        _status.setText("Could not open a capture session.", juce::dontSendNotification);
+        _status.setText(tr("Could not open a capture session."), juce::dontSendNotification);
         refreshAccountState();
         return;
     }
@@ -154,7 +156,7 @@ void IrCapturePanel::sealAndUpload() {
 
     const auto title = _nameEditor.getText().trim();
     const auto token = session.accessToken;
-    const auto localMessage = storedLocally ? "Profile \"" + title + "\" added. Open Library to use it. "
+    const auto localMessage = storedLocally ? tr("Profile \"{0}\" added. Open Library to use it.", {title}) + " "
                                             : localError + " ";
     juce::Component::SafePointer<IrCapturePanel> safeThis(this);
     _jobs.addJob([safeThis, title, token, sealed, key, localMessage]() mutable {

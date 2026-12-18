@@ -1,3 +1,7 @@
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 #include <array>
 
 #include "MarketplaceClient.h"
@@ -63,6 +67,7 @@ class MarketplaceClientTests : public juce::UnitTest {
         runCase("marketplace library", [this] { testLibrary(); });
         runCase("marketplace session file", [this] { testSessionFile(); });
         runCase("marketplace ir capture", [this] { testIrCapture(); });
+        runCase("marketplace training credits", [this] { testTrainingCredits(); });
     }
 
    private:
@@ -163,7 +168,7 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(transport->url.isEmpty());
 
         transport->statusCode = 200;
-        transport->responseBody = R"({"user":{"id":"user-1","email":"a@profiler.audio"},"library":[{"entitlementId":"ent-1","acquiredAt":"2026-09-01T00:00:00Z","source":"purchase","id":"pack-1","title":"Clean","authorName":"Ada","fileUrl":"/files/clean.profilerprofile","irFileUrl":"https://cdn.example/ir.wav","hasIntegratedIr":false,"conditionProfile":"raw","conditionAmount":70},{"entitlementId":"ent-2","acquiredAt":"2026-09-02T00:00:00Z","source":"free","id":"pack-2","title":"Lead","authorName":"Bea","fileUrl":"https://spectradsp.com/files/lead.profilerprofile","irFileUrl":null,"hasIntegratedIr":true}]})";
+        transport->responseBody = R"({"user":{"id":"user-1","email":"a@profiler.audio"},"library":[{"entitlementId":"ent-1","acquiredAt":"2026-09-01T00:00:00Z","source":"purchase","id":"pack-1","title":"Clean","authorName":"Ada","fileUrl":"/files/clean.profilerprofile","irFileUrl":"https://cdn.example/ir.wav","coverUrl":"https://cdn.example/clean.jpg","hasIntegratedIr":false,"conditionProfile":"raw","conditionAmount":70},{"entitlementId":"ent-2","acquiredAt":"2026-09-02T00:00:00Z","source":"free","id":"pack-2","title":"Lead","authorName":"Bea","fileUrl":"https://spectradsp.com/files/lead.profilerprofile","irFileUrl":null,"hasIntegratedIr":true}]})";
         auto library = client.fetchLibrary("access-secret");
         expect(library.status == Marketplace::Status::Success);
         expect(transport->method == "GET");
@@ -171,6 +176,8 @@ class MarketplaceClientTests : public juce::UnitTest {
         expectEquals(transport->bearerToken, juce::String("access-secret"));
         expectEquals(static_cast<int>(library.items.size()), 2);
         expectEquals(library.items[0].source, juce::String("purchase"));
+        expectEquals(library.items[0].coverUrl, juce::String("https://cdn.example/clean.jpg"));
+        expect(library.items[1].coverUrl.isEmpty());
         expectEquals(library.items[0].irFileUrl, juce::String("https://cdn.example/ir.wav"));
         expect(!library.items[0].hasIntegratedIr);
         expectEquals(library.items[0].conditionProfile, juce::String("raw"));
@@ -180,6 +187,18 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(library.items[1].irFileUrl.isEmpty());
         expect(library.items[1].hasIntegratedIr);
         expect(library.items[1].source == "free");
+        expect(library.items[0].packId.isEmpty());
+        expect(library.items[0].settings.empty());
+
+        transport->responseBody = R"({"user":{"id":"user-1"},"library":[{"id":"file-1","title":"Modern Cut - High","packId":"pack-9","packTitle":"Modern Cut","profileTitle":"High - Chug","gainLevel":"high","variant":"Chug","settings":[{"name":"Gain","value":2},{"name":"","value":1},{"name":"Tone","value":40}],"kind":"pedal"}]})";
+        const auto pack = client.fetchLibrary("access-secret");
+        expectEquals(static_cast<int>(pack.items.size()), 1);
+        expectEquals(pack.items[0].packId, juce::String("pack-9"));
+        expectEquals(pack.items[0].packTitle, juce::String("Modern Cut"));
+        expectEquals(pack.items[0].gainLevel, juce::String("high"));
+        expectEquals(pack.items[0].variant, juce::String("Chug"));
+        expectEquals(static_cast<int>(pack.items[0].settings.size()), 2);
+        expect(pack.items[0].settings[1].value == 5.0f);
 
         transport->statusCode = 401;
         auto expired = client.fetchLibrary("access-secret");
@@ -209,6 +228,19 @@ class MarketplaceClientTests : public juce::UnitTest {
         auto missingUrl = client.download({}, "access-secret");
         expect(missingUrl.status == Marketplace::Status::BadRequest);
         expect(transport->url == hostedUrl);
+
+        transport->responseBody = R"({"id":"file-1","key":"d3JhcHBlZA=="})";
+        const auto key = client.ampKey("access-secret", "file-1", "ab12");
+        expect(key.status == Marketplace::Status::Success);
+        expect(transport->method == "POST", "A key is asked for one computer.");
+        expect(transport->url == "https://spectradsp.com/api/v1/plugin/captures/amp/file-1/key");
+        expect(transport->jsonBody.contains("ab12"));
+        expectEquals(key.message, juce::String("d3JhcHBlZA=="));
+        expect(client.ampKey("access-secret", "file-1", {}).status == Marketplace::Status::BadRequest);
+        transport->responseBody = "profile-bytes";
+
+        client.download("http://spectradsp.com/files/lead.profilerprofile", "access-secret");
+        expect(transport->bearerToken.isEmpty(), "The token never leaves unencrypted.");
 
         Marketplace::Session session;
         session.accessToken = "expired-access";
@@ -247,12 +279,27 @@ class MarketplaceClientTests : public juce::UnitTest {
         session.email = "a@profiler.audio";
 
         expect(Marketplace::saveSession(file, session));
+#if !JUCE_WINDOWS
+        struct stat info{};
+        expect(::stat(file.getFullPathName().toRawUTF8(), &info) == 0);
+        expectEquals(static_cast<int>(info.st_mode & 0077), 0);
+#endif
+        expect(!file.loadFileAsString().contains("access-secret"), "The token is not written in clear.");
+        expect(!file.loadFileAsString().contains("refresh-secret"));
         Marketplace::Session loaded;
         expect(Marketplace::loadSession(file, loaded));
         expectEquals(loaded.accessToken, session.accessToken);
         expectEquals(loaded.refreshToken, session.refreshToken);
         expectEquals(loaded.expiresIn, 120);
         expectEquals(loaded.email, session.email);
+
+        // Une session d'une ancienne version reste lisible, et ne reste pas en clair.
+        file.replaceWithText(R"({"accessToken":"old-access","refreshToken":"old-refresh","expiresIn":10,"user":{"id":"user-1","email":"a@profiler.audio"}})");
+        expect(Marketplace::loadSession(file, loaded));
+        expectEquals(loaded.refreshToken, juce::String("old-refresh"));
+        expect(!file.loadFileAsString().contains("old-refresh"));
+        expect(Marketplace::loadSession(file, loaded));
+        expectEquals(loaded.accessToken, juce::String("old-access"));
 
         Marketplace::clearSession(file);
         expect(!file.existsAsFile());
@@ -282,6 +329,40 @@ class MarketplaceClientTests : public juce::UnitTest {
         expectEquals(transport->bearerToken, juce::String("access-secret"));
         expect(transport->jsonBody.contains("Cab"));
         expect(!transport->jsonBody.contains("access-secret"));
+    }
+
+    void testTrainingCredits() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://spectradsp.com");
+
+        auto signedOut = client.fetchTrainingCredits({});
+        expect(signedOut.status == Marketplace::Status::Unauthorized);
+        expect(transport->url.isEmpty());
+
+        transport->statusCode = 200;
+        transport->responseBody = R"({"balance":2,"unlimited":false})";
+        auto credits = client.fetchTrainingCredits("access-secret");
+        expect(credits.status == Marketplace::Status::Success);
+        expectEquals(credits.balance, 2);
+        expect(!credits.unlimited);
+        expect(transport->method == "GET");
+        expect(transport->url == "https://spectradsp.com/api/v1/plugin/credits");
+        expectEquals(transport->bearerToken, juce::String("access-secret"));
+
+        transport->responseBody = R"({"balance":null,"unlimited":true})";
+        auto admin = client.fetchTrainingCredits("access-secret");
+        expect(admin.status == Marketplace::Status::Success);
+        expect(admin.unlimited);
+        expectEquals(admin.balance, 0);
+
+        transport->statusCode = 402;
+        transport->responseBody = R"({"error":"insufficient_credits","balance":0})";
+        auto refused = client.startAmpTrain("access-secret", "job-1");
+        expect(refused.status == Marketplace::Status::InsufficientCredits);
+        expect(refused.message.contains("spectradsp.com/training"));
+        expect(!refused.message.contains("insufficient_credits"));
+        expect(transport->method == "POST");
+        expect(transport->url == "https://spectradsp.com/api/v1/plugin/captures/amp/job-1");
     }
 };
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "Localisation.h"
 #include "SettingsPath.h"
 
 namespace {
@@ -22,6 +23,7 @@ const juce::Identifier routeBypassId{"routeBypass"};
 const juce::Identifier ampProfileIdId{"ampProfileId"};
 const juce::Identifier irProfileIdId{"irProfileId"};
 const juce::Identifier pedalProfileIdId{"pedalProfileId"};
+const juce::Identifier blockProgramsId{"blockPrograms"};
 const juce::Identifier currentPresetIdId{"currentPresetId"};
 
 const juce::String presetFormat{"spectrapreset"};
@@ -100,7 +102,7 @@ bool PresetManager::isNameTaken(const juce::String& name, const juce::String& ig
 }
 
 juce::String PresetManager::makeCopyName(const juce::String& sourceName) const {
-    const auto base = sourceName.trim() + " copy";
+    const auto base = tr("{0} copy", {sourceName.trim()});
     if (!isNameTaken(base)) {
         return base;
     }
@@ -115,7 +117,7 @@ juce::String PresetManager::makeCopyName(const juce::String& sourceName) const {
 bool PresetManager::savePreset(Preset& preset, juce::String* errorMessage) {
     const auto folder = directory();
     if (!folder.isDirectory() && !folder.createDirectory().wasOk()) {
-        setError(errorMessage, "Could not create the preset folder.");
+        setError(errorMessage, tr("Could not create the preset folder."));
         return false;
     }
 
@@ -147,16 +149,16 @@ bool PresetManager::savePreset(Preset& preset, juce::String* errorMessage) {
 bool PresetManager::renamePreset(int index, const juce::String& newName, juce::String* errorMessage) {
     const auto* source = getPreset(index);
     if (source == nullptr) {
-        setError(errorMessage, "Preset not found.");
+        setError(errorMessage, tr("Preset not found."));
         return false;
     }
     const auto trimmed = newName.trim();
     if (trimmed.isEmpty()) {
-        setError(errorMessage, "The preset name cannot be empty.");
+        setError(errorMessage, tr("The preset name cannot be empty."));
         return false;
     }
     if (isNameTaken(trimmed, source->id)) {
-        setError(errorMessage, "A preset named \"" + trimmed + "\" already exists.");
+        setError(errorMessage, tr("A preset named \"{0}\" already exists.", {trimmed}));
         return false;
     }
 
@@ -168,7 +170,7 @@ bool PresetManager::renamePreset(int index, const juce::String& newName, juce::S
 bool PresetManager::duplicatePreset(int index, juce::String* newPresetId, juce::String* errorMessage) {
     const auto* source = getPreset(index);
     if (source == nullptr) {
-        setError(errorMessage, "Preset not found.");
+        setError(errorMessage, tr("Preset not found."));
         return false;
     }
 
@@ -188,13 +190,13 @@ bool PresetManager::duplicatePreset(int index, juce::String* newPresetId, juce::
 bool PresetManager::deletePreset(int index, juce::String* errorMessage) {
     const auto* preset = getPreset(index);
     if (preset == nullptr) {
-        setError(errorMessage, "Preset not found.");
+        setError(errorMessage, tr("Preset not found."));
         return false;
     }
 
     const auto deletedId = preset->id;
     if (!preset->file.deleteFile()) {
-        setError(errorMessage, "Could not delete the preset.");
+        setError(errorMessage, tr("Could not delete the preset."));
         return false;
     }
 
@@ -268,6 +270,7 @@ bool PresetManager::writePreset(const Preset& preset, juce::String* errorMessage
     root->setProperty(ampProfileIdId, preset.ampProfileId);
     root->setProperty(irProfileIdId, preset.irProfileId);
     root->setProperty(pedalProfileIdId, preset.pedalProfileId);
+    root->setProperty(blockProgramsId, preset.blockPrograms);
 
     auto parameters = std::make_unique<juce::DynamicObject>();
     for (int index = 0; index < preset.parameters.size(); ++index) {
@@ -279,7 +282,7 @@ bool PresetManager::writePreset(const Preset& preset, juce::String* errorMessage
         return true;
     }
 
-    setError(errorMessage, "Could not write the preset.");
+    setError(errorMessage, tr("Could not write the preset."));
     return false;
 }
 
@@ -287,13 +290,13 @@ std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::St
     const auto parsed = juce::JSON::parse(file.loadFileAsString());
     auto* root = parsed.getDynamicObject();
     if (root == nullptr || root->getProperty(formatId).toString() != presetFormat) {
-        setError(errorMessage, "Unsupported preset file: " + file.getFileName());
+        setError(errorMessage, tr("Unsupported preset file: {0}", {file.getFileName()}));
         return std::nullopt;
     }
 
     const auto version = root->getProperty(versionId);
     if (!version.isVoid() && static_cast<int>(version) != presetFormatVersion) {
-        setError(errorMessage, "Unsupported preset version: " + file.getFileName());
+        setError(errorMessage, tr("Unsupported preset version: {0}", {file.getFileName()}));
         return std::nullopt;
     }
 
@@ -320,6 +323,7 @@ std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::St
     preset.ampProfileId = root->getProperty(ampProfileIdId).toString();
     preset.irProfileId = root->getProperty(irProfileIdId).toString();
     preset.pedalProfileId = root->getProperty(pedalProfileIdId).toString();
+    preset.blockPrograms = root->getProperty(blockProgramsId).toString();
 
     const auto parameters = root->getProperty(parametersId);
     if (auto* object = parameters.getDynamicObject()) {

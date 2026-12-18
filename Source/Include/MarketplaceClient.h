@@ -18,6 +18,7 @@ enum class Status {
     BadRequest,
     Unavailable,
     TransportError,
+    InsufficientCredits,
     Unexpected
 };
 
@@ -41,6 +42,12 @@ struct LoginResult {
     juce::String message;
 };
 
+// Position d'un potard au moment de la capture : heures autour de midi (-5 à 5).
+struct KnobSetting {
+    juce::String name;
+    float value = 0.0f;
+};
+
 struct LibraryItem {
     juce::String entitlementId;
     juce::String acquiredAt;
@@ -51,11 +58,19 @@ struct LibraryItem {
     juce::String summary;
     juce::String fileUrl;
     juce::String irFileUrl;
+    juce::String coverUrl;
     juce::String kind;
     bool hasIntegratedIr = false;
     bool hasSeparateIr = false;
     juce::String conditionProfile{"off"};
     float conditionAmount = 0.0f;
+    // Sons d'un pack. Vides pour un serveur plus ancien et pour les captures personnelles.
+    juce::String packId;
+    juce::String packTitle;
+    juce::String profileTitle;
+    juce::String gainLevel;
+    juce::String variant;
+    std::vector<KnobSetting> settings;
 };
 
 inline juce::String badgeFor(const LibraryItem& item) {
@@ -97,6 +112,13 @@ struct AmpTrainResult {
     juce::String key;
     juce::String jobToken;
     juce::String completeUrl;
+    juce::String message;
+};
+
+struct TrainingCreditsResult {
+    Status status = Status::Unexpected;
+    int balance = 0;
+    bool unlimited = false;
     juce::String message;
 };
 
@@ -168,8 +190,12 @@ class Client {
                               const juce::String& title,
                               const juce::String& kind = "amp") const;
     AmpTrainResult startAmpTrain(const juce::String& accessToken, const juce::String& captureId) const;
+    TrainingCreditsResult fetchTrainingCredits(const juce::String& accessToken) const;
     AmpStatusResult ampStatus(const juce::String& accessToken, const juce::String& captureId) const;
-    AmpStatusResult ampKey(const juce::String& accessToken, const juce::String& captureId) const;
+    // La clé revient emballée pour le moteur de l'ordinateur nommé par deviceId.
+    AmpStatusResult ampKey(const juce::String& accessToken,
+                           const juce::String& captureId,
+                           const juce::String& deviceId) const;
 
     static bool isSixDigitCode(const juce::String& code);
 

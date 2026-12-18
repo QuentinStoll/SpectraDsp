@@ -69,6 +69,7 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/Components/CustomToggleButton.cpp
     Src/Components/FileDropZone.cpp
     Src/Components/ProfileLibraryView.cpp
+    Src/Components/SoundPickerView.cpp
     Src/Components/BlockPickerPage.cpp
     Src/Components/RouteMixPanel.cpp
     Src/Components/UpdateOfferDialog.cpp
@@ -117,9 +118,14 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/ProfileManager.cpp
     Src/PresetManager.cpp
     Src/ProfileCatalog.cpp
+    Src/KeyVault.cpp
+    Src/SoundGroups.cpp
     Src/UiSettings.cpp
+    Src/Localisation.cpp
+    Src/LocalisationFrench.cpp
     Src/PluginEditor.cpp
     Src/PluginProcessor.cpp
+    Src/ChainBlocks.cpp
     Src/Logging.cpp
 )
 
@@ -127,10 +133,18 @@ target_sources(${PLUGIN_NAME} PRIVATE
 # add_library(${PLUGIN_NAME} STATIC ${SOURCES})
 add_compile_definitions(JUCE_VST3_CAN_REPLACE_VST2=0)
 
+# PUBLIC so juce_audio_devices sees JUCE_ASIO while compiling the standalone path.
+if(WIN32 AND PROFILER_ENABLE_ASIO)
+    target_compile_definitions(${PLUGIN_NAME} PUBLIC JUCE_ASIO=1)
+endif()
+
 # Link JUCE modules from juce_setup.cmake
 set(PROFILER_PLATFORM_LIBS)
 if(UNIX AND NOT APPLE)
     list(APPEND PROFILER_PLATFORM_LIBS CURL::libcurl)
+endif()
+if(WIN32)
+    list(APPEND PROFILER_PLATFORM_LIBS crypt32)
 endif()
 
 target_link_libraries(${PLUGIN_NAME} PRIVATE
@@ -165,4 +179,15 @@ endforeach()
 profiler_attach_spectra_dsp(${PLUGIN_NAME}_VST3)
 profiler_attach_spectra_dsp(${PLUGIN_NAME}_Standalone)
 profiler_attach_spectra_dsp(${PLUGIN_NAME}_AU)
+
+set(PROFILER_CAPTURE_SIGNAL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/capture/spectra-capture.wav")
+foreach(spectra_capture_format VST3 Standalone AU)
+    if(TARGET ${PLUGIN_NAME}_${spectra_capture_format})
+        add_custom_command(TARGET ${PLUGIN_NAME}_${spectra_capture_format} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROFILER_CAPTURE_SIGNAL}"
+                "$<TARGET_FILE_DIR:${PLUGIN_NAME}_${spectra_capture_format}>/spectra-capture.wav"
+            VERBATIM)
+    endif()
+endforeach()
 

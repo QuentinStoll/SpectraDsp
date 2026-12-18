@@ -14,6 +14,7 @@ set(PROFILER_TEST_SOURCES
     FxQualityTests.cpp
     AmpConditionTests.cpp
     AudioContractTests.cpp
+    LocalisationTests.cpp
 )
 
 add_executable(ProfilerTests EXCLUDE_FROM_ALL
@@ -22,6 +23,7 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/Logging.cpp
     ../Source/Src/AmpCapture.cpp
     ../Source/Src/PluginProcessor.cpp
+    ../Source/Src/ChainBlocks.cpp
     ../Source/Src/Fx/FxCatalog.cpp
     ../Source/Src/Fx/PedalDrive.cpp
     ../Source/Src/Fx/FxDsp.cpp
@@ -29,6 +31,10 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/ProfileManager.cpp
     ../Source/Src/PresetManager.cpp
     ../Source/Src/ProfileCatalog.cpp
+    ../Source/Src/KeyVault.cpp
+    ../Source/Src/SoundGroups.cpp
+    ../Source/Src/Localisation.cpp
+    ../Source/Src/LocalisationFrench.cpp
     ../Source/Src/UiSettings.cpp
     ../Source/Src/MarketplaceClient.cpp
     ../Source/Src/AppUpdate.cpp
@@ -44,6 +50,7 @@ target_include_directories(ProfilerTests PRIVATE
 )
 
 target_compile_definitions(ProfilerTests PRIVATE
+    SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Source"
     JUCE_UNIT_TESTS=1
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_REPORT_APP_USAGE=0
@@ -55,6 +62,8 @@ target_compile_definitions(ProfilerTests PRIVATE
     JucePlugin_Name="Spectra"
     SPECTRA_RELEASE_TAG="v2026.11.06-100"
     PROFILER_TEST_TEMP_ROOT="${CMAKE_CURRENT_BINARY_DIR}/tmp"
+    # spectra_nam is optimised outside Debug. The A2-Full realtime check needs that.
+    $<$<NOT:$<CONFIG:Debug>>:PROFILER_NAM_OPTIMIZED_BUILD=1>
 )
 
 target_link_libraries(ProfilerTests PRIVATE
@@ -64,6 +73,7 @@ target_link_libraries(ProfilerTests PRIVATE
     juce::juce_core
     juce::juce_data_structures
     juce::juce_dsp
+    juce::juce_cryptography
     juce::juce_events
     juce::juce_graphics
     juce::juce_gui_basics
@@ -75,6 +85,9 @@ target_link_libraries(ProfilerTests PRIVATE
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(ProfilerTests PRIVATE CURL::libcurl)
+endif()
+if(WIN32)
+    target_link_libraries(ProfilerTests PRIVATE crypt32)
 endif()
 
 apply_compiler_options(ProfilerTests)
@@ -178,6 +191,10 @@ endfunction()
 
 add_profiler_preset_test(RestoreChain "preset restores the chain")
 add_profiler_preset_test(EncryptedCatalog "catalog keeps profiles encrypted")
+add_profiler_preset_test(PackSounds "catalog groups pack sounds")
+add_profiler_preset_test(KeyVault "key vault seals a key for this computer")
+add_profiler_preset_test(ForgetKeys "catalog forgets keys that left the account")
+add_profiler_preset_test(AmpAfterRestart "downloaded amp opens again after a restart")
 
 function(add_profiler_audio_processor_test test_name case_name)
     add_test(NAME ProfilerTests.AudioProcessor.${test_name}
@@ -201,6 +218,8 @@ add_profiler_audio_processor_test(ReleaseAndReprepare "audio processor release a
 add_profiler_audio_processor_test(RejectMissingAssetFiles "audio processor rejects missing asset files")
 add_profiler_audio_processor_test(AmpModelResidualAndBypass "audio processor amp model residual and bypass")
 add_profiler_audio_processor_test(SpectraNeuralAmp "audio processor spectra neural amp")
+add_profiler_audio_processor_test(PedalCloneLevel "audio processor pedal clone follows the level knob")
+add_profiler_audio_processor_test(ChainBlocks "audio processor chain blocks stay independent")
 add_profiler_audio_processor_test(AmpLevelMatch "audio processor amp level match")
 add_profiler_audio_processor_test(OutputLimiter "audio processor output limiter")
 add_profiler_audio_processor_test(NamA2Realtime "audio processor nam a2 realtime")
@@ -235,6 +254,9 @@ endfunction()
 add_profiler_amp_capture_test(FindsLatency "amp capture finds the blip latency")
 add_profiler_amp_capture_test(SilentReturn "amp capture rejects a silent return")
 add_profiler_amp_capture_test(ReplicateAndOutput "amp capture checks the replicate and writes a nam output")
+add_profiler_amp_capture_test(EndDrift "amp capture separates a clock slip from a tone change")
+add_profiler_amp_capture_test(BundledSignalHash "amp capture hashes the bundled signal")
+add_profiler_amp_capture_test(HissResidual "amp capture accepts a hiss residual and rejects a tone change")
 add_profiler_amp_capture_test(StandaloneLoopback "amp capture records a standalone loopback")
 
 function(add_profiler_profile_processor_integration_test test_name case_name)
@@ -293,3 +315,11 @@ endfunction()
 
 add_profiler_app_update_test(TagOrder "app update tag order")
 add_profiler_app_update_test(ParseLatest "app update parse latest")
+
+function(add_profiler_localisation_test test_name case_name)
+    add_test(NAME ProfilerTests.Localisation.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_localisation_test(FrenchCoverage "every interface text has a French version")
+add_profiler_localisation_test(Switch "language switch keeps accents and values")

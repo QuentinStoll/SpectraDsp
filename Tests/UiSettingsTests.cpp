@@ -59,42 +59,47 @@ class UiSettingsUnitTests : public juce::UnitTest {
         ScopedUiSettingsFile settings;
         settings.file.deleteFile();
 
-        expectEquals(UiSettings::loadBackgroundColourPreset(), 1);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 1);
-        expectEquals(UiSettings::normaliseBackgroundColourPreset(3), 3);
-        expectEquals(UiSettings::normaliseBackgroundColourPreset(0), 1);
-        expectEquals(UiSettings::normaliseBackgroundColourPreset(6), 1);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 1);
+        expectEquals(UiSettings::loadLanguageSetting(), 0);
+        expectEquals(UiSettings::normaliseNeuralQualitySetting(2), 2);
+        expectEquals(UiSettings::normaliseNeuralQualitySetting(0), 1);
+        expectEquals(UiSettings::normaliseNeuralQualitySetting(4), 1);
     }
 
     void testPersistence() {
         ScopedUiSettingsFile settings;
         settings.file.deleteFile();
 
-        UiSettings::saveBackgroundColourPreset(4);
         UiSettings::saveTroubleshootingSetting(2);
         UiSettings::saveHardwareInfoSetting(2);
+        UiSettings::saveNeuralQualitySetting(3);
+        UiSettings::saveLanguageSetting(2);
 
-        expectEquals(UiSettings::loadBackgroundColourPreset(), 4);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 2);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 2);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 3);
+        expectEquals(UiSettings::loadLanguageSetting(), 2);
 
-        UiSettings::saveBackgroundColourPreset(99);
         UiSettings::saveTroubleshootingSetting(99);
         UiSettings::saveHardwareInfoSetting(99);
+        UiSettings::saveNeuralQualitySetting(99);
+        UiSettings::saveLanguageSetting(99);
 
-        expectEquals(UiSettings::loadBackgroundColourPreset(), 1);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 1);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 1);
+        expectEquals(UiSettings::loadLanguageSetting(), 0);
     }
 
     void testInvalidJson() {
         ScopedUiSettingsFile settings;
         expect(settings.file.replaceWithText("not valid JSON"));
 
-        expectEquals(UiSettings::loadBackgroundColourPreset(), 1);
         expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
         expectEquals(UiSettings::loadHardwareInfoSetting(), 1);
+        expectEquals(UiSettings::loadNeuralQualitySetting(), 1);
     }
 };
 

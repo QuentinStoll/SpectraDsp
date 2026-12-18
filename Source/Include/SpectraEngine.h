@@ -12,6 +12,13 @@ class SpectraEngine {
     SpectraEngine();
     ~SpectraEngine();
 
+    // Une clé de profil est brute (capture faite ici) ou emballée par le marketplace pour le moteur.
+    static constexpr size_t kRawKeySize = 32;
+    static constexpr size_t kWrappedKeySize = 132;
+    static bool isProfileKey(size_t size) noexcept {
+        return size == kRawKeySize || size == kWrappedKeySize;
+    }
+
     bool open(const juce::File& libraryFile = {});
     void close();
     bool isLoaded() const noexcept;
@@ -19,6 +26,8 @@ class SpectraEngine {
 
     bool unlock(const juce::String& accessToken);
     void lock();
+    // Empreinte de cet ordinateur, en hexadécimal. Vide avec un moteur trop ancien.
+    juce::String deviceId() const;
 
     bool decryptModel(const void* cipher, size_t size, juce::MemoryBlock& plain) const;
     bool decryptIr(const void* cipher, size_t size, juce::MemoryBlock& plain) const;

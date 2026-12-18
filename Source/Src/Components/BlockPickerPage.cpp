@@ -3,6 +3,7 @@
 #include <initializer_list>
 #include <vector>
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -40,7 +41,7 @@ const Catalog& blockCatalog() {
 
         using Icon = CustomLookAndFeel::RigIcon;
         const auto& colour = ProfilerStyle::Colors::rigAmp;
-        add("Ampli", Icon::AmpHead, colour, {{"Amp", Icon::AmpHead, colour, SignalChain::Stage::Amp}});
+        add("Amp", Icon::AmpHead, colour, {{"Amp", Icon::AmpHead, colour, SignalChain::Stage::Amp}});
         add("Cab",
             Icon::Cabinet,
             ProfilerStyle::Colors::rigCab,
@@ -161,7 +162,12 @@ void BlockPickerPage::TileButton::paintButton(juce::Graphics& g, bool isMouseOve
 }
 
 BlockPickerPage::BlockPickerPage() {
-    _title.setText("CHOOSE A BLOCK", juce::dontSendNotification);
+    _bypassButton.setButtonText(tr("Bypass"));
+    _clearBlockButton.setButtonText(tr("Clear block"));
+    _clearAllButton.setButtonText(tr("Clear all"));
+    _backButton.setButtonText(tr("Back"));
+    _closeButton.setButtonText(tr("Close"));
+    _title.setText(tr("CHOOSE A BLOCK"), juce::dontSendNotification);
     _title.setFont(ProfilerStyle::Fonts::moduleTitle());
     _title.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     _title.setJustificationType(juce::Justification::centredLeft);
@@ -264,7 +270,7 @@ void BlockPickerPage::close() {
 void BlockPickerPage::showCategories() {
     _showingItems = false;
     _backButton.setEnabled(false);
-    _title.setText("CHOOSE A BLOCK", juce::dontSendNotification);
+    _title.setText(tr("CHOOSE A BLOCK"), juce::dontSendNotification);
 
     const auto& catalog = blockCatalog();
     const auto count = static_cast<int>(catalog.categories.size());
@@ -276,7 +282,7 @@ void BlockPickerPage::showCategories() {
             continue;
         }
         const auto& category = catalog.categories[static_cast<size_t>(index)];
-        tile.setTile(category.title, category.icon, category.colour, categoryInUse(category, catalog, _layout));
+        tile.setTile(trText(category.title), category.icon, category.colour, categoryInUse(category, catalog, _layout));
         tile.setVisible(true);
         tile.onClick = [this, index]() {
             showItems(index);
@@ -294,7 +300,7 @@ void BlockPickerPage::showItems(int category) {
     _showingItems = true;
     _backButton.setEnabled(true);
     const auto& spec = catalog.categories[static_cast<size_t>(category)];
-    _title.setText(juce::String(spec.title).toUpperCase(), juce::dontSendNotification);
+    _title.setText(upperText(trText(spec.title)), juce::dontSendNotification);
 
     for (int index = 0; index < static_cast<int>(_tiles.size()); ++index) {
         auto& tile = _tiles[static_cast<size_t>(index)];
@@ -304,7 +310,7 @@ void BlockPickerPage::showItems(int category) {
             continue;
         }
         const auto& item = catalog.items[static_cast<size_t>(spec.firstItem + index)];
-        tile.setTile(item.title, item.icon, item.colour, _layout.contains(item.stage));
+        tile.setTile(trText(item.title), item.icon, item.colour, _layout.contains(item.stage));
         tile.setVisible(true);
         const auto stage = item.stage;
         tile.onClick = [this, stage]() {

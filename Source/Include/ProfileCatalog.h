@@ -4,8 +4,10 @@
 
 #include <vector>
 
+#include "MarketplaceClient.h"
+
 // Account amp and IR profiles. The audio stays encrypted on disk.
-// Keys, when the server issues one, live only in this process.
+// Keys are kept too, sealed for this computer (KeyVault), so a profile is downloaded once.
 class ProfileCatalog : public juce::ChangeBroadcaster {
    public:
     enum class Kind {
@@ -17,17 +19,29 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
     static juce::String nameOf(Kind kind);
     static Kind kindFromName(const juce::String& name);
 
+    // Place d'un profil dans un pack. Tout est vide pour un profil seul.
+    struct Sound {
+        juce::String packId;
+        juce::String packTitle;
+        juce::String name;
+        juce::String gain;
+        juce::String variant;
+        std::vector<Marketplace::KnobSetting> settings;
+    };
+
     struct Entry {
         juce::String id;
         juce::String title;
         juce::String author;
         juce::String summary;
         juce::String badge;
+        juce::String coverUrl;
         Kind kind = Kind::Amp;
         int conditionProfile = 0;
         float conditionAmount = 0.0f;
         bool cipherOnDisk = false;
         bool local = false;
+        Sound sound;
     };
 
     struct Listing {
@@ -36,9 +50,11 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
         juce::String author;
         juce::String summary;
         juce::String badge;
+        juce::String coverUrl;
         Kind kind = Kind::Amp;
         int conditionProfile = 0;
         float conditionAmount = 0.0f;
+        Sound sound;
     };
 
     explicit ProfileCatalog(juce::File directory = {});
@@ -58,12 +74,14 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
                      bool local,
                      juce::String* errorMessage = nullptr);
 
-    // Keeps the opening key in memory for this session. It is not written.
+    // Keeps the opening key, in memory and sealed on disk. It is never written in clear.
     void rememberKey(const juce::String& id, Kind kind, const juce::MemoryBlock& key);
 
     bool readCipher(const juce::String& id, Kind kind, juce::MemoryBlock& cipher) const;
     void remove(const juce::String& id, Kind kind);
     bool copyKey(const juce::String& id, Kind kind, juce::MemoryBlock& key) const;
+    // Déconnexion : efface les clés des profils du compte. Celles des captures faites ici restent.
+    void forgetAccountKeys();
     const Entry* find(const juce::String& id, Kind kind) const;
 
     std::vector<Entry> entries(Kind kind) const;
@@ -71,7 +89,7 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
    private:
     juce::File _directory;
     std::vector<Entry> _entries;
-    std::vector<std::pair<juce::String, juce::MemoryBlock>> _keys;
+    mutable std::vector<std::pair<juce::String, juce::MemoryBlock>> _keys;
 
     juce::File directory() const;
     juce::File indexFile() const;
@@ -82,6 +100,11 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
     void saveIndex() const;
     Entry* findMutable(const juce::String& id, Kind kind);
     void wipeKeys();
+    void cacheKey(const juce::String& token, const juce::MemoryBlock& key) const;
+    void forgetKey(const juce::String& token);
+    juce::File vaultFile() const;
+    juce::var readVault() const;
+    void writeVault(const juce::var& vault) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProfileCatalog)
 };

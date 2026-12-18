@@ -1,5 +1,6 @@
 #include "Components/CustomLinearSlider.h"
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 //==============================================================================
@@ -14,7 +15,7 @@ CustomLinearSlider::CustomLinearSlider(const juce::String& name, float min, floa
     _slider.setValue(defaultValue);
     _slider.setTextValueSuffix(" " + suffix);
 
-    _label.setText(juce::String(name).toUpperCase(), juce::dontSendNotification);
+    _label.setText(upperText(name), juce::dontSendNotification);
     _label.setJustificationType(isHorizontal() ? juce::Justification::centredLeft : juce::Justification::centred);
     _label.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     _label.setMinimumHorizontalScale(1.0f);

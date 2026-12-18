@@ -1,5 +1,6 @@
 #include "Modules/FxEditPanel.h"
 
+#include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 
@@ -31,6 +32,7 @@ FxEditPanel::FxEditPanel(ProfilerAudioProcessor& processor)
     _poly.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     addAndMakeVisible(_title);
     addAndMakeVisible(_algorithm);
+    _bypass.setButtonText(tr("Bypass"));
     _bypass.setClickingTogglesState(true);
     _bypass.setColour(juce::TextButton::buttonColourId, juce::Colours::black);
     _bypass.onClick = [this]() {
@@ -95,8 +97,8 @@ void FxEditPanel::rebuild() {
         return;
     }
 
-    _title.setText(juce::String(module->name).toUpperCase(), juce::dontSendNotification);
-    _algorithm.setText(module->algorithm, juce::dontSendNotification);
+    _title.setText(upperText(trText(module->name)), juce::dontSendNotification);
+    _algorithm.setText(trText(module->algorithm), juce::dontSendNotification);
     _bypass.setVisible(true);
     refreshBypass();
     const bool tuner = _stage == SignalChain::Stage::Tuner;
@@ -107,7 +109,7 @@ void FxEditPanel::rebuild() {
     for (int index = 1; index < module->paramCount; ++index) {
         const auto& spec = module->params[index];
         if (spec.type == Fx::ParamType::Float) {
-            auto knob = std::make_unique<CustomKnob>(spec.label, spec.minimum, spec.maximum, spec.defaultValue,
+            auto knob = std::make_unique<CustomKnob>(trText(spec.label), spec.minimum, spec.maximum, spec.defaultValue,
                                                      spec.suffix != nullptr ? spec.suffix : "", spec.step);
             auto attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 _processor._apvts, spec.id, knob->getSlider());
@@ -116,13 +118,16 @@ void FxEditPanel::rebuild() {
             _knobs.push_back({std::move(knob), std::move(attachment)});
         } else if (spec.type == Fx::ParamType::Choice) {
             auto label = std::make_unique<juce::Label>();
-            label->setText(juce::String(spec.label).toUpperCase(), juce::dontSendNotification);
+            label->setText(upperText(trText(spec.label)), juce::dontSendNotification);
             label->setFont(ProfilerStyle::Fonts::micro());
             label->setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
             label->setJustificationType(juce::Justification::centred);
             auto combo = std::make_unique<CustomComboBox>();
             juce::StringArray choices;
             choices.addTokens(spec.choices != nullptr ? spec.choices : "", "|", "");
+            for (auto& choice : choices) {
+                choice = trText(choice);
+            }
             combo->addItemList(choices, 1);
             auto attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
                 _processor._apvts, spec.id, *combo);
@@ -131,7 +136,7 @@ void FxEditPanel::rebuild() {
             _order.push_back(combo.get());
             _choices.push_back({std::move(label), std::move(combo), std::move(attachment)});
         } else {
-            auto toggle = std::make_unique<CustomToggleButton>(spec.label);
+            auto toggle = std::make_unique<CustomToggleButton>(trText(spec.label));
             auto attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 _processor._apvts, spec.id, *toggle);
             addAndMakeVisible(*toggle);
@@ -214,12 +219,12 @@ void FxEditPanel::timerCallback() {
     }
     if (_tuner.count <= 0) {
         _note.setText("--", juce::dontSendNotification);
-        _cents.setText("No note", juce::dontSendNotification);
+        _cents.setText(tr("No note"), juce::dontSendNotification);
         _poly.setText({}, juce::dontSendNotification);
     } else {
         _note.setText(noteLabel(_tuner.midi[0], _tuner.cents[0]), juce::dontSendNotification);
         const bool locked = std::abs(_tuner.cents[0]) < 1.2f;
-        _cents.setText(locked ? "In tune" : (_tuner.cents[0] > 0.0f ? "Sharp" : "Flat"), juce::dontSendNotification);
+        _cents.setText(locked ? tr("In tune") : (_tuner.cents[0] > 0.0f ? tr("Sharp") : tr("Flat")), juce::dontSendNotification);
         juce::String others;
         for (int index = 1; index < _tuner.count; ++index) {
             if (others.isNotEmpty()) {

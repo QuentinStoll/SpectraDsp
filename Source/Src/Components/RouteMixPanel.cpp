@@ -1,26 +1,31 @@
 #include "Components/RouteMixPanel.h"
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 RouteMixPanel::RouteMixPanel(juce::AudioProcessorValueTreeState& state)
     : _state(state) {
-    _title.setText("Path mix", juce::dontSendNotification);
+    _title.setText(tr("Path mix"), juce::dontSendNotification);
+    _bypassButton.setButtonText(tr("Bypass"));
+    _clearBlockButton.setButtonText(tr("Clear block"));
+    _clearAllButton.setButtonText(tr("Clear all"));
+    _polarity.setButtonText(tr("Invert path B"));
     _title.setFont(juce::FontOptions(16.0f));
     _title.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     addAndMakeVisible(_title);
 
-    _modeLabel.setText("Split", juce::dontSendNotification);
+    _modeLabel.setText(tr("Split"), juce::dontSendNotification);
     _modeLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     addAndMakeVisible(_modeLabel);
     _mode.addItemList({"Y", "A/B"}, 1);
     addAndMakeVisible(_mode);
 
-    configureSlider(_route, "A/B route");
-    configureSlider(_aLevel, "A level");
-    configureSlider(_aPan, "A pan");
-    configureSlider(_bLevel, "B level");
-    configureSlider(_bPan, "B pan");
-    configureSlider(_merge, "Merge");
+    configureSlider(_route, tr("A/B route"));
+    configureSlider(_aLevel, tr("A level"));
+    configureSlider(_aPan, tr("A pan"));
+    configureSlider(_bLevel, tr("B level"));
+    configureSlider(_bPan, tr("B pan"));
+    configureSlider(_merge, tr("Merge"));
     for (auto* slider : {&_route, &_aLevel, &_aPan, &_bLevel, &_bPan, &_merge}) {
         addAndMakeVisible(slider);
     }

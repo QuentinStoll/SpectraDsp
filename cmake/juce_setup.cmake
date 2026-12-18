@@ -43,6 +43,7 @@ set(JUCE_MODULES_AVAILABLE
     juce_audio_processors
     juce_audio_utils
     juce_core
+    juce_cryptography
     juce_data_structures
     juce_dsp
     juce_events
@@ -50,3 +51,15 @@ set(JUCE_MODULES_AVAILABLE
     juce_gui_basics
     juce_gui_extra
 )
+
+# ASIO is Windows-only. JUCE bundles the Steinberg headers; keep JUCE_ASIO=0 elsewhere.
+if(WIN32 AND PROFILER_ENABLE_ASIO)
+    message(STATUS "ASIO: enabled for Windows builds (bundled Steinberg headers)")
+    foreach(juce_module IN ITEMS juce_audio_devices juce_audio_utils juce_audio_plugin_client)
+        if(TARGET ${juce_module})
+            target_compile_definitions(${juce_module} INTERFACE JUCE_ASIO=1)
+        endif()
+    endforeach()
+elseif(PROFILER_ENABLE_ASIO AND NOT WIN32)
+    message(STATUS "ASIO: skipped (Windows only)")
+endif()

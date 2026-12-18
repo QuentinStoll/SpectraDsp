@@ -90,6 +90,7 @@ struct SpectraEngine::Functions {
     int (*irSeal)(const float*, size_t, double, uint8_t*, size_t, SpectraBuffer*) = nullptr;
     int (*irOpen)(const uint8_t*, size_t, const uint8_t*, size_t, SpectraBuffer*) = nullptr;
     int (*modelOpen)(const uint8_t*, size_t, const uint8_t*, size_t, SpectraBuffer*) = nullptr;
+    int (*deviceId)(uint8_t*, size_t) = nullptr;
 };
 
 SpectraEngine::SpectraEngine() = default;
@@ -132,6 +133,7 @@ bool SpectraEngine::open(const juce::File& libraryFile) {
         _library.getFunction("spectra_ir_open"));
     functions->modelOpen = reinterpret_cast<int (*)(const uint8_t*, size_t, const uint8_t*, size_t, SpectraBuffer*)>(
         _library.getFunction("spectra_model_open"));
+    functions->deviceId = reinterpret_cast<int (*)(uint8_t*, size_t)>(_library.getFunction("spectra_device_id"));
 
     const bool complete = functions->abiVersion != nullptr && functions->sessionUnlock != nullptr &&
                           functions->sessionLock != nullptr && functions->decryptModel != nullptr &&
@@ -174,6 +176,14 @@ void SpectraEngine::lock() {
     if (isLoaded()) {
         _functions->sessionLock();
     }
+}
+
+juce::String SpectraEngine::deviceId() const {
+    uint8_t bytes[SPECTRA_DEVICE_ID_SIZE] = {};
+    if (!isLoaded() || _functions->deviceId == nullptr || _functions->deviceId(bytes, sizeof(bytes)) != SPECTRA_OK) {
+        return {};
+    }
+    return juce::String::toHexString(bytes, static_cast<int>(sizeof(bytes)), 0);
 }
 
 namespace {

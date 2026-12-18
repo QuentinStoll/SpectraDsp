@@ -11,6 +11,7 @@
 
 #include "BinaryData.h"
 #include "Fx/FxCatalog.h"
+#include "Localisation.h"
 #include "ProfileManager.h"
 #include "ProfilerConstantValues.h"
 #include "StandaloneAudio.h"
@@ -133,21 +134,24 @@ std::vector<int> pathBSlotsForFork(SignalChain::ForkGraph graph, int forkId) {
 }
 }  // namespace
 
+ProfilerAudioProcessorEditor::Views::Views(ProfilerAudioProcessor& processor, bool restoreLastPreset)
+    : topBar(processor, restoreLastPreset),
+      inputGatePanel(processor._apvts),
+      ampPanel(processor),
+      cabinetPanel(processor),
+      eqPanel(processor._apvts),
+      pedalPanel(processor),
+      masterPanel(processor),
+      fxPanel(processor),
+      routeMixPanel(processor._apvts),
+      settingsView(processor),
+      libraryView(processor) {
+    closeOverlayButton.setButtonText(tr("Close"));
+}
+
 ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcessor& p)
     : AudioProcessorEditor(&p),
-      _audioProcessor(p),
-      _topBar(p),
-      _inputGatePanel(p._apvts),
-      _ampPanel(p),
-      _cabinetPanel(p),
-      _eqPanel(p._apvts),
-      _pedalPanel(p),
-      _masterPanel(p),
-      _fxPanel(p),
-      _routeMixPanel(p._apvts),
-      _libraryView(p),
-      _settingsView(p) {
-    SettingsView::applySavedBackgroundColour();
+      _audioProcessor(p) {
     setLookAndFeel(&_customLookAndFeel);
     setOpaque(true);
     setColour(juce::ResizableWindow::backgroundColourId, juce::Colours::black);
@@ -164,106 +168,164 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
     }
     setBroughtToFrontOnMouseClick(true);
 
-    addAndMakeVisible(_content);
-    _content.addAndMakeVisible(_topBar);
-    _content.addAndMakeVisible(_signalChain);
-    _content.addAndMakeVisible(_editHost);
-    _editHost.setInterceptsMouseClicks(false, true);
-    _editHost.addAndMakeVisible(_inputGatePanel);
-    _editHost.addAndMakeVisible(_ampPanel);
-    _editHost.addAndMakeVisible(_cabinetPanel);
-    _editHost.addAndMakeVisible(_eqPanel);
-    _editHost.addAndMakeVisible(_pedalPanel);
-    _editHost.addAndMakeVisible(_masterPanel);
-    _editHost.addAndMakeVisible(_fxPanel);
-    _editHost.addChildComponent(_routeMixPanel);
-    _editHost.addChildComponent(_blockPicker);
+    _ui = std::make_unique<Views>(_audioProcessor, true);
+    buildViews();
+    _audioProcessor._apvts.state.addListener(this);
+    _audioProcessor.getProfileManager().addChangeListener(this);
+    _audioProcessor._apvts.addParameterListener("isEqEnabled", this);
+    _audioProcessor._apvts.addParameterListener("isGateEnabled", this);
+    _audioProcessor._apvts.addParameterListener("isAmpEnabled", this);
+    _audioProcessor._apvts.addParameterListener("isCabEnabled", this);
+    _audioProcessor._apvts.addParameterListener("isPedalEnabled", this);
+    _audioProcessor._apvts.addParameterListener("noise", this);
 
-    _settingsHost.addAndMakeVisible(_settingsView);
-    _content.addChildComponent(_settingsHost);
-    _content.addChildComponent(_libraryView);
+    showEditPanel(SignalChainStrip::BlockId::AmpProfiler);
+    updateChainStatus();
+    setWantsKeyboardFocus(true);
+    startTimerHz(30);
+    resized();
 
-    _exportViewport.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, ProfilerStyle::Colors::accent);
-    _exportViewport.setViewedComponent(&_exportModule, false);
-    _exportViewport.setScrollBarsShown(true, false);
-    _content.addChildComponent(_exportViewport);
-    _content.addChildComponent(_closeOverlayButton);
-    _content.addChildComponent(_notificationBanner);
-    addChildComponent(_updateOffer);
+#if JUCE_WINDOWS
+    if (_audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
+        CreateMutexW(nullptr, FALSE, L"SpectraStandaloneMutex");
+    }
+#endif
 
-    _topBar.onSettingsClicked = [this]() {
+    checkForAppUpdate(false);
+
+    if (_audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
+        // A saved WASAPI exclusive setup would lock the output device away from every other application.
+        juce::MessageManager::callAsync([]() { StandaloneAudio::moveOffExclusiveMode(); });
+    }
+
+    juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<ProfilerAudioProcessorEditor>(this)]() {
+        if (safeThis != nullptr) {
+            safeThis->grabKeyboardFocus();
+        }
+    });
+}
+
+void ProfilerAudioProcessorEditor::buildViews() {
+    addAndMakeVisible(_ui->content);
+    _ui->content.addAndMakeVisible(_ui->topBar);
+    _ui->content.addAndMakeVisible(_ui->signalChain);
+    _ui->content.addAndMakeVisible(_ui->editHost);
+    _ui->editHost.setInterceptsMouseClicks(false, true);
+    _ui->editHost.addAndMakeVisible(_ui->inputGatePanel);
+    _ui->editHost.addAndMakeVisible(_ui->ampPanel);
+    _ui->editHost.addAndMakeVisible(_ui->cabinetPanel);
+    _ui->editHost.addAndMakeVisible(_ui->eqPanel);
+    _ui->editHost.addAndMakeVisible(_ui->pedalPanel);
+    _ui->editHost.addAndMakeVisible(_ui->masterPanel);
+    _ui->editHost.addAndMakeVisible(_ui->fxPanel);
+    _ui->editHost.addChildComponent(_ui->routeMixPanel);
+    _ui->editHost.addChildComponent(_ui->blockPicker);
+
+    _ui->settingsHost.addAndMakeVisible(_ui->settingsView);
+    _ui->content.addChildComponent(_ui->settingsHost);
+    _ui->content.addChildComponent(_ui->libraryView);
+
+    _ui->exportViewport.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, ProfilerStyle::Colors::accent);
+    _ui->exportViewport.setViewedComponent(&_ui->exportModule, false);
+    _ui->exportViewport.setScrollBarsShown(true, false);
+    _ui->content.addChildComponent(_ui->exportViewport);
+    _ui->content.addChildComponent(_ui->closeOverlayButton);
+    _ui->content.addChildComponent(_ui->notificationBanner);
+    addChildComponent(_ui->updateOffer);
+
+    _ui->topBar.onSettingsClicked = [this]() {
         showOverlay(_overlayMode == OverlayMode::Settings ? OverlayMode::None : OverlayMode::Settings);
     };
-    _topBar.onLibraryClicked = [this]() {
+    _ui->topBar.onLibraryClicked = [this]() {
         showOverlay(_overlayMode == OverlayMode::Library ? OverlayMode::None : OverlayMode::Library);
     };
-    _topBar.onLogoClicked = [this]() {
+    _ui->topBar.onLogoClicked = [this]() {
         showStudio();
     };
-    _topBar.onStatus = [this](const juce::String& message, bool success) { showStatus(message, success); };
-    _topBar.onPresetApplied = [this]() {
+    _ui->topBar.onStatus = [this](const juce::String& message, bool success) { showStatus(message, success); };
+    _ui->topBar.onPresetApplied = [this]() {
         refreshAfterPresetApplied();
     };
-    _libraryView.onPresetLoaded = [this](const juce::String& warning) {
+    _ui->libraryView.onPresetLoaded = [this](const juce::String& warning) {
         refreshAfterPresetApplied();
         showStudio();
         if (warning.isNotEmpty()) {
             showStatus(warning, false);
         }
     };
-    _ampPanel.onProfileUnavailable = [this](const juce::String& id) {
+    _ui->ampPanel.onProfileUnavailable = [this](const juce::String& id) {
         showOverlay(OverlayMode::Library);
-        _libraryView.downloadAccountProfile(id);
+        _ui->libraryView.downloadAccountProfile(id);
     };
-    _cabinetPanel.onProfileUnavailable = [this](const juce::String& id) {
+    _ui->cabinetPanel.onProfileUnavailable = [this](const juce::String& id) {
         showOverlay(OverlayMode::Library);
-        _libraryView.downloadAccountProfile(id);
+        _ui->libraryView.downloadAccountProfile(id);
     };
-    _closeOverlayButton.onClick = [this]() {
+    _ui->closeOverlayButton.onClick = [this]() {
         showStudio();
     };
-    _ampPanel.onStatusMessage = [this](const juce::String& message, bool success) {
+    _ui->ampPanel.onStatusMessage = [this](const juce::String& message, bool success) {
         showStatus(message, success);
     };
-    _ampPanel.onAssetsChanged = [this]() {
+    _ui->ampPanel.onAssetsChanged = [this]() {
         updateChainStatus();
     };
-    _cabinetPanel.onStatusMessage = [this](const juce::String& message, bool success) {
+    _ui->cabinetPanel.onStatusMessage = [this](const juce::String& message, bool success) {
         showStatus(message, success);
     };
-    _cabinetPanel.onAssetsChanged = [this]() {
+    _ui->cabinetPanel.onAssetsChanged = [this]() {
         updateChainStatus();
     };
-    _pedalPanel.onProfileUnavailable = [this](const juce::String& id) {
+    _ui->pedalPanel.onProfileUnavailable = [this](const juce::String& id) {
         showOverlay(OverlayMode::Library);
-        _libraryView.downloadAccountProfile(id);
+        _ui->libraryView.downloadAccountProfile(id);
     };
-    _pedalPanel.onStatusMessage = [this](const juce::String& message, bool success) {
+    const auto downloadFor = [this](auto& panel) {
+        return [this, &panel](std::vector<juce::String> ids, const juce::String& thenLoad) {
+            panel.setDownloading(true);
+            showStatus(tr("Downloading..."), true);
+            juce::Component::SafePointer<ProfilerAudioProcessorEditor> safe(this);
+            _ui->libraryView.downloadSounds(std::move(ids), [safe, &panel, thenLoad](bool success, const juce::String& message) {
+                if (safe == nullptr) {
+                    return;
+                }
+                panel.setDownloading(false);
+                safe->showStatus(message, success);
+                if (success && thenLoad.isNotEmpty() && panel.isVisible()) {
+                    panel.loadProfile(thenLoad);
+                }
+            });
+        };
+    };
+    _ui->ampPanel.onDownloadRequested = downloadFor(_ui->ampPanel);
+    _ui->cabinetPanel.onDownloadRequested = downloadFor(_ui->cabinetPanel);
+    _ui->pedalPanel.onDownloadRequested = downloadFor(_ui->pedalPanel);
+    _ui->pedalPanel.onStatusMessage = [this](const juce::String& message, bool success) {
         showStatus(message, success);
     };
-    _pedalPanel.onAssetsChanged = [this]() {
+    _ui->pedalPanel.onAssetsChanged = [this]() {
         updateChainStatus();
     };
 
-    _signalChain.onBlockSelected = [this](SignalChainStrip::BlockId blockId) {
+    _ui->signalChain.onBlockSelected = [this](SignalChainStrip::BlockId blockId) {
         closeBlockPicker();
         showEditPanel(blockId);
     };
-    _signalChain.onBlockBypassToggled = [this](SignalChainStrip::BlockId blockId) {
+    _ui->signalChain.onBlockBypassToggled = [this](SignalChainStrip::BlockId blockId) {
         toggleBlockBypass(blockId);
     };
-    _signalChain.onSlotsSwapped = [this](int fromSlot, int toSlot) {
+    _ui->signalChain.onSlotsSwapped = [this](int fromSlot, int toSlot) {
         _audioProcessor.swapChainSlots(fromSlot, toSlot);
     };
-    _signalChain.onBlockPickerRequested = [this](int slot) {
+    _ui->signalChain.onBlockPickerRequested = [this](int slot) {
         openBlockPicker(slot);
     };
-    _signalChain.onClearAllBlocks = [this]() {
+    _ui->signalChain.onClearAllBlocks = [this]() {
         _audioProcessor.clearAllChainBlocks();
         closeBlockPicker();
         refreshChainView();
     };
-    _signalChain.onBlockDraggedDown = [this](int movableIndex) {
+    _ui->signalChain.onBlockDraggedDown = [this](int movableIndex) {
         auto layout = _audioProcessor.getChainLayout();
         const auto slot = SignalChain::chainSlotForMovableIndex(movableIndex);
         const auto stage = layout.atSlot(slot);
@@ -301,7 +363,7 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
         _audioProcessor.setForkGraph(graph);
         refreshChainView();
     };
-    _signalChain.onPathBReturned = [this](int pathBIndex, int chainSlot) {
+    _ui->signalChain.onPathBReturned = [this](int pathBIndex, int chainSlot) {
         auto graph = _audioProcessor.getForkGraph();
         SignalChain::sortForks(graph);
         auto layout = _audioProcessor.getChainLayout();
@@ -336,7 +398,7 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
         _audioProcessor.setForkGraph(graph);
         refreshChainView();
     };
-    _signalChain.onRouteDrop = [this](SignalChain::BlockRef from, const SignalChain::DropPreview& preview) {
+    _ui->signalChain.onRouteDrop = [this](SignalChain::BlockRef from, const SignalChain::DropPreview& preview) {
         auto layout = _audioProcessor.getChainLayout();
         auto graph = _audioProcessor.getForkGraph();
         if (preview.kind == SignalChain::DropKind::NewFork) {
@@ -360,8 +422,8 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
         _audioProcessor.setForkGraph(graph);
         refreshChainView();
     };
-    _signalChain.onEditRouteMix = [this](int forkId) { showRouteMix(forkId); };
-    _routeMixPanel.onBypassChanged = [this](int forkId, bool bypassed) {
+    _ui->signalChain.onEditRouteMix = [this](int forkId) { showRouteMix(forkId); };
+    _ui->routeMixPanel.onBypassChanged = [this](int forkId, bool bypassed) {
         const auto graph = _audioProcessor.getForkGraph();
         for (const auto slot : pathBSlotsForFork(graph, forkId)) {
             _audioProcessor.setChainSlotBypassed(slot, bypassed);
@@ -369,20 +431,20 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
         updateChainStatus();
         refreshRouteMixPanel();
     };
-    _routeMixPanel.onClearBlock = [this](int forkId) {
+    _ui->routeMixPanel.onClearBlock = [this](int forkId) {
         auto graph = _audioProcessor.getForkGraph();
         if (SignalChain::removeFork(graph, forkId)) {
             _audioProcessor.setForkGraph(graph);
         }
         refreshChainView();
-        showEditPanel(_signalChain.getSelectedBlock());
+        showEditPanel(_ui->signalChain.getSelectedBlock());
     };
-    _routeMixPanel.onClearAll = [this]() {
+    _ui->routeMixPanel.onClearAll = [this]() {
         _audioProcessor.clearAllChainBlocks();
         refreshChainView();
-        showEditPanel(_signalChain.getSelectedBlock());
+        showEditPanel(_ui->signalChain.getSelectedBlock());
     };
-    _signalChain.onForkEdgeMoved = [this](int forkId, bool isSplit, int gap) {
+    _ui->signalChain.onForkEdgeMoved = [this](int forkId, bool isSplit, int gap) {
         auto graph = _audioProcessor.getForkGraph();
         if (isSplit) {
             SignalChain::moveSplit(graph, forkId, gap);
@@ -392,69 +454,96 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
         _audioProcessor.setForkGraph(graph);
         refreshChainView();
     };
-    _blockPicker.onBlockChosen = [this](int slot, SignalChain::Stage stage) {
+    _ui->blockPicker.onBlockChosen = [this](int slot, SignalChain::Stage stage) {
         placeChosenBlock(slot, stage);
     };
-    _blockPicker.onBlockRemoved = [this](int slot) {
+    _ui->blockPicker.onBlockRemoved = [this](int slot) {
         _audioProcessor.clearChainSlot(slot);
         refreshChainView();
     };
-    _blockPicker.onClearAll = [this]() {
+    _ui->blockPicker.onClearAll = [this]() {
         _audioProcessor.clearAllChainBlocks();
         refreshChainView();
     };
-    _blockPicker.onBypassChanged = [this](int slot, bool bypassed) {
+    _ui->blockPicker.onBypassChanged = [this](int slot, bool bypassed) {
         _audioProcessor.setChainSlotBypassed(slot, bypassed);
         updateChainStatus();
     };
-    _audioProcessor._apvts.state.addListener(this);
-    _signalChain.setLayout(_audioProcessor.getChainLayout());
+    _ui->signalChain.setLayout(_audioProcessor.getChainLayout());
 
-    _exportModule.onExportClicked = [this](const juce::NamedValueSet& values, const juce::File& destinationFile) {
+    _ui->exportModule.onExportClicked = [this](const juce::NamedValueSet& values, const juce::File& destinationFile) {
         exportProfil(values, destinationFile);
     };
-    _exportModule.onCreateProfileClicked = [this](const juce::NamedValueSet& values) {
+    _ui->exportModule.onCreateProfileClicked = [this](const juce::NamedValueSet& values) {
         createProfil(values);
     };
-    _exportModule.onCancelClicked = [this]() {
+    _ui->exportModule.onCancelClicked = [this]() {
         showStudio();
     };
 
-    _audioProcessor.getProfileManager().addChangeListener(this);
-    _audioProcessor._apvts.addParameterListener("isEqEnabled", this);
-    _audioProcessor._apvts.addParameterListener("isGateEnabled", this);
-    _audioProcessor._apvts.addParameterListener("isAmpEnabled", this);
-    _audioProcessor._apvts.addParameterListener("isCabEnabled", this);
-    _audioProcessor._apvts.addParameterListener("isPedalEnabled", this);
-    _audioProcessor._apvts.addParameterListener("noise", this);
-
-    showEditPanel(SignalChainStrip::BlockId::AmpProfiler);
-    updateChainStatus();
-    setWantsKeyboardFocus(true);
-    startTimerHz(30);
-    resized();
-
-#if JUCE_WINDOWS
-    if (_audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
-        CreateMutexW(nullptr, FALSE, L"SpectraStandaloneMutex");
-    }
-#endif
-
-    _settingsView.onCheckForUpdates = [this]() {
+    _ui->settingsView.onCheckForUpdates = [this]() {
         checkForAppUpdate(true);
     };
-    checkForAppUpdate(false);
+    _ui->settingsView.onLanguageChanged = [this]() {
+        // Ne pas détruire le menu pendant son propre rappel.
+        juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<ProfilerAudioProcessorEditor>(this)]() {
+            if (safeThis != nullptr) {
+                safeThis->rebuildViews();
+            }
+        });
+    };
+}
 
-    if (_audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
-        // A saved WASAPI exclusive setup would lock the output device away from every other application.
-        juce::MessageManager::callAsync([]() { StandaloneAudio::moveOffExclusiveMode(); });
+void ProfilerAudioProcessorEditor::rebuildViews() {
+    if (_updateInProgress || _ui->settingsView.isBusy() || _ui->libraryView.isBusy()) {
+        showStatus(tr("The language will be fully applied the next time Spectra is opened."), true);
+        return;
     }
 
-    juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<ProfilerAudioProcessorEditor>(this)]() {
-        if (safeThis != nullptr) {
-            safeThis->grabKeyboardFocus();
+    const auto overlay = _overlayMode;
+    const auto selectedSlot = _ui->signalChain.getSelectedChainSlot();
+    _ui = std::make_unique<Views>(_audioProcessor, false);
+    buildViews();
+    _ui->signalChain.setForks(_audioProcessor.getForkGraph());
+    _ui->signalChain.selectSlot(selectedSlot);
+    showEditPanel(_ui->signalChain.getSelectedBlock());
+    updateChainStatus();
+    if (overlay == OverlayMode::None) {
+        showStudio();
+    } else {
+        showOverlay(overlay);
+    }
+    translateHostChrome();
+}
+
+// La fenêtre autonome de JUCE écrit son bandeau en dur, hors de l'éditeur.
+void ProfilerAudioProcessorEditor::translateHostChrome() {
+    if (_audioProcessor.wrapperType != juce::AudioProcessor::wrapperType_Standalone) {
+        return;
+    }
+    const std::function<void(juce::Component&)> visit = [this, &visit](juce::Component& component) {
+        for (auto* child : component.getChildren()) {
+            if (child == this) {
+                continue;
+            }
+            for (const auto* english : {"Audio input is muted to avoid feedback loop", "Settings..."}) {
+                const auto translated = tr(english);
+                const juce::String original(english);
+                const auto french = juce::String::fromUTF8(Localisation::frenchText(english));
+                if (auto* label = dynamic_cast<juce::Label*>(child)) {
+                    if (label->getText() == original || label->getText() == french) {
+                        label->setText(translated, juce::dontSendNotification);
+                    }
+                } else if (auto* button = dynamic_cast<juce::Button*>(child)) {
+                    if (button->getButtonText() == original || button->getButtonText() == french) {
+                        button->setButtonText(translated);
+                    }
+                }
+            }
+            visit(*child);
         }
-    });
+    };
+    visit(*getTopLevelComponent());
 }
 
 ProfilerAudioProcessorEditor::~ProfilerAudioProcessorEditor() {
@@ -481,7 +570,7 @@ void ProfilerAudioProcessorEditor::paint(juce::Graphics& g) {
 }
 
 bool ProfilerAudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
-    if (_blockPicker.isOpen() && key == juce::KeyPress::escapeKey) {
+    if (_ui->blockPicker.isOpen() && key == juce::KeyPress::escapeKey) {
         closeBlockPicker();
         return true;
     }
@@ -496,7 +585,7 @@ bool ProfilerAudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
         }
     }
 
-    return _signalChain.keyPressed(key);
+    return _ui->signalChain.keyPressed(key);
 }
 
 void ProfilerAudioProcessorEditor::parentHierarchyChanged() {
@@ -551,6 +640,7 @@ void ProfilerAudioProcessorEditor::applyStandaloneWindowChrome() {
                              : juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton;
     window->setTitleBarButtonsRequired(buttons, false);
     window->repaint();
+    translateHostChrome();
     applyWindowIcon();
 
     if (_audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
@@ -604,61 +694,67 @@ void ProfilerAudioProcessorEditor::openStandaloneFullscreen() {
 }
 
 void ProfilerAudioProcessorEditor::resized() {
-    _content.setTransform({});
-    _content.setBounds(getLocalBounds());
+    // setSize() est appelé avant la construction des écrans.
+    if (_ui == nullptr) {
+        return;
+    }
 
-    auto area = _content.getLocalBounds();
-    _topBar.setBounds(area.removeFromTop(75));
+    _ui->content.setTransform({});
+    _ui->content.setBounds(getLocalBounds());
+
+    auto area = _ui->content.getLocalBounds();
+    _ui->topBar.setBounds(area.removeFromTop(75));
 
     if (_overlayMode == OverlayMode::None) {
-        constexpr int editHeight = 248;
-        _editHost.setBounds(area.removeFromBottom(juce::jmin(editHeight, juce::jmax(0, area.getHeight() - 160))));
-        _signalChain.setBounds(area);
+        // La grille des sons respire sur un grand écran sans manger la chaîne sur un petit.
+        const auto editHeight = juce::jlimit(248, 340, area.getHeight() - 300);
+        _ui->editHost.setBounds(area.removeFromBottom(juce::jmin(editHeight, juce::jmax(0, area.getHeight() - 160))));
+        _ui->signalChain.setBounds(area);
 
-        auto panelBounds = _editHost.getLocalBounds();
-        _inputGatePanel.setBounds(panelBounds);
-        _ampPanel.setBounds(panelBounds);
-        _cabinetPanel.setBounds(panelBounds);
-        _eqPanel.setBounds(panelBounds);
-        _pedalPanel.setBounds(panelBounds);
-        _masterPanel.setBounds(panelBounds);
-        _fxPanel.setBounds(panelBounds);
-        _routeMixPanel.setBounds(panelBounds);
-        _blockPicker.setBounds(panelBounds);
-        _closeOverlayButton.setBounds({});
+        auto panelBounds = _ui->editHost.getLocalBounds();
+        _ui->inputGatePanel.setBounds(panelBounds);
+        _ui->ampPanel.setBounds(panelBounds);
+        _ui->cabinetPanel.setBounds(panelBounds);
+        _ui->eqPanel.setBounds(panelBounds);
+        _ui->pedalPanel.setBounds(panelBounds);
+        _ui->masterPanel.setBounds(panelBounds);
+        _ui->fxPanel.setBounds(panelBounds);
+        _ui->routeMixPanel.setBounds(panelBounds);
+        _ui->blockPicker.setBounds(panelBounds);
+        _ui->closeOverlayButton.setBounds({});
     } else {
         area = area.reduced(12, 8);
         auto header = area.removeFromTop(36);
-        _closeOverlayButton.setBounds(header.removeFromRight(88));
+        _ui->closeOverlayButton.setBounds(header.removeFromRight(88));
         area.removeFromTop(8);
 
-        _settingsHost.setBounds(area);
-        _libraryView.setBounds(area);
-        _exportViewport.setBounds(area);
+        _ui->settingsHost.setBounds(area);
+        _ui->libraryView.setBounds(area);
+        _ui->exportViewport.setBounds(area);
 
-        _settingsView.setBounds(_settingsHost.getLocalBounds().reduced(12));
+        _ui->settingsView.setBounds(_ui->settingsHost.getLocalBounds().reduced(12));
 
-        const auto exportHeight = juce::jmax(area.getHeight(), _exportModule.getRequiredHeight(area.getWidth()));
-        _exportModule.setBounds(0, 0, area.getWidth(), exportHeight);
+        const auto exportHeight = juce::jmax(area.getHeight(), _ui->exportModule.getRequiredHeight(area.getWidth()));
+        _ui->exportModule.setBounds(0, 0, area.getWidth(), exportHeight);
     }
 
-    const auto bannerWidth = juce::jmin(_notificationBanner.getIdealWidth(), juce::jmax(220, _content.getWidth() - 50));
-    _notificationBanner.setBounds(_content.getLocalBounds()
-                                      .withSizeKeepingCentre(bannerWidth, _notificationBanner.getIdealHeight())
-                                      .withRightX(_content.getWidth() - 22)
-                                      .withY(18));
-    _updateOffer.setBounds(getLocalBounds());
+    const auto bannerWidth = juce::jmin(_ui->notificationBanner.getIdealWidth(), juce::jmax(220, _ui->content.getWidth() - 50));
+    _ui->notificationBanner.setBounds(_ui->content.getLocalBounds()
+                                          .withSizeKeepingCentre(bannerWidth, _ui->notificationBanner.getIdealHeight())
+                                          .withRightX(_ui->content.getWidth() - 22)
+                                          .withY(18));
+    _ui->updateOffer.setBounds(getLocalBounds());
 }
 
 void ProfilerAudioProcessorEditor::showStudio() {
     closeBlockPicker();
     _overlayMode = OverlayMode::None;
-    _signalChain.setVisible(true);
-    _editHost.setVisible(true);
-    _settingsHost.setVisible(false);
-    _libraryView.setVisible(false);
-    _exportViewport.setVisible(false);
-    _closeOverlayButton.setVisible(false);
+    _ui->signalChain.setVisible(true);
+    _ui->editHost.setVisible(true);
+    _ui->settingsHost.setVisible(false);
+    _ui->libraryView.setVisible(false);
+    _ui->exportViewport.setVisible(false);
+    _ui->closeOverlayButton.setVisible(false);
     grabKeyboardFocus();
     resized();
     repaint();
@@ -679,85 +775,95 @@ void ProfilerAudioProcessorEditor::showOverlay(OverlayMode mode) {
         values.set("ampPath", _audioProcessor.isAmpFileLoaded()
                                   ? _audioProcessor.getCurrentAmpFile().getFullPathName()
                                   : juce::String{});
-        _exportModule.setExportValues(values, getDefaultExportFile(exportName));
-        _exportViewport.setViewPosition(0, 0);
+        _ui->exportModule.setExportValues(values, getDefaultExportFile(exportName));
+        _ui->exportViewport.setViewPosition(0, 0);
     }
 
     _overlayMode = mode;
     closeBlockPicker();
-    _signalChain.setVisible(false);
-    _editHost.setVisible(false);
-    _settingsHost.setVisible(mode == OverlayMode::Settings);
-    _libraryView.setVisible(mode == OverlayMode::Library);
-    _exportViewport.setVisible(mode == OverlayMode::Export);
-    _closeOverlayButton.setVisible(true);
+    _ui->signalChain.setVisible(false);
+    _ui->editHost.setVisible(false);
+    _ui->settingsHost.setVisible(mode == OverlayMode::Settings);
+    _ui->libraryView.setVisible(mode == OverlayMode::Library);
+    _ui->exportViewport.setVisible(mode == OverlayMode::Export);
+    _ui->closeOverlayButton.setVisible(true);
     resized();
     repaint();
 }
 
 void ProfilerAudioProcessorEditor::refreshChainView() {
-    _signalChain.setLayout(_audioProcessor.getChainLayout());
-    _signalChain.setForks(_audioProcessor.getForkGraph());
+    _ui->signalChain.setLayout(_audioProcessor.getChainLayout());
+    _ui->signalChain.setForks(_audioProcessor.getForkGraph());
     updateChainStatus();
 }
 
 void ProfilerAudioProcessorEditor::refreshAfterPresetApplied() {
     refreshChainView();
-    _ampPanel.refreshAssets();
-    _cabinetPanel.refreshAssets();
-    _eqPanel.refreshBypassState();
-    _inputGatePanel.refreshBypassState();
-    _pedalPanel.refreshBypassState();
+    _ui->ampPanel.refreshAssets();
+    _ui->cabinetPanel.refreshAssets();
+    _ui->eqPanel.refreshBypassState();
+    _ui->inputGatePanel.refreshBypassState();
+    _ui->pedalPanel.refreshBypassState();
     updateChainStatus();
 }
 
 void ProfilerAudioProcessorEditor::refreshRouteMixPanel() {
-    if (!_routeMixPanel.isVisible()) {
+    if (!_ui->routeMixPanel.isVisible()) {
         return;
     }
-    const auto forkId = _routeMixPanel.getForkId();
+    const auto forkId = _ui->routeMixPanel.getForkId();
     const auto graph = _audioProcessor.getForkGraph();
     const auto forkExists = std::any_of(graph.forks.begin(), graph.forks.end(), [forkId](const auto& fork) {
         return fork.id == forkId;
     });
     if (!forkExists) {
-        showEditPanel(_signalChain.getSelectedBlock());
+        showEditPanel(_ui->signalChain.getSelectedBlock());
         return;
     }
     const auto slots = pathBSlotsForFork(graph, forkId);
     const auto bypassed = !slots.empty() && std::all_of(slots.begin(), slots.end(), [this](int slot) {
         return _audioProcessor.isChainSlotBypassed(slot);
     });
-    _routeMixPanel.setFork(forkId, !slots.empty(), bypassed);
+    _ui->routeMixPanel.setFork(forkId, !slots.empty(), bypassed);
 }
 
 void ProfilerAudioProcessorEditor::showRouteMix(int forkId) {
-    _routeMixPanel.setFork(forkId, false, false);
-    _inputGatePanel.setVisible(false);
-    _ampPanel.setVisible(false);
-    _cabinetPanel.setVisible(false);
-    _eqPanel.setVisible(false);
-    _pedalPanel.setVisible(false);
-    _masterPanel.setVisible(false);
-    _fxPanel.setVisible(false);
-    _routeMixPanel.setVisible(true);
-    _routeMixPanel.toFront(false);
+    _ui->routeMixPanel.setFork(forkId, false, false);
+    _ui->inputGatePanel.setVisible(false);
+    _ui->ampPanel.setVisible(false);
+    _ui->cabinetPanel.setVisible(false);
+    _ui->eqPanel.setVisible(false);
+    _ui->pedalPanel.setVisible(false);
+    _ui->masterPanel.setVisible(false);
+    _ui->fxPanel.setVisible(false);
+    _ui->routeMixPanel.setVisible(true);
+    _ui->routeMixPanel.toFront(false);
     closeBlockPicker();
     refreshRouteMixPanel();
 }
 
 void ProfilerAudioProcessorEditor::showEditPanel(SignalChainStrip::BlockId blockId) {
-    _routeMixPanel.setVisible(false);
-    _inputGatePanel.setVisible(blockId == SignalChainStrip::BlockId::InputGate);
-    _ampPanel.setVisible(blockId == SignalChainStrip::BlockId::AmpProfiler);
-    _cabinetPanel.setVisible(blockId == SignalChainStrip::BlockId::CabinetIr);
-    _eqPanel.setVisible(blockId == SignalChainStrip::BlockId::EqPostFx);
-    _pedalPanel.setVisible(blockId == SignalChainStrip::BlockId::PedalDrive);
-    _masterPanel.setVisible(blockId == SignalChainStrip::BlockId::MasterVolume);
+    _audioProcessor.setEditingChainSlot(_ui->signalChain.getSelectedChainSlot());
+    _ui->routeMixPanel.setVisible(false);
+    _ui->inputGatePanel.setVisible(blockId == SignalChainStrip::BlockId::InputGate);
+    _ui->ampPanel.setVisible(blockId == SignalChainStrip::BlockId::AmpProfiler);
+    _ui->cabinetPanel.setVisible(blockId == SignalChainStrip::BlockId::CabinetIr);
+    _ui->eqPanel.setVisible(blockId == SignalChainStrip::BlockId::EqPostFx);
+    _ui->pedalPanel.setVisible(blockId == SignalChainStrip::BlockId::PedalDrive);
+    _ui->masterPanel.setVisible(blockId == SignalChainStrip::BlockId::MasterVolume);
     const bool fx = blockId == SignalChainStrip::BlockId::Fx;
-    _fxPanel.setVisible(fx);
+    _ui->fxPanel.setVisible(fx);
     if (fx) {
-        _fxPanel.setStage(_signalChain.selectedStage(), _signalChain.getSelectedChainSlot());
+        _ui->fxPanel.setStage(_ui->signalChain.selectedStage(), _ui->signalChain.getSelectedChainSlot());
+    }
+    if (blockId == SignalChainStrip::BlockId::AmpProfiler) {
+        _ui->ampPanel.refreshAssets();
+    } else if (blockId == SignalChainStrip::BlockId::CabinetIr) {
+        _ui->cabinetPanel.refreshAssets();
+    } else if (blockId == SignalChainStrip::BlockId::EqPostFx) {
+        _ui->eqPanel.refreshBypassState();
+    } else if (blockId == SignalChainStrip::BlockId::PedalDrive) {
+        _ui->pedalPanel.refreshBypassState();
     }
 }
 
@@ -766,37 +872,31 @@ void ProfilerAudioProcessorEditor::openBlockPicker(int slot) {
         return;
     }
 
-    _blockPicker.open(slot, _audioProcessor.getChainLayout(), _audioProcessor.isChainSlotBypassed(slot));
+    _ui->blockPicker.open(slot, _audioProcessor.getChainLayout(), _audioProcessor.isChainSlotBypassed(slot));
 }
 
 void ProfilerAudioProcessorEditor::closeBlockPicker() {
-    if (_blockPicker.isVisible()) {
-        _blockPicker.setVisible(false);
+    if (_ui->blockPicker.isVisible()) {
+        _ui->blockPicker.setVisible(false);
     }
 }
 
 void ProfilerAudioProcessorEditor::placeChosenBlock(int slot, SignalChain::Stage stage) {
     _audioProcessor.placeChainStage(stage, slot);
     refreshChainView();
-    _signalChain.selectSlot(slot);
+    _ui->signalChain.selectSlot(slot);
 }
 
 void ProfilerAudioProcessorEditor::updateChainStatus() {
-    const auto ampLoaded = _audioProcessor.isAmpModelLoaded();
-    const auto irLoaded = _audioProcessor.isIRLoaded();
     auto isEnabled = [this](const juce::String& parameterId, float fallback = 1.0f) {
         const auto* value = _audioProcessor._apvts.getRawParameterValue(parameterId);
         return (value != nullptr ? value->load() : fallback) > 0.5f;
     };
     const auto noise = _audioProcessor._apvts.getRawParameterValue("noise");
     const auto gateOn = isEnabled("isGateEnabled") && (noise == nullptr || noise->load() > 0.0f);
-    const auto ampOn = ampLoaded && isEnabled("isAmpEnabled");
-    const auto cabOn = irLoaded && isEnabled("isCabEnabled");
-    const auto eqOn = isEnabled("isEqEnabled");
-    const auto pedalOn = isEnabled("isPedalEnabled");
 
-    _signalChain.setBlockLed(SignalChainStrip::BlockId::InputGate, gateOn);
-    _signalChain.setBlockLed(SignalChainStrip::BlockId::MasterVolume, true);
+    _ui->signalChain.setBlockLed(SignalChainStrip::BlockId::InputGate, gateOn);
+    _ui->signalChain.setBlockLed(SignalChainStrip::BlockId::MasterVolume, true);
 
     const auto layout = _audioProcessor.getChainLayout();
     for (int index = 0; index < SignalChain::movableSlotCount; ++index) {
@@ -808,21 +908,23 @@ void ProfilerAudioProcessorEditor::updateChainStatus() {
         bool typeOn = true;
         switch (stage) {
             case SignalChain::Stage::Amp:
-                typeOn = ampOn;
+                typeOn = _audioProcessor.isAmpLoadedAt(slot) &&
+                         _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Amp);
                 break;
             case SignalChain::Stage::Cab:
-                typeOn = cabOn;
+                typeOn = _audioProcessor.isIrLoadedAt(slot) &&
+                         _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Cab);
                 break;
             case SignalChain::Stage::Eq:
-                typeOn = eqOn;
+                typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Eq);
                 break;
             case SignalChain::Stage::Pedal:
-                typeOn = pedalOn;
+                typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Pedal);
                 break;
             default:
                 break;
         }
-        _signalChain.setSlotLed(slot, typeOn && !_audioProcessor.isChainSlotBypassed(slot));
+        _ui->signalChain.setSlotLed(slot, typeOn && !_audioProcessor.isChainSlotBypassed(slot));
     }
     const auto forks = _audioProcessor.getForkGraph();
     int pathBVisual = 0;
@@ -832,28 +934,30 @@ void ProfilerAudioProcessorEditor::updateChainStatus() {
             if (stage == SignalChain::Stage::Empty) {
                 continue;
             }
+            const auto slot = SignalChain::pathBSlotForIndex(pathBVisual);
             bool typeOn = true;
             switch (stage) {
                 case SignalChain::Stage::Amp:
-                    typeOn = ampOn;
+                    typeOn = _audioProcessor.isAmpLoadedAt(slot) &&
+                             _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Amp);
                     break;
                 case SignalChain::Stage::Cab:
-                    typeOn = cabOn;
+                    typeOn = _audioProcessor.isIrLoadedAt(slot) &&
+                             _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Cab);
                     break;
                 case SignalChain::Stage::Eq:
-                    typeOn = eqOn;
+                    typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Eq);
                     break;
                 case SignalChain::Stage::Pedal:
-                    typeOn = pedalOn;
+                    typeOn = _audioProcessor.isStageEnabledAt(slot, SignalChain::Stage::Pedal);
                     break;
                 default:
                     break;
             }
-            const auto slot = SignalChain::pathBSlotForIndex(pathBVisual);
-            _signalChain.setSlotLed(slot, typeOn && !_audioProcessor.isChainSlotBypassed(slot));
+            _ui->signalChain.setSlotLed(slot, typeOn && !_audioProcessor.isChainSlotBypassed(slot));
         }
     }
-    _fxPanel.refreshBypass();
+    _ui->fxPanel.refreshBypass();
 }
 
 void ProfilerAudioProcessorEditor::toggleBlockBypass(SignalChainStrip::BlockId blockId) {
@@ -871,15 +975,15 @@ void ProfilerAudioProcessorEditor::toggleBlockBypass(SignalChainStrip::BlockId b
     switch (blockId) {
         case SignalChainStrip::BlockId::InputGate:
             toggle("isGateEnabled");
-            _inputGatePanel.refreshBypassState();
+            _ui->inputGatePanel.refreshBypassState();
             break;
         case SignalChainStrip::BlockId::AmpProfiler:
         case SignalChainStrip::BlockId::CabinetIr:
         case SignalChainStrip::BlockId::EqPostFx:
         case SignalChainStrip::BlockId::PedalDrive:
         case SignalChainStrip::BlockId::Fx:
-            _audioProcessor.toggleChainSlotBypass(_signalChain.getSelectedChainSlot());
-            _fxPanel.refreshBypass();
+            _audioProcessor.toggleChainSlotBypass(_ui->signalChain.getSelectedChainSlot());
+            _ui->fxPanel.refreshBypass();
             break;
         case SignalChainStrip::BlockId::MasterVolume:
             break;
@@ -889,18 +993,18 @@ void ProfilerAudioProcessorEditor::toggleBlockBypass(SignalChainStrip::BlockId b
 }
 
 void ProfilerAudioProcessorEditor::showStatus(const juce::String& message, bool success) {
-    _notificationBanner.onDismissed = nullptr;
-    _notificationBanner.clearAction();
-    _notificationBanner.showMessage(message,
-                                    success ? NotificationBanner::Type::Success : NotificationBanner::Type::Error,
-                                    5000);
+    _ui->notificationBanner.onDismissed = nullptr;
+    _ui->notificationBanner.clearAction();
+    _ui->notificationBanner.showMessage(message,
+                                        success ? NotificationBanner::Type::Success : NotificationBanner::Type::Error,
+                                        5000);
     resized();
 }
 
 void ProfilerAudioProcessorEditor::checkForAppUpdate(bool userRequested) {
     if (_updateInProgress) {
         if (userRequested) {
-            showStatus("An update is already in progress.", true);
+            showStatus(tr("An update is already in progress."), true);
         }
         return;
     }
@@ -928,7 +1032,7 @@ void ProfilerAudioProcessorEditor::checkForAppUpdate(bool userRequested) {
 void ProfilerAudioProcessorEditor::presentAppUpdate(const AppUpdate::Offer& offer, bool userRequested) {
     if (!offer.available) {
         if (userRequested) {
-            showStatus(offer.message, offer.message.containsIgnoreCase("up to date"));
+            showStatus(offer.message, offer.message == tr("Spectra is up to date."));
         }
         return;
     }
@@ -936,19 +1040,19 @@ void ProfilerAudioProcessorEditor::presentAppUpdate(const AppUpdate::Offer& offe
         return;
     }
 
-    _updateOffer.onInstall = [this, offer]() {
+    _ui->updateOffer.onInstall = [this, offer]() {
         if (_updateInProgress) {
             return;
         }
-        _updateOffer.dismiss();
+        _ui->updateOffer.dismiss();
         applyAppUpdate(offer);
     };
-    _updateOffer.onLater = [this, offer]() {
+    _ui->updateOffer.onLater = [this, offer]() {
         AppUpdate::rememberSkippedTag(offer.latestTag);
-        _updateOffer.dismiss();
+        _ui->updateOffer.dismiss();
     };
     resized();
-    _updateOffer.showOffer(offer.latestTag, offer.changes);
+    _ui->updateOffer.showOffer(offer.latestTag, offer.changes);
 }
 
 void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer) {
@@ -957,9 +1061,9 @@ void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer)
     }
     _updateInProgress = true;
 
-    _notificationBanner.onDismissed = nullptr;
-    _notificationBanner.clearAction();
-    _notificationBanner.showMessage("Downloading Spectra...", NotificationBanner::Type::Info, 0);
+    _ui->notificationBanner.onDismissed = nullptr;
+    _ui->notificationBanner.clearAction();
+    _ui->notificationBanner.showMessage(tr("Downloading Spectra..."), NotificationBanner::Type::Info, 0);
     resized();
 
     const auto standalone = _audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
@@ -978,8 +1082,8 @@ void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer)
                 if (!live->load() || safeThis == nullptr) {
                     return;
                 }
-                safeThis->_notificationBanner.showMessage("Downloading Spectra... " + juce::String(percent) + "%",
-                                                          NotificationBanner::Type::Info, 0);
+                safeThis->_ui->notificationBanner.showMessage(tr("Downloading Spectra...") + " " + juce::String(percent) + "%",
+                                                              NotificationBanner::Type::Info, 0);
             });
         });
         juce::MessageManager::callAsync([safeThis, live, dest, downloaded, error, standalone]() {
@@ -1002,7 +1106,7 @@ void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer)
                 return;
             }
             safeThis->_updateInProgress = false;
-            safeThis->showStatus("Installer opened. Quit the DAW, then finish the installation.", true);
+            safeThis->showStatus(tr("Installer opened. Quit the DAW, then finish the installation."), true);
         });
     }).detach();
 }
@@ -1011,7 +1115,7 @@ void ProfilerAudioProcessorEditor::exportProfil(const juce::NamedValueSet& value
     juce::String errorMessage;
     if (_audioProcessor.getProfileManager().exportProfile(values, destinationFile, &errorMessage)) {
         showStudio();
-        showStatus("Profile exported successfully", true);
+        showStatus(tr("Profile exported successfully"), true);
     } else {
         showStatus(errorMessage, false);
     }
@@ -1021,7 +1125,7 @@ void ProfilerAudioProcessorEditor::createProfil(const juce::NamedValueSet& value
     juce::String errorMessage;
     if (_audioProcessor.getProfileManager().createProfile(values, &errorMessage)) {
         showStudio();
-        showStatus("Profile created successfully", true);
+        showStatus(tr("Profile created successfully"), true);
     } else {
         showStatus(errorMessage, false);
     }
@@ -1050,11 +1154,11 @@ juce::File ProfilerAudioProcessorEditor::getDefaultExportFile(const juce::String
 
 void ProfilerAudioProcessorEditor::changeListenerCallback(juce::ChangeBroadcaster* source) {
     if (source == &_audioProcessor.getProfileManager()) {
-        _ampPanel.refreshAssets();
-        _cabinetPanel.refreshAssets();
-        _eqPanel.refreshBypassState();
-        _inputGatePanel.refreshBypassState();
-        _pedalPanel.refreshBypassState();
+        _ui->ampPanel.refreshAssets();
+        _ui->cabinetPanel.refreshAssets();
+        _ui->eqPanel.refreshBypassState();
+        _ui->inputGatePanel.refreshBypassState();
+        _ui->pedalPanel.refreshBypassState();
         updateChainStatus();
     }
 }
@@ -1066,11 +1170,11 @@ void ProfilerAudioProcessorEditor::parameterChanged(const juce::String& paramete
                 return;
             }
 
-            safeThis->_eqPanel.refreshBypassState();
-            safeThis->_inputGatePanel.refreshBypassState();
-            safeThis->_ampPanel.refreshAssets();
-            safeThis->_cabinetPanel.refreshAssets();
-            safeThis->_pedalPanel.refreshBypassState();
+            safeThis->_ui->eqPanel.refreshBypassState();
+            safeThis->_ui->inputGatePanel.refreshBypassState();
+            safeThis->_ui->ampPanel.refreshAssets();
+            safeThis->_ui->cabinetPanel.refreshAssets();
+            safeThis->_ui->pedalPanel.refreshBypassState();
             safeThis->updateChainStatus();
         };
 
@@ -1083,7 +1187,7 @@ void ProfilerAudioProcessorEditor::parameterChanged(const juce::String& paramete
 }
 
 void ProfilerAudioProcessorEditor::timerCallback() {
-    _signalChain.setIoMeterLevels(_audioProcessor.getRmsLevelInput(), _audioProcessor.getRmsLevelOutput());
+    _ui->signalChain.setIoMeterLevels(_audioProcessor.getRmsLevelInput(), _audioProcessor.getRmsLevelOutput());
     updateChainStatus();
     if (_hostChromePasses < kHostChromeRetryLimit) {
         applyHostWindowChrome();
@@ -1101,15 +1205,15 @@ void ProfilerAudioProcessorEditor::valueTreePropertyChanged(juce::ValueTree&,
     }
 
     if (layoutChanged) {
-        _signalChain.setLayout(_audioProcessor.getChainLayout());
+        _ui->signalChain.setLayout(_audioProcessor.getChainLayout());
     }
     if (routeChanged) {
-        _signalChain.setForks(_audioProcessor.getForkGraph());
+        _ui->signalChain.setForks(_audioProcessor.getForkGraph());
         refreshRouteMixPanel();
     }
 }
 
 void ProfilerAudioProcessorEditor::valueTreeRedirected(juce::ValueTree&) {
-    _signalChain.setLayout(_audioProcessor.getChainLayout());
-    _signalChain.setForks(_audioProcessor.getForkGraph());
+    _ui->signalChain.setLayout(_audioProcessor.getChainLayout());
+    _ui->signalChain.setForks(_audioProcessor.getForkGraph());
 }

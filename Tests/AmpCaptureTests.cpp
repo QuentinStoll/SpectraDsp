@@ -53,8 +53,24 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testFindsLatency();
         });
 
+        runCase("amp capture keeps the click when a later burst is louder", [this] {
+            testClickIgnoresLaterBurst();
+        });
+
+        runCase("amp capture follows the click peak past a ragged edge", [this] {
+            testRaggedClickEdge();
+        });
+
+        runCase("amp capture ignores a slightly louder sample later in the click", [this] {
+            testClickPlateau();
+        });
+
         runCase("amp capture rejects a silent return", [this] {
             testSilentReturn();
+        });
+
+        runCase("amp capture finds a click buried in pedal hiss", [this] {
+            testNoisyPedal();
         });
 
         runCase("amp capture checks the replicate and writes a nam output", [this] {
@@ -63,6 +79,14 @@ class AmpCaptureUnitTests : public juce::UnitTest {
 
         runCase("amp capture separates a clock slip from a tone change", [this] {
             testEndDrift();
+        });
+
+        runCase("amp capture hashes the bundled signal", [this] {
+            testBundledSignalHash();
+        });
+
+        runCase("amp capture accepts a hiss residual and rejects a tone change", [this] {
+            testHissResidual();
         });
 
         runCase("amp capture records a standalone loopback", [this] {
@@ -91,6 +115,82 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expectEquals(analysis.blipLatency[1], 777);
         expect(!analysis.clipped, "A half-scale return should not clip.");
         expect(!analysis.replicateChecked, "The round trip test is too short for the replicate check.");
+    }
+
+    void testClickIgnoresLaterBurst() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 777);
+        const auto burstAt = static_cast<std::size_t>(AmpCapture::kBlips[1] + 777 + 4000);
+        for (int sample = 0; sample < 200; ++sample) {
+            const auto index = burstAt + static_cast<std::size_t>(sample);
+            if (index < recorded.size()) {
+                recorded[index] = 1.0f;
+            }
+        }
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A loud chirp after the click should not hide it.");
+        expectEquals(analysis.blipLatency[0], 777);
+        expectEquals(analysis.blipLatency[1], 777);
+    }
+
+    void testRaggedClickEdge() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 777);
+        const auto click = static_cast<std::size_t>(AmpCapture::kBlips[1] + 777);
+        for (int sample = 1; sample <= 150; ++sample) {
+            recorded[click - static_cast<std::size_t>(sample)] = 0.02f;
+        }
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A noisy edge before one click should not hide it.");
+        expectEquals(analysis.blipLatency[0], 777);
+        expectEquals(analysis.blipLatency[1], 777);
+    }
+
+    void testClickPlateau() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 777);
+        for (const auto blip : AmpCapture::kBlips) {
+            const auto click = static_cast<std::size_t>(blip + 777);
+            recorded[click + 30] = std::abs(recorded[click]) + 0.05f;
+        }
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A hair louder sample later in the click should not move it.");
+        expectEquals(analysis.blipLatency[0], 777);
+        expectEquals(analysis.blipLatency[1], 777);
+    }
+
+    void testNoisyPedal() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        constexpr int delay = 777;
+        juce::Random random(3);
+        std::vector<float> recorded(sent.size() + AmpCapture::kTailFrames, 0.0f);
+        for (auto& sample : recorded) {
+            sample = 0.05f * (random.nextFloat() * 2.0f - 1.0f);
+        }
+        for (int sample = AmpCapture::kNoiseStart; sample < AmpCapture::kNoiseEnd; sample += 180) {
+            recorded[static_cast<std::size_t>(sample)] = 0.3f;
+        }
+        for (const auto blip : AmpCapture::kBlips) {
+            for (int tap = 200; tap < AmpCapture::kLookback; tap += 400) {
+                recorded[static_cast<std::size_t>(blip + delay + tap)] = 0.3f;
+            }
+            for (int tap = 0; tap < 40; ++tap) {
+                recorded[static_cast<std::size_t>(blip + delay + tap)] = 0.2f;
+            }
+        }
+
+        const auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.detected, "A short click should come out of loud pedal hiss.");
+        expect(std::abs(analysis.blipLatency[0] - delay) <= 8,
+               "The first click should land near the delay, got " + juce::String(analysis.blipLatency[0]));
+        expect(std::abs(analysis.blipLatency[1] - delay) <= 8,
+               "The second click should land near the delay, got " + juce::String(analysis.blipLatency[1]));
+
+        for (auto& sample : recorded) {
+            sample = 0.08f * (random.nextFloat() * 2.0f - 1.0f);
+        }
+        const auto hissOnly = AmpCapture::analyse(sent, recorded);
+        expect(!hissOnly.detected, "Hiss without a click is not a latency.");
     }
 
     void testSilentReturn() {
@@ -141,6 +241,23 @@ class AmpCaptureUnitTests : public juce::UnitTest {
                "A level change between passes should fail, got " + juce::String(analysis.replicateEsr));
     }
 
+    void testBundledSignalHash() {
+        const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("spectra-md5-abc.bin");
+        temp.replaceWithData("abc", 3);
+        expectEquals(AmpCapture::md5Hex(temp), juce::String("900150983cd24fb0d6963f7d28e17f72"));
+        temp.deleteFile();
+
+        const auto bundled = juce::File(__FILE__)
+                                 .getParentDirectory()
+                                 .getParentDirectory()
+                                 .getChildFile("Source")
+                                 .getChildFile("Assets")
+                                 .getChildFile("capture")
+                                 .getChildFile("spectra-capture.wav");
+        expect(bundled.existsAsFile(), "The bundled capture signal should be in the repo.");
+        expectEquals(AmpCapture::md5Hex(bundled), juce::String("36cd1af62985c2fac3e654333e36431e"));
+    }
+
     void testEndDrift() {
         const auto sent = makeReamp(AmpCapture::kStandardFrames);
         auto recorded = makeReturn(sent, 300);
@@ -160,6 +277,41 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expect(std::abs(analysis.endDrift - drift) <= 2, "The slip should be measured, got " + juce::String(analysis.endDrift));
         expect(analysis.alignedEsr < AmpCapture::kReplicateEsrLimit,
                "Realigning the end should show the tone did not change, ESR " + juce::String(analysis.alignedEsr));
+        expect(analysis.issue == AmpCapture::TakeIssue::Latency, "A clock slip is refused.");
+        auto kept = AmpCapture::align(recorded, analysis.shift, AmpCapture::kStandardFrames);
+        AmpCapture::finishTake(kept, analysis);
+        const auto after = AmpCapture::esr(kept.data(),
+                                           kept.data() + (AmpCapture::kStandardFrames - AmpCapture::kValidationFrames),
+                                           AmpCapture::kValidationFrames);
+        expect(after >= AmpCapture::kReplicateEsrLimit, "Refusing the slip leaves the end unaligned.");
+    }
+
+    void testHissResidual() {
+        const auto sent = makeReamp(AmpCapture::kStandardFrames);
+        auto recorded = makeReturn(sent, 300);
+        juce::Random random(19);
+        for (auto& sample : recorded) {
+            sample += 0.015f * (random.nextFloat() * 2.0f - 1.0f);
+        }
+        auto analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.replicateEsr > AmpCapture::kReplicateEsrLimit,
+               "Hiss should miss the fixed 0.01 bar, got " + juce::String(analysis.replicateEsr));
+        expect(analysis.issue == AmpCapture::TakeIssue::None,
+               "A leftover the size of the hiss is still the same pedal.");
+        expect(analysis.hissWarning, "A hiss residual should warn instead of passing silently.");
+
+        recorded = makeReturn(sent, 300);
+        const auto end = static_cast<std::size_t>(AmpCapture::kStandardFrames - AmpCapture::kValidationFrames + 300);
+        for (int sample = 0; sample < AmpCapture::kValidationFrames; ++sample) {
+            const auto index = end + static_cast<std::size_t>(sample);
+            if (index < recorded.size()) {
+                recorded[index] += 0.2f * std::sin(0.07 * sample);
+            }
+        }
+        analysis = AmpCapture::analyse(sent, recorded);
+        expect(analysis.issue == AmpCapture::TakeIssue::Changed,
+               "A different waveform at the end is not hiss.");
+        expect(!analysis.hissWarning, "A real tone change is not a hiss warning.");
     }
 
     void testStandaloneLoopback() {

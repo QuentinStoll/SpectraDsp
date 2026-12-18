@@ -22,6 +22,8 @@ class AmpCapturePanel : public juce::Component,
     explicit AmpCapturePanel(ProfilerAudioProcessor& processor, Target target = Target::Amp);
     ~AmpCapturePanel() override;
 
+    bool isBusy() const noexcept { return _busy || _polling; }
+
     void paint(juce::Graphics& g) override;
     void resized() override;
 
@@ -36,7 +38,6 @@ class AmpCapturePanel : public juce::Component,
     Target _target = Target::Amp;
     juce::String _device{"amp"};
     juce::ThreadPool _jobs{1};
-    std::unique_ptr<juce::FileChooser> _chooser;
     juce::File _reampFile;
     juce::File _lastFolder;
     Mode _mode = Mode::None;
@@ -53,22 +54,28 @@ class AmpCapturePanel : public juce::Component,
 
     juce::Label _title;
     juce::Label _body;
-    juce::Label _reampLabel;
-    juce::Label _reampPath;
-    CustomTextButton _chooseButton{"Choose", ProfilerStyle::Theme::Dark};
     juce::Label _nameLabel;
     CustomTextEditor _nameEditor;
     CustomTextButton _roundTripButton{"Test round trip", ProfilerStyle::Theme::Dark};
     CustomTextButton _captureButton{"Capture amp", ProfilerStyle::Theme::Orange};
     CustomTextButton _stopButton{"Stop", ProfilerStyle::Theme::Dark};
     CustomTextButton _folderButton{"Open folder", ProfilerStyle::Theme::Dark};
+    CustomTextButton _resendButton{"Send again", ProfilerStyle::Theme::Dark};
+    CustomTextButton _chooseButton{"Choose signal", ProfilerStyle::Theme::Dark};
     juce::TextEditor _status;
+    std::unique_ptr<juce::FileChooser> _chooser;
 
-    void chooseReamp();
+    bool _slipRetried = false;
+    bool _signalOverride = false;
+    bool _hissNote = false;
+    int _xrunsAtStart = -1;
+
     void cloneAmp();
     void setStatus(const juce::String& text);
     void start(Mode mode);
     void uploadClone(std::shared_ptr<std::vector<float>> recorded, AmpCapture::Analysis analysis, juce::String name);
+    void sendSavedTake();
+    void trainingStarted(const juce::String& jobId, const juce::String& name);
     void pollCloud();
     void finish();
     void showResult(const juce::String& text);

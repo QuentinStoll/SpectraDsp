@@ -2,9 +2,11 @@
 
 #include <cstdlib>
 
+#include "Localisation.h"
 #include "MarketplaceClient.h"
 #include "PluginProcessor.h"
 #include "SettingsPath.h"
+#include "StandaloneAudio.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -15,10 +17,8 @@ juce::File capturesFolder() {
 }
 
 juce::File defaultReampFile() {
-    return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-        .getChildFile("Downloads")
-        .getChildFile("NAM")
-        .getChildFile("input.wav");
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("spectra-capture.wav");
 }
 
 juce::String decibels(float gain) {
@@ -35,29 +35,115 @@ juce::String writeCapture(const juce::File& folder,
                           const AmpCapture::Analysis& analysis);
 
 juce::String signInBeforeClone(const juce::String& device) {
-    return "Sign in on the Library page before cloning a " + device + ".";
-}
-
-juce::String keepFailedTake(const juce::File& reampFile,
-                            const std::vector<float>& recorded,
-                            const AmpCapture::Analysis& analysis,
-                            const juce::String& name) {
-    const auto stem = name.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ").trim();
-    const auto folder = capturesFolder().getChildFile(
-        (stem.isEmpty() ? juce::String("Amp") : stem) + " " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S"));
-    const auto error = writeCapture(folder, reampFile, recorded, analysis);
-    if (error.isEmpty()) {
-        return " This take is saved in " + folder.getFullPathName() + ".";
-    }
-    return " The audio was not kept on this machine.";
+    return isPedal(device) ? tr("Sign in on the Library page before cloning a pedal.")
+                           : tr("Sign in on the Library page before cloning an amp.");
 }
 
 juce::String returnLevelKnob(const juce::String& device) {
     if (isPedal(device)) {
-        return "Turn the pedal Level (not Drive), or the Helix input that receives the pedal.";
+        return tr("Turn the pedal level, or the input that receives the pedal. Leave the drive alone.");
     }
-    return "Turn the Torpedo output, or the Helix input that receives the Torpedo. Leave the amp Gain, Volume and "
-           "channel alone, and leave the Helix send alone.";
+    return tr("Turn the return level on the interface that records the amp. Leave the amp gain, volume and channel alone, and leave the send alone.");
+}
+
+const char* issueName(AmpCapture::TakeIssue issue) {
+    switch (issue) {
+        case AmpCapture::TakeIssue::None:
+            return "none";
+        case AmpCapture::TakeIssue::Latency:
+            return "latency";
+        case AmpCapture::TakeIssue::Level:
+            return "level";
+        case AmpCapture::TakeIssue::Hiss:
+            return "hiss";
+        case AmpCapture::TakeIssue::Changed:
+            return "changed";
+    }
+    return "none";
+}
+
+// The file shipped beside the executable. A chosen replacement is not checked.
+constexpr const char* kCaptureSignalMd5 = "36cd1af62985c2fac3e654333e36431e";
+
+juce::String bundledSignalProblem(const juce::File& file) {
+    if (!file.existsAsFile()) {
+        return tr("The capture signal is missing from this installation.");
+    }
+    if (AmpCapture::md5Hex(file) != kCaptureSignalMd5) {
+        return tr("The capture signal shipped with Spectra does not match this version. Choose the installed signal.");
+    }
+    return {};
+}
+
+struct SentJob {
+    juce::String id;
+    juce::String error;
+};
+
+SentJob sendCaptureFolder(const juce::File& folder,
+                          const juce::String& name,
+                          const juce::String& kind,
+                          const juce::String& device) {
+    SentJob sent;
+    const auto inputFile = folder.getChildFile("input.wav");
+    const auto outputFile = folder.getChildFile("output.wav");
+    if (!inputFile.existsAsFile() || !outputFile.existsAsFile()) {
+        sent.error = tr("The saved take is missing its audio.");
+        return sent;
+    }
+
+    juce::MemoryBlock input;
+    juce::MemoryBlock output;
+    if (!inputFile.loadFileAsData(input) || !outputFile.loadFileAsData(output)) {
+        sent.error = tr("Could not read the capture audio.");
+        return sent;
+    }
+
+    Marketplace::Session session;
+    Marketplace::Client client;
+    auto library = client.loadSavedSession(session);
+    if (library.status != Marketplace::Status::Success || session.accessToken.isEmpty()) {
+        sent.error = signInBeforeClone(device);
+        return sent;
+    }
+
+    auto job = client.createAmpJob(session.accessToken, name, kind);
+    if (job.status == Marketplace::Status::Unauthorized) {
+        library = client.loadSavedSession(session);
+        if (library.status == Marketplace::Status::Success) {
+            job = client.createAmpJob(session.accessToken, name, kind);
+        }
+    }
+    if (job.status != Marketplace::Status::Success) {
+        sent.error = job.status == Marketplace::Status::Unauthorized || job.message.contains("token")
+                         ? signInBeforeClone(device)
+                         : job.message;
+        return sent;
+    }
+
+    juce::String uploadFailure;
+    if (Marketplace::uploadSigned(job.inputUploadUrl, input.getData(), input.getSize(), &uploadFailure) !=
+            Marketplace::Status::Success ||
+        Marketplace::uploadSigned(job.outputUploadUrl, output.getData(), output.getSize(), &uploadFailure) !=
+            Marketplace::Status::Success) {
+        sent.error = uploadFailure.isNotEmpty() ? uploadFailure : tr("Could not upload the capture.");
+        return sent;
+    }
+
+    auto train = client.startAmpTrain(session.accessToken, job.id);
+    if (train.status == Marketplace::Status::Unauthorized &&
+        client.loadSavedSession(session).status == Marketplace::Status::Success) {
+        train = client.startAmpTrain(session.accessToken, job.id);
+    }
+    if (train.status != Marketplace::Status::Success) {
+        sent.error = train.status == Marketplace::Status::Unauthorized
+                         ? signInBeforeClone(device)
+                         : (train.message.isNotEmpty() ? train.message : tr("Could not start training."));
+        return sent;
+    }
+
+    sent.id = job.id;
+    return sent;
 }
 
 juce::String describe(const AmpCapture::Analysis& analysis, const std::optional<int>& previous, const juce::String& device) {
@@ -68,21 +154,23 @@ juce::String describe(const AmpCapture::Analysis& analysis, const std::optional<
 
     const auto milliseconds = analysis.latency * 1000.0 / AmpCapture::kSampleRate;
     juce::StringArray lines;
-    lines.add("Delay " + juce::String(analysis.latency) + " samples (" + juce::String(milliseconds, 1) +
-              " ms). Clicks " + juce::String(analysis.blipLatency[0]) + " / " + juce::String(analysis.blipLatency[1]) +
-              ". Peak " + decibels(analysis.returnPeak) + ", hiss " + decibels(analysis.noiseRms) + ".");
+    lines.add(tr("Delay {0} samples ({1} ms). Clicks {2} / {3}. Peak {4}, hiss {5}.",
+                 {juce::String(analysis.latency), juce::String(milliseconds, 1), juce::String(analysis.blipLatency[0]),
+                  juce::String(analysis.blipLatency[1]), decibels(analysis.returnPeak), decibels(analysis.noiseRms)}));
     if (previous.has_value() && analysis.latency != *previous) {
-        lines.add("Previous delay: " + juce::String(*previous) + " samples.");
+        lines.add(tr("Previous delay: {0} samples.", {juce::String(*previous)}));
     }
     if (analysis.replicateChecked) {
-        lines.add("Start vs end ESR " + juce::String(analysis.replicateEsr, 3) + ". Aligned " +
-                  juce::String(analysis.alignedEsr, 3) + ", level-matched " + juce::String(analysis.gainMatchedEsr, 3) +
-                  ".");
+        lines.add(tr("Start vs end ESR {0}. Aligned {1}, level-matched {2}.",
+                     {juce::String(analysis.replicateEsr, 3), juce::String(analysis.alignedEsr, 3),
+                      juce::String(analysis.gainMatchedEsr, 3)}));
         if (analysis.issue == AmpCapture::TakeIssue::Latency) {
-            lines.add("The Helix delay walked " + juce::String(analysis.endDrift) +
-                      " samples. That slip is removed and the return is set to -6 dBFS. The amp gain stays as it is.");
+            lines.add(tr("The interface delay walked {0} samples. The take is refused. The amp gain stays as it is.",
+                         {juce::String(analysis.endDrift)}));
+        } else if (analysis.hissWarning) {
+            lines.add(tr("The leftover matches the noise floor, so the take is kept. If the clone sounds noisy, raise the return level and capture again."));
         } else if (analysis.issue == AmpCapture::TakeIssue::None && !analysis.clipped && analysis.returnPeak > 1.0e-4f) {
-            lines.add("The return is set to -6 dBFS automatically. The amp gain and the pedal drive stay as they are.");
+            lines.add(tr("The return is set to -6 dBFS automatically. The amp gain and the pedal drive stay as they are."));
         }
     }
     return lines.joinIntoString("\n");
@@ -94,68 +182,73 @@ juce::String cloudRejectReason(const AmpCapture::Analysis& analysis,
                                const juce::String& device) {
     const auto pedal = isPedal(device);
     if (analysis.returnPeak < 1.0e-4f) {
-        return "The PC received silence. In Spectra, Options > Audio/MIDI Settings, untick Mute audio input. On the "
-               "Helix, the return (the " +
-               juce::String(pedal ? "pedal" : "Torpedo") +
-               ") must be routed to the USB output Spectra is recording. Do not change the Helix send.";
+        return pedal ? tr("The PC received silence. In Spectra, Options > Audio/MIDI Settings, untick Mute audio input. The return (the pedal) must be routed to the input Spectra is recording. Do not change the send.")
+                     : tr("The PC received silence. In Spectra, Options > Audio/MIDI Settings, untick Mute audio input. The return (the amp) must be routed to the input Spectra is recording. Do not change the send.");
     }
     if (!analysis.detected) {
-        return "The clicks did not come back above the hiss (" + decibels(analysis.noiseRms) +
-               "). This is the Helix return, not the " + juce::String(pedal ? "Drive" : "amp gain") +
-               ". " + returnLevelKnob(device) +
-               " Turn that up so the clicks are clearly louder than the hiss. Leave the " +
-               juce::String(pedal ? "pedal Drive" : "amp Gain, Volume and channel") + " exactly where you want the clone.";
+        const std::initializer_list<juce::String> values{decibels(analysis.noiseRms), returnLevelKnob(device)};
+        return pedal ? tr("The clicks did not come back above the hiss ({0}). This is the recorded return, not the drive. {1} Turn that up so the clicks are clearly louder than the hiss. Leave the pedal drive exactly where you want the clone.", values)
+                     : tr("The clicks did not come back above the hiss ({0}). This is the recorded return, not the amp gain. {1} Turn that up so the clicks are clearly louder than the hiss. Leave the amp gain, volume and channel exactly where you want the clone.", values);
     }
     const auto clickGap = std::abs(analysis.blipLatency[0] - analysis.blipLatency[1]);
     if (clickGap >= AmpCapture::kBlipDisagreement) {
         const auto milliseconds = clickGap * 1000.0 / AmpCapture::kSampleRate;
-        return "The two clicks disagree by " + juce::String(milliseconds, 1) +
-               " ms (hiss " + decibels(analysis.noiseRms) +
-               "). The hiss is as loud as the clicks on the Helix return. " + returnLevelKnob(device) +
-               " Turn that until the clicks are the loudest peaks. Do not change the " +
-               juce::String(pedal ? "pedal Drive" : "amp gain") + ".";
+        const auto peakDb = juce::Decibels::gainToDecibels(analysis.returnPeak, -120.0f);
+        const auto loud = peakDb >= -24.0f && analysis.returnPeak >= analysis.noiseRms * 8.0f;
+        if (!loud) {
+            const std::initializer_list<juce::String> values{juce::String(milliseconds, 1), decibels(analysis.noiseRms),
+                                                             returnLevelKnob(device)};
+            return pedal ? tr("The two clicks disagree by {0} ms (hiss {1}). The hiss is as loud as the clicks on the return. {2} Turn that until the clicks are the loudest peaks. Do not change the pedal Drive.", values)
+                         : tr("The two clicks disagree by {0} ms (hiss {1}). The hiss is as loud as the clicks on the return. {2} Turn that until the clicks are the loudest peaks. Do not change the amp gain.", values);
+        }
+        const std::initializer_list<juce::String> values{juce::String(milliseconds, 1), decibels(analysis.returnPeak),
+                                                         decibels(analysis.noiseRms)};
+        return pedal ? tr("The two clicks disagree by {0} ms. The return is already loud (peak {1}, hiss {2}), so the level is not the problem. Do not change the pedal Drive. Run the test again.", values)
+                     : tr("The two clicks disagree by {0} ms. The return is already loud (peak {1}, hiss {2}), so the level is not the problem. Do not change the amp gain. Run the test again.", values);
     }
     if (analysis.clipped) {
-        return "The Helix return is clipping the PC (peak " + decibels(analysis.returnPeak) +
-               "). Clipping cannot be repaired afterwards. " + returnLevelKnob(device) +
-               " Turn that down until the peak is under -1 dBFS. Do not change the " +
-               juce::String(pedal ? "pedal Drive" : "amp gain") + ": that is the sound being cloned.";
+        const std::initializer_list<juce::String> values{decibels(analysis.returnPeak), returnLevelKnob(device)};
+        return pedal ? tr("The return is clipping the PC (peak {0}). Clipping cannot be repaired afterwards. {1} Turn that down until the peak is under -1 dBFS. Do not change the pedal Drive: that is the sound being cloned.", values)
+                     : tr("The return is clipping the PC (peak {0}). Clipping cannot be repaired afterwards. {1} Turn that down until the peak is under -1 dBFS. Do not change the amp gain: that is the sound being cloned.", values);
     }
     const auto peakDb = juce::Decibels::gainToDecibels(analysis.returnPeak, -120.0f);
     if (peakDb < -36.0f || analysis.returnPeak < analysis.noiseRms * 8.0f) {
-        return "The PC sees the Helix return at " + juce::String(peakDb, 1) + " dBFS, buried near the hiss (" +
-               decibels(analysis.noiseRms) + "). " + returnLevelKnob(device) +
-               " Turn that up. There is no exact dB to hit: anything from -30 to -1 is corrected automatically. Do not "
-               "change the " +
-               juce::String(pedal ? "pedal Drive" : "amp gain") + ".";
+        const std::initializer_list<juce::String> values{juce::String(peakDb, 1), decibels(analysis.noiseRms),
+                                                         returnLevelKnob(device)};
+        return pedal ? tr("The PC sees the return at {0} dBFS, buried near the hiss ({1}). {2} Turn that up. There is no exact dB to hit: anything from -30 to -1 is corrected automatically. Do not change the pedal Drive.", values)
+                     : tr("The PC sees the return at {0} dBFS, buried near the hiss ({1}). {2} Turn that up. There is no exact dB to hit: anything from -30 to -1 is corrected automatically. Do not change the amp gain.", values);
     }
     if (previous.has_value() && std::abs(analysis.latency - *previous) > AmpCapture::kLatencyDriftLimit) {
         const auto moved = analysis.latency - *previous;
-        return "The Helix USB delay moved by " + juce::String(moved > 0 ? "+" : "") + juce::String(moved) +
-               " samples between the two tests. On the Helix, set USB Buffer Size and leave it. This is not the " +
-               device + ". Run the test again without touching the Helix.";
+        const std::initializer_list<juce::String> values{juce::String(moved > 0 ? "+" : "") + juce::String(moved)};
+        return pedal ? tr("The interface delay moved by {0} samples between the two tests. Set the audio buffer size and leave it. This is not the pedal. Run the test again without changing the buffer.", values)
+                     : tr("The interface delay moved by {0} samples between the two tests. Set the audio buffer size and leave it. This is not the amp. Run the test again without changing the buffer.", values);
     }
     if (full && analysis.replicateChecked && analysis.replicateEsr >= AmpCapture::kReplicateEsrLimit &&
         analysis.issue == AmpCapture::TakeIssue::Hiss) {
-        return "The test tone is buried in hiss (ESR " + juce::String(analysis.replicateEsr, 2) +
-               "). This is not a reason to lower the " + juce::String(pedal ? "Drive" : "amp gain") + ". " +
-               returnLevelKnob(device) + " Turn that up so the tone sits well above the hiss, then capture again.";
+        const std::initializer_list<juce::String> values{juce::String(analysis.replicateEsr, 2), returnLevelKnob(device)};
+        return pedal ? tr("The test tone is buried in hiss (ESR {0}). This is not a reason to lower the Drive. {1} Turn that up so the tone sits well above the hiss, then capture again.", values)
+                     : tr("The test tone is buried in hiss (ESR {0}). This is not a reason to lower the amp gain. {1} Turn that up so the tone sits well above the hiss, then capture again.", values);
     }
     if (full && analysis.replicateChecked && analysis.replicateEsr >= AmpCapture::kReplicateEsrLimit &&
         analysis.issue == AmpCapture::TakeIssue::Level) {
-        return "The loudness changed during the 3:10. Raw ESR " + juce::String(analysis.replicateEsr, 2) +
-               ", after matching the level " + juce::String(analysis.gainMatchedEsr, 2) +
-               ". NAM will not train a take that is a different volume at the end. The " +
-               juce::String(pedal ? "Drive" : "amp gain") +
-               " stays where it is. Leave the Helix gate off and capture again.";
+        const std::initializer_list<juce::String> values{juce::String(analysis.replicateEsr, 2),
+                                                         juce::String(analysis.gainMatchedEsr, 2)};
+        return pedal ? tr("The loudness changed during the 3:10. Raw ESR {0}, after matching the level {1}. NAM will not train a take that is a different volume at the end. The Drive stays where it is. Leave the noise gate off and capture again.", values)
+                     : tr("The loudness changed during the 3:10. Raw ESR {0}, after matching the level {1}. NAM will not train a take that is a different volume at the end. The amp gain stays where it is. Leave the noise gate off and capture again.", values);
     }
     if (full && analysis.replicateChecked && analysis.replicateEsr >= AmpCapture::kReplicateEsrLimit &&
         analysis.issue == AmpCapture::TakeIssue::Changed) {
-        return "The sound itself changed during the 3:10. Raw ESR " + juce::String(analysis.replicateEsr, 2) +
-               ", after realigning the Helix delay " + juce::String(analysis.alignedEsr, 2) +
-               ", after matching the level " + juce::String(analysis.gainMatchedEsr, 2) +
-               ". It is not a dB target and not a small clock slip. Leave the Helix buffer fixed and let the " + device +
-               " sit powered for a minute, then capture once. Do not change its gain.";
+        const std::initializer_list<juce::String> values{juce::String(analysis.replicateEsr, 2),
+                                                         juce::String(analysis.alignedEsr, 2),
+                                                         juce::String(analysis.gainMatchedEsr, 2)};
+        return pedal ? tr("The sound itself changed during the 3:10. Raw ESR {0}, after realigning the delay {1}, after matching the level {2}. It is not a dB target and not a small clock slip. Leave the audio buffer fixed and let the pedal sit powered for a minute, then capture once. Do not change its gain.", values)
+                     : tr("The sound itself changed during the 3:10. Raw ESR {0}, after realigning the delay {1}, after matching the level {2}. It is not a dB target and not a small clock slip. Leave the audio buffer fixed and let the amp sit powered for a minute, then capture once. Do not change its gain.", values);
+    }
+    if (full && analysis.issue == AmpCapture::TakeIssue::Latency) {
+        const std::initializer_list<juce::String> values{juce::String(analysis.endDrift)};
+        return pedal ? tr("The start and the end of the take do not line up (the delay walked {0} samples). The take is not repaired. Capture again without changing the audio buffer. The pedal gain stays where it is.", values)
+                     : tr("The start and the end of the take do not line up (the delay walked {0} samples). The take is not repaired. Capture again without changing the audio buffer. The amp gain stays where it is.", values);
     }
     return {};
 }
@@ -171,10 +264,10 @@ juce::String writeCapture(const juce::File& folder,
                           const std::vector<float>& recorded,
                           const AmpCapture::Analysis& analysis) {
     if (!folder.createDirectory().wasOk()) {
-        return "Could not create " + folder.getFullPathName() + ".";
+        return tr("Could not create {0}.", {folder.getFullPathName()});
     }
     if (!reampFile.copyFileTo(folder.getChildFile("input.wav"))) {
-        return "Could not copy input.wav.";
+        return tr("Could not copy input.wav.");
     }
     juce::String error;
     auto aligned = AmpCapture::align(recorded, analysis.shift, AmpCapture::kStandardFrames);
@@ -192,6 +285,9 @@ juce::String writeCapture(const juce::File& folder,
     report->setProperty("noise_rms_dbfs", juce::Decibels::gainToDecibels(analysis.noiseRms, -120.0f));
     report->setProperty("clipped", analysis.clipped);
     report->setProperty("replicate_esr", analysis.replicateEsr);
+    report->setProperty("end_drift", analysis.endDrift);
+    report->setProperty("issue", issueName(analysis.issue));
+    report->setProperty("hiss_warning", analysis.hissWarning);
     folder.getChildFile("capture.json").replaceWithText(juce::JSON::toString(juce::var(report.release())));
     return {};
 }
@@ -202,10 +298,16 @@ AmpCapturePanel::AmpCapturePanel(ProfilerAudioProcessor& processor, Target targe
       _target(target),
       _device(target == Target::Pedal ? "pedal" : "amp"),
       _reampFile(defaultReampFile()) {
-    _title.setText(_target == Target::Pedal ? "Clone pedal" : "Clone amp", juce::dontSendNotification);
-    if (_target == Target::Pedal) {
-        _captureButton.setButtonText("Capture pedal");
+    for (const auto& leftover : spectraDirectory().findChildFiles(juce::File::findFiles, false, "*.key")) {
+        leftover.deleteFile();
     }
+    _title.setText(_target == Target::Pedal ? tr("Clone pedal") : tr("Clone amp"), juce::dontSendNotification);
+    _roundTripButton.setButtonText(tr("Test round trip"));
+    _captureButton.setButtonText(_target == Target::Pedal ? tr("Capture pedal") : tr("Capture amp"));
+    _stopButton.setButtonText(tr("Stop"));
+    _folderButton.setButtonText(tr("Open folder"));
+    _resendButton.setButtonText(tr("Send again"));
+    _chooseButton.setButtonText(tr("Choose signal"));
     _title.setFont(ProfilerStyle::Fonts::bold(20.0f));
     _title.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     addAndMakeVisible(_title);
@@ -215,23 +317,14 @@ AmpCapturePanel::AmpCapturePanel(ProfilerAudioProcessor& processor, Target targe
     _body.setJustificationType(juce::Justification::topLeft);
     addAndMakeVisible(_body);
 
-    for (auto* label : {&_reampLabel, &_nameLabel}) {
-        label->setFont(ProfilerStyle::Fonts::regular(13.0f));
-        label->setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
-        addAndMakeVisible(label);
-    }
-    _reampLabel.setText("Reamp file", juce::dontSendNotification);
-    _nameLabel.setText("Name", juce::dontSendNotification);
-
-    _reampPath.setFont(ProfilerStyle::Fonts::regular(13.0f));
-    _reampPath.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
-    _reampPath.setMinimumHorizontalScale(0.6f);
-    addAndMakeVisible(_reampPath);
+    _nameLabel.setFont(ProfilerStyle::Fonts::regular(13.0f));
+    _nameLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
+    _nameLabel.setText(tr("Name"), juce::dontSendNotification);
+    addAndMakeVisible(_nameLabel);
 
     _nameEditor.setInputRestrictions(80);
     addAndMakeVisible(_nameEditor);
 
-    _chooseButton.onClick = [this]() { chooseReamp(); };
     _roundTripButton.onClick = [this]() {
         _auto = false;
         start(Mode::RoundTrip);
@@ -247,9 +340,29 @@ AmpCapturePanel::AmpCapturePanel(ProfilerAudioProcessor& processor, Target targe
         folder.createDirectory();
         folder.startAsProcess();
     };
-    for (auto* button : {&_chooseButton, &_roundTripButton, &_captureButton, &_stopButton, &_folderButton}) {
+    _resendButton.onClick = [this]() { sendSavedTake(); };
+    _chooseButton.onClick = [this]() {
+        _chooser = std::make_unique<juce::FileChooser>(tr("Choose the capture signal"), juce::File{}, "*.wav");
+        juce::Component::SafePointer<AmpCapturePanel> safeThis(this);
+        _chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safeThis](const juce::FileChooser& chosen) {
+                                  if (safeThis == nullptr) {
+                                      return;
+                                  }
+                                  const auto file = chosen.getResult();
+                                  if (!file.existsAsFile()) {
+                                      return;
+                                  }
+                                  safeThis->_reampFile = file;
+                                  safeThis->_signalOverride = true;
+                                  safeThis->setStatus(tr("Using {0}.", {file.getFileName()}));
+                              });
+    };
+    for (auto* button : {&_roundTripButton, &_captureButton, &_stopButton, &_folderButton}) {
         addAndMakeVisible(button);
     }
+    addChildComponent(_resendButton);
+    addChildComponent(_chooseButton);
 
     _status.setMultiLine(true, true);
     _status.setReadOnly(true);
@@ -265,13 +378,13 @@ AmpCapturePanel::AmpCapturePanel(ProfilerAudioProcessor& processor, Target targe
 
     if (_processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
         _body.setText(
-            "One click checks the round trip twice, records the " + _device +
-                " and sends it to training. "
-                "Sign in on the Library page first. The sealed profile appears there when it is ready.",
+            _target == Target::Pedal
+                ? tr("One click checks the round trip twice, records the pedal and sends it to training. Sign in on the Library page first. The sealed profile appears there when it is ready.")
+                : tr("One click checks the round trip twice, records the amp and sends it to training. Sign in on the Library page first. The sealed profile appears there when it is ready."),
             juce::dontSendNotification);
     } else {
         _body.setText(
-            "Capture plays the reamp signal and records the return. Use the standalone, which owns the audio device.",
+            tr("Capture plays the reamp signal and records the return. Use the standalone, which owns the audio device."),
             juce::dontSendNotification);
     }
     refreshButtons();
@@ -294,13 +407,6 @@ void AmpCapturePanel::resized() {
     _body.setBounds(area.removeFromTop(36));
     area.removeFromTop(10);
 
-    auto reampRow = area.removeFromTop(32);
-    _reampLabel.setBounds(reampRow.removeFromLeft(80));
-    _chooseButton.setBounds(reampRow.removeFromRight(100));
-    reampRow.removeFromRight(8);
-    _reampPath.setBounds(reampRow);
-    area.removeFromTop(8);
-
     auto nameRow = area.removeFromTop(32);
     _nameLabel.setBounds(nameRow.removeFromLeft(80));
     _nameEditor.setBounds(nameRow.removeFromLeft(juce::jmin(280, nameRow.getWidth())));
@@ -314,30 +420,34 @@ void AmpCapturePanel::resized() {
     _stopButton.setBounds(buttons.removeFromLeft(90));
     buttons.removeFromLeft(8);
     _folderButton.setBounds(buttons.removeFromLeft(120));
-    area.removeFromTop(10);
+    area.removeFromTop(8);
+    if (_resendButton.isVisible() || _chooseButton.isVisible()) {
+        auto extra = area.removeFromTop(34);
+        if (_resendButton.isVisible()) {
+            _resendButton.setBounds(extra.removeFromLeft(120));
+            extra.removeFromLeft(8);
+        }
+        if (_chooseButton.isVisible()) {
+            _chooseButton.setBounds(extra.removeFromLeft(140));
+        }
+        area.removeFromTop(8);
+    }
     _status.setBounds(area);
 }
 
 void AmpCapturePanel::refreshButtons() {
     const auto standalone = _processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    _reampPath.setText(_reampFile.existsAsFile() ? _reampFile.getFullPathName() : "Choose NAM's input.wav",
-                       juce::dontSendNotification);
-    _chooseButton.setEnabled(!_busy);
     _roundTripButton.setEnabled(standalone && !_busy);
     _captureButton.setEnabled(standalone && !_busy);
     _stopButton.setEnabled(_busy && _mode != Mode::None && _processor.isAmpCaptureRunning());
-}
-
-void AmpCapturePanel::chooseReamp() {
-    _chooser = std::make_unique<juce::FileChooser>("Choose NAM's input.wav", _reampFile, "*.wav");
-    _chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this](const juce::FileChooser& chooser) {
-                              const auto file = chooser.getResult();
-                              if (file.existsAsFile()) {
-                                  _reampFile = file;
-                              }
-                              refreshButtons();
-                          });
+    const auto canResend = !_busy && _lastFolder.getChildFile("input.wav").existsAsFile() &&
+                           _lastFolder.getChildFile("output.wav").existsAsFile();
+    if (_resendButton.isVisible() != canResend) {
+        _resendButton.setVisible(canResend);
+        resized();
+    } else {
+        _resendButton.setEnabled(canResend);
+    }
 }
 
 void AmpCapturePanel::cloneAmp() {
@@ -345,12 +455,14 @@ void AmpCapturePanel::cloneAmp() {
         return;
     }
     if (_nameEditor.getText().trim().isEmpty()) {
-        setStatus("Name the " + _device + " before capturing it.");
+        setStatus(_target == Target::Pedal ? tr("Name the pedal before capturing it.") : tr("Name the amp before capturing it."));
         return;
     }
+    _slipRetried = false;
+    _hissNote = false;
     _busy = true;
     refreshButtons();
-    setStatus("Checking the sign-in...");
+    setStatus(tr("Checking the sign-in..."));
     const auto device = _device;
     juce::Component::SafePointer<AmpCapturePanel> safeThis(this);
     _jobs.addJob([safeThis, device]() {
@@ -372,7 +484,7 @@ void AmpCapturePanel::cloneAmp() {
             safeThis->_roundTrips = 0;
             safeThis->_lastRoundTrip.reset();
             safeThis->_cloudTitle = safeThis->_nameEditor.getText().trim();
-            safeThis->setStatus("Checking the round trip...");
+            safeThis->setStatus(tr("Checking the round trip..."));
             safeThis->start(Mode::RoundTrip);
         });
     });
@@ -383,7 +495,28 @@ void AmpCapturePanel::start(Mode mode) {
         return;
     }
     if (mode == Mode::Full && _nameEditor.getText().trim().isEmpty()) {
-        setStatus("Name the " + _device + " before capturing it.");
+        setStatus(_target == Target::Pedal ? tr("Name the pedal before capturing it.") : tr("Name the amp before capturing it."));
+        return;
+    }
+
+    if (!_signalOverride) {
+        _reampFile = defaultReampFile();
+        const auto problem = bundledSignalProblem(_reampFile);
+        if (problem.isNotEmpty()) {
+            if (!_chooseButton.isVisible()) {
+                _chooseButton.setVisible(true);
+                resized();
+            }
+            setStatus(problem);
+            return;
+        }
+        if (_chooseButton.isVisible()) {
+            _chooseButton.setVisible(false);
+            resized();
+        }
+    }
+    if (!_reampFile.existsAsFile()) {
+        setStatus(tr("The capture signal is missing from this installation."));
         return;
     }
 
@@ -396,7 +529,7 @@ void AmpCapturePanel::start(Mode mode) {
     if (mode == Mode::RoundTrip) {
         send.resize(AmpCapture::kRoundTripFrames);
     } else if (send.size() != static_cast<std::size_t>(AmpCapture::kStandardFrames)) {
-        setStatus("Capture needs NAM's standard input.wav (3:10 at 48 kHz).");
+        setStatus(tr("The capture signal shipped with Spectra is not the right length."));
         return;
     }
     if (!_processor.beginAmpCapture(std::move(send), &error)) {
@@ -407,7 +540,8 @@ void AmpCapturePanel::start(Mode mode) {
     _mode = mode;
     _busy = true;
     _stopRequested = false;
-    setStatus("Playing the reamp signal...");
+    _xrunsAtStart = StandaloneAudio::xRunCount();
+    setStatus(tr("Playing the reamp signal..."));
     refreshButtons();
     startTimerHz(10);
 }
@@ -422,7 +556,7 @@ void AmpCapturePanel::timerCallback() {
     }
     if (_processor.releaseStoppedAmpCapture()) {
         stopTimer();
-        setStatus(_stopRequested ? "Capture stopped." : "Capture stopped: the audio device restarted.");
+        setStatus(_stopRequested ? tr("Capture stopped.") : tr("Capture stopped: the audio device restarted."));
         _busy = false;
         _mode = Mode::None;
         refreshButtons();
@@ -438,21 +572,34 @@ void AmpCapturePanel::timerCallback() {
     const auto totalSeconds = (_mode == Mode::Full ? AmpCapture::kStandardFrames : AmpCapture::kRoundTripFrames) /
                               AmpCapture::kSampleRate;
     const auto left = static_cast<int>(totalSeconds * (1.0 - progress));
-    setStatus((_mode == Mode::Full ? "Capturing the " + _device + ": " : "Testing the round trip: ") +
-              juce::String(juce::roundToInt(progress * 100.0f)) + "% (" + juce::String(left / 60) + ":" +
-              juce::String(left % 60).paddedLeft('0', 2) + " left). Keep the room quiet.");
+    const std::initializer_list<juce::String> values{juce::String(juce::roundToInt(progress * 100.0f)),
+                                                     juce::String(left / 60) + ":" +
+                                                         juce::String(left % 60).paddedLeft('0', 2)};
+    if (_mode != Mode::Full) {
+        setStatus(tr("Testing the round trip: {0}% ({1} left). Keep the room quiet.", values));
+    } else {
+        setStatus(_target == Target::Pedal ? tr("Capturing the pedal: {0}% ({1} left). Keep the room quiet.", values)
+                                           : tr("Capturing the amp: {0}% ({1} left). Keep the room quiet.", values));
+    }
     refreshButtons();
 }
 
 void AmpCapturePanel::finish() {
+    const auto xruns = StandaloneAudio::xRunCount();
+    const auto dropped = _xrunsAtStart >= 0 && xruns > _xrunsAtStart;
     auto sent = std::make_shared<std::vector<float>>();
     auto recorded = std::make_shared<std::vector<float>>();
     if (!_processor.takeAmpCapture(*sent, *recorded)) {
-        showResult("The capture did not finish.");
+        showResult(tr("The capture did not finish."));
+        return;
+    }
+    if (dropped) {
+        _auto = false;
+        showResult(tr("The audio device dropped samples during the capture. Capture again."));
         return;
     }
 
-    setStatus("Analysing the return...");
+    setStatus(tr("Analysing the return..."));
     const auto mode = _mode;
     const auto previous = _lastRoundTrip;
     const auto reampFile = _reampFile;
@@ -473,7 +620,7 @@ void AmpCapturePanel::finish() {
         if (mode == Mode::Full && analysis.detected && !automatic) {
             const auto error = writeCapture(folder, reampFile, *recorded, analysis);
             text << "\n"
-                 << (error.isEmpty() ? "Saved input.wav and output.wav in " + folder.getFullPathName() : error);
+                 << (error.isEmpty() ? tr("Saved input.wav and output.wav in {0}", {folder.getFullPathName()}) : error);
             if (error.isEmpty()) {
                 saved = folder.getFullPathName();
             }
@@ -499,6 +646,13 @@ void AmpCapturePanel::finish() {
                                                   mode == Mode::Full,
                                                   safeThis->_device);
             if (reason.isNotEmpty()) {
+                if (mode == Mode::Full && analysis.issue == AmpCapture::TakeIssue::Latency && !safeThis->_slipRetried) {
+                    safeThis->_slipRetried = true;
+                    safeThis->_busy = false;
+                    safeThis->setStatus(tr("The start and the end of the take do not line up. Capturing once more."));
+                    safeThis->start(Mode::Full);
+                    return;
+                }
                 safeThis->_auto = false;
                 safeThis->showResult(text + "\n" + reason);
                 return;
@@ -508,11 +662,13 @@ void AmpCapturePanel::finish() {
             if (mode == Mode::RoundTrip) {
                 safeThis->_roundTrips++;
                 if (safeThis->_roundTrips < 2) {
-                    safeThis->setStatus(text + "\nLatency looks stable. Running the second test.");
+                    safeThis->setStatus(text + "\n" + tr("Latency looks stable. Running the second test."));
                     safeThis->start(Mode::RoundTrip);
                     return;
                 }
-                safeThis->setStatus(text + "\nLatency is stable. Capturing the " + safeThis->_device + ".");
+                safeThis->setStatus(text + "\n" +
+                                    (safeThis->_target == Target::Pedal ? tr("Latency is stable. Capturing the pedal.")
+                                                                        : tr("Latency is stable. Capturing the amp.")));
                 safeThis->start(Mode::Full);
                 return;
             }
@@ -522,20 +678,43 @@ void AmpCapturePanel::finish() {
     });
 }
 
+void AmpCapturePanel::trainingStarted(const juce::String& jobId, const juce::String& name) {
+    _cloudJobId = jobId;
+    _cloudTitle = name;
+    _polling = true;
+    _pollTick = 0;
+    _busy = false;
+    _mode = Mode::None;
+    refreshButtons();
+    juce::String hiss;
+    if (_hissNote) {
+        hiss = " " + tr("The leftover matches the noise floor, so this take was kept. If the clone sounds noisy, raise the return level and capture again.");
+    }
+    setStatus((_target == Target::Pedal ? tr("Training on the GPU. You can leave this page. The pedal appears in the library when it is ready.")
+                                        : tr("Training on the GPU. You can leave this page. The amp appears in the library when it is ready.")) +
+              hiss);
+    startTimerHz(1);
+}
+
 void AmpCapturePanel::uploadClone(std::shared_ptr<std::vector<float>> recorded,
                                   AmpCapture::Analysis analysis,
                                   juce::String name) {
     _auto = false;
+    _hissNote = analysis.hissWarning;
     _busy = true;
     _mode = Mode::None;
     refreshButtons();
-    setStatus("Uploading the capture...");
+    setStatus(tr("Saving the take, then uploading it..."));
 
+    auto stem = name.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ").trim();
+    const auto folder = capturesFolder().getChildFile(
+        (stem.isEmpty() ? (_target == Target::Pedal ? juce::String("Pedal") : juce::String("Amp")) : stem) + " " +
+        juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S"));
     const auto reampFile = _reampFile;
     const auto device = _device;
     const auto kind = _target == Target::Pedal ? juce::String("pedal") : juce::String("amp");
     juce::Component::SafePointer<AmpCapturePanel> safeThis(this);
-    _jobs.addJob([safeThis, recorded, analysis, name, reampFile, device, kind]() {
+    _jobs.addJob([safeThis, recorded, analysis, name, reampFile, folder, device, kind]() {
         auto fail = [safeThis](juce::String message) {
             juce::MessageManager::callAsync([safeThis, message]() {
                 if (safeThis != nullptr) {
@@ -544,83 +723,66 @@ void AmpCapturePanel::uploadClone(std::shared_ptr<std::vector<float>> recorded,
             });
         };
 
-        Marketplace::Session session;
-        Marketplace::Client client;
-        auto library = client.loadSavedSession(session);
-        if (library.status != Marketplace::Status::Success || session.accessToken.isEmpty()) {
-            fail(signInBeforeClone(device) + keepFailedTake(reampFile, *recorded, analysis, name));
+        const auto saved = writeCapture(folder, reampFile, *recorded, analysis);
+        if (saved.isNotEmpty()) {
+            fail(saved);
             return;
         }
-
-        auto job = client.createAmpJob(session.accessToken, name, kind);
-        if (job.status == Marketplace::Status::Unauthorized) {
-            library = client.loadSavedSession(session);
-            if (library.status == Marketplace::Status::Success) {
-                job = client.createAmpJob(session.accessToken, name, kind);
+        juce::MessageManager::callAsync([safeThis, folder]() {
+            if (safeThis != nullptr) {
+                safeThis->_lastFolder = folder;
+                safeThis->refreshButtons();
             }
-        }
-        if (job.status != Marketplace::Status::Success) {
-            const auto reason = job.status == Marketplace::Status::Unauthorized || job.message.contains("token")
-                                    ? signInBeforeClone(device)
-                                    : job.message;
-            fail(reason + keepFailedTake(reampFile, *recorded, analysis, name));
+        });
+
+        const auto sent = sendCaptureFolder(folder, name, kind, device);
+        if (sent.id.isEmpty()) {
+            fail(sent.error + " " + tr("The take is saved in {0}.", {folder.getFullPathName()}));
             return;
         }
 
-        const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                              .getChildFile("profiler-" + job.id + "-output.wav");
-        juce::String writeError;
-        auto aligned = AmpCapture::align(*recorded, analysis.shift, AmpCapture::kStandardFrames);
-        AmpCapture::finishTake(aligned, analysis);
-        if (!AmpCapture::writeWav(temp, aligned, &writeError)) {
-            fail(writeError);
-            return;
-        }
-        juce::MemoryBlock output;
-        juce::MemoryBlock input;
-        const auto outputOk = temp.loadFileAsData(output);
-        temp.deleteFile();
-        const auto inputOk = reampFile.loadFileAsData(input);
-        if (!outputOk || !inputOk) {
-            fail("Could not read the capture audio.");
-            return;
-        }
-        juce::String uploadFailure;
-        if (Marketplace::uploadSigned(job.inputUploadUrl, input.getData(), input.getSize(), &uploadFailure) !=
-                Marketplace::Status::Success ||
-            Marketplace::uploadSigned(job.outputUploadUrl, output.getData(), output.getSize(), &uploadFailure) !=
-                Marketplace::Status::Success) {
-            fail(uploadFailure.isNotEmpty()
-                     ? uploadFailure + " The audio was not kept on this machine."
-                     : "Could not upload the capture. The audio was not kept on this machine.");
-            return;
-        }
+        juce::MessageManager::callAsync([safeThis, jobId = sent.id, name]() {
+            if (safeThis != nullptr) {
+                safeThis->trainingStarted(jobId, name);
+            }
+        });
+    });
+}
 
-        auto train = client.startAmpTrain(session.accessToken, job.id);
-        if (train.status == Marketplace::Status::Unauthorized &&
-            client.loadSavedSession(session).status == Marketplace::Status::Success) {
-            train = client.startAmpTrain(session.accessToken, job.id);
-        }
-        if (train.status != Marketplace::Status::Success) {
-            const auto reason = train.status == Marketplace::Status::Unauthorized ? signInBeforeClone(device) : train.message;
-            fail(reason.isNotEmpty() ? reason : "Could not start training.");
-            return;
-        }
+void AmpCapturePanel::sendSavedTake() {
+    if (_busy || !_lastFolder.getChildFile("input.wav").existsAsFile() ||
+        !_lastFolder.getChildFile("output.wav").existsAsFile()) {
+        return;
+    }
 
-        juce::MessageManager::callAsync([safeThis, jobId = job.id, name, device]() {
+    auto name = _nameEditor.getText().trim();
+    if (name.isEmpty()) {
+        name = _cloudTitle;
+    }
+    if (name.isEmpty()) {
+        name = _lastFolder.getFileName();
+    }
+
+    _busy = true;
+    _mode = Mode::None;
+    refreshButtons();
+    setStatus(tr("Sending the saved take..."));
+
+    const auto folder = _lastFolder;
+    const auto device = _device;
+    const auto kind = _target == Target::Pedal ? juce::String("pedal") : juce::String("amp");
+    juce::Component::SafePointer<AmpCapturePanel> safeThis(this);
+    _jobs.addJob([safeThis, folder, name, device, kind]() {
+        const auto sent = sendCaptureFolder(folder, name, kind, device);
+        juce::MessageManager::callAsync([safeThis, sent, name, folder]() {
             if (safeThis == nullptr) {
                 return;
             }
-            safeThis->_cloudJobId = jobId;
-            safeThis->_cloudTitle = name;
-            safeThis->_polling = true;
-            safeThis->_pollTick = 0;
-            safeThis->_busy = false;
-            safeThis->_mode = Mode::None;
-            safeThis->refreshButtons();
-            safeThis->setStatus("Training on the GPU. You can leave this page. The " + device +
-                                " appears in the library when it is ready.");
-            safeThis->startTimerHz(1);
+            if (sent.id.isEmpty()) {
+                safeThis->showResult(sent.error + " " + tr("The take is still in {0}.", {folder.getFullPathName()}));
+                return;
+            }
+            safeThis->trainingStarted(sent.id, name);
         });
     });
 }
@@ -634,8 +796,9 @@ void AmpCapturePanel::pollCloud() {
     const auto title = _cloudTitle;
     const auto device = _device;
     const auto pedal = _target == Target::Pedal;
+    const auto computer = _processor.spectraDeviceId();
     juce::Component::SafePointer<AmpCapturePanel> safeThis(this);
-    _jobs.addJob([safeThis, jobId, title, device, pedal]() {
+    _jobs.addJob([safeThis, jobId, title, device, computer, pedal]() {
         Marketplace::Session session;
         Marketplace::Client client;
         juce::String state;
@@ -649,28 +812,24 @@ void AmpCapturePanel::pollCloud() {
             message = status.message;
             if (status.status == Marketplace::Status::Success && status.state == "ready" && status.fileUrl.isNotEmpty()) {
                 const auto downloaded = client.download(status.fileUrl, session.accessToken);
-                const auto keyResult = client.ampKey(session.accessToken, jobId);
+                const auto keyResult = client.ampKey(session.accessToken, jobId, computer);
                 juce::MemoryOutputStream decodedStream;
                 if (downloaded.status == Marketplace::Status::Success && keyResult.status == Marketplace::Status::Success &&
                     juce::Base64::convertFromBase64(decodedStream, keyResult.message)) {
                     const auto decoded = decodedStream.getMemoryBlock();
-                    if (decoded.getSize() == 32) {
+                    if (SpectraEngine::isProfileKey(decoded.getSize())) {
                         cipher = downloaded.body;
                         key = decoded;
                         ready = true;
-                        if (!pedal) {
-                            auto directory = spectraDirectory();
-                            directory.getChildFile(jobId + ".spectra").replaceWithData(cipher.getData(), cipher.getSize());
-                            directory.getChildFile(jobId + ".key").replaceWithData(key.getData(), key.getSize());
-                        }
                     } else {
                         state = "error";
-                        message = "The " + device + " key was invalid.";
+                        message = pedal ? tr("The pedal key was invalid.") : tr("The amp key was invalid.");
                     }
                 } else {
                     state = "error";
                     message = downloaded.message.isNotEmpty() ? downloaded.message
-                                                              : "Could not download the sealed " + device + ".";
+                                                              : (pedal ? tr("Could not download the sealed pedal.")
+                                                                       : tr("Could not download the sealed amp."));
                 }
             }
         }
@@ -683,38 +842,34 @@ void AmpCapturePanel::pollCloud() {
             if (ready) {
                 safeThis->_polling = false;
                 safeThis->stopTimer();
-                if (pedal) {
-                    juce::String error;
-                    const auto loaded = safeThis->_processor.unlockSpectraSession(session.accessToken) &&
-                                        safeThis->_processor.importEncryptedProfile(ProfileCatalog::Kind::Pedal,
-                                                                                    jobId,
-                                                                                    title,
-                                                                                    cipher,
-                                                                                    key,
-                                                                                    0,
-                                                                                    0.0f,
-                                                                                    false,
-                                                                                    &error);
-                    if (loaded) {
+                // Ampli comme pédale : le clone rejoint le catalogue local et se rouvre hors ligne.
+                juce::String error;
+                const auto kind = pedal ? ProfileCatalog::Kind::Pedal : ProfileCatalog::Kind::Amp;
+                const auto loaded = safeThis->_processor.unlockSpectraSession(session.accessToken) &&
+                                    safeThis->_processor.importEncryptedProfile(kind, jobId, title, cipher, key, 0, 0.0f,
+                                                                                false, &error);
+                if (loaded) {
+                    if (pedal) {
                         safeThis->_processor.ensurePedalInChain();
-                        safeThis->setStatus(title + " is ready and loaded.");
                     } else {
-                        safeThis->setStatus(error.isNotEmpty() ? error : title + " is in the library. Open it from the pedal block.");
+                        safeThis->_processor.setAmpCondition(AmpCondition::kOff, 0.0f);
                     }
-                } else if (safeThis->_processor.unlockSpectraSession(session.accessToken) &&
-                           safeThis->_processor.loadSpectraModel(cipher.getData(), cipher.getSize(),
-                                                                 static_cast<const uint8_t*>(key.getData()), key.getSize())) {
-                    safeThis->_processor.setAmpCondition(AmpCondition::kOff, 0.0f);
-                    safeThis->setStatus(title + " is ready and loaded.");
+                    const auto note = pedal ? safeThis->_processor.pedalFidelityNote()
+                                            : safeThis->_processor.ampFidelityNote();
+                    safeThis->setStatus(tr("{0} is ready and loaded.", {title}) +
+                                        (note.isNotEmpty() ? " " + note : juce::String()));
+                } else if (pedal) {
+                    safeThis->setStatus(error.isNotEmpty() ? error
+                                                           : tr("{0} is in the library. Open it from the pedal block.", {title}));
                 } else {
-                    safeThis->setStatus(title + " is in the library. Open it from there to play.");
+                    safeThis->setStatus(tr("{0} is in the library. Open it from there to play.", {title}));
                 }
                 return;
             }
             if (state == "failed" || state == "error") {
                 safeThis->_polling = false;
                 safeThis->stopTimer();
-                safeThis->setStatus(message.isNotEmpty() ? message : "Training failed.");
+                safeThis->setStatus(message.isNotEmpty() ? message : tr("Training failed."));
             }
         });
     });

@@ -45,6 +45,7 @@ SpectraDSP is professional guitar software. Play an amp model through a cabinet,
 - Recall a tone from the profile menu in the top bar. Profiles are `.profilerprofile` files: parameter values plus paths to external amp and IR files.
 - Sign in from **Library** and use tones from the spectradsp.com account.
 - Build a standalone application and a VST3 plugin on Windows, macOS, and Linux. macOS builds also produce an Audio Unit.
+- On Windows, the standalone can use Steinberg ASIO devices (next to WASAPI) when built with `PROFILER_ENABLE_ASIO` (on by default). ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 ### Current limitations
 
@@ -67,7 +68,7 @@ Follow the [amp and cabinet walkthrough](#play-through-an-amp-model-and-cabinet-
 
 - Git, CMake **3.24 or later**, and a **C++20** compiler. The Neural Amp Modeler Core and Eigen downloads use an archive extraction option introduced in CMake 3.24. [CMake documentation](https://cmake.org/cmake/help/v3.24/policy/CMP0135.html)
 - Internet access to GitHub and GitLab for the first configure step. CMake fetches JUCE **8.0.12**, spdlog, simdjson, RTNeural, Tracy, Neural Amp Modeler Core, and Eigen. See [dependency configuration](cmake/dependencies.cmake) for the selected versions.
-- On Windows, install Visual Studio 2022 or 2026 (or the matching Build Tools) with the **Desktop development with C++** workload and a Windows SDK. Use CMake **4.2 or later** with [Visual Studio 2026](https://cmake.org/cmake/help/v4.2/generator/Visual%20Studio%2018%202026.html). Run the build commands in Developer PowerShell.
+- On Windows, install Visual Studio 2022 or 2026 (or the matching Build Tools) with the **Desktop development with C++** workload and a Windows SDK. Use CMake **4.2 or later** with [Visual Studio 2026](https://cmake.org/cmake/help/v4.2/generator/Visual%20Studio%2018%202026.html). Run the build commands in Developer PowerShell. Windows Release builds enable ASIO by default (`-DPROFILER_ENABLE_ASIO=OFF` to disable).
 - On macOS: Xcode, or the Xcode Command Line Tools, which include Clang and the macOS SDK. No extra package such as GTK is required. Building VST3, Audio Unit, and the standalone app does not require a paid license. Notarizing a build so other people can open it without a Gatekeeper warning requires the Apple Developer Program.
 - On Linux, use a C++20-capable GCC or Clang toolchain and install the JUCE system dependencies below. Use a distribution that provides WebKitGTK 4.1.
 - For live guitar input: an audio interface and a configured audio input/output device. The VST3 build also needs a compatible plugin host. On macOS, the Audio Unit can be loaded by hosts that scan `~/Library/Audio/Plug-Ins/Components`.

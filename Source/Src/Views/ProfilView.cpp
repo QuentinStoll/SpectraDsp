@@ -1,5 +1,7 @@
 #include "Views/ProfilView.h"
 
+#include <algorithm>
+
 #include "Stylesheet.h"
 
 namespace {
@@ -20,8 +22,12 @@ std::vector<ProfileCatalog::Listing> listingsFromAccount(const std::vector<Marke
         listing.author = item.authorName;
         listing.summary = item.summary;
         listing.badge = Marketplace::badgeFor(item);
+        listing.coverUrl = item.coverUrl;
         listing.conditionProfile = Marketplace::conditionProfileIndex(item.conditionProfile);
         listing.conditionAmount = item.conditionAmount;
+        if (item.packId.isNotEmpty() && item.profileTitle.isNotEmpty()) {
+            listing.sound = {item.packId, item.packTitle, item.profileTitle, item.gainLevel, item.variant, item.settings};
+        }
         if (item.kind == "ir") {
             listing.kind = ProfileCatalog::Kind::Ir;
             listings.push_back(listing);
@@ -30,6 +36,19 @@ std::vector<ProfileCatalog::Listing> listingsFromAccount(const std::vector<Marke
         if (item.kind == "pedal") {
             listing.kind = ProfileCatalog::Kind::Pedal;
             listings.push_back(listing);
+            if (item.hasSeparateIr && !item.hasIntegratedIr) {
+                ProfileCatalog::Listing impulse = listing;
+                impulse.id = item.id + "-cab";
+                impulse.title = item.title + " IR";
+                impulse.kind = ProfileCatalog::Kind::Ir;
+                impulse.badge = "IR";
+                impulse.conditionProfile = 0;
+                impulse.conditionAmount = 0.0f;
+                impulse.sound.gain.clear();
+                impulse.sound.variant.clear();
+                impulse.sound.settings.clear();
+                listings.push_back(impulse);
+            }
             continue;
         }
 
@@ -43,6 +62,9 @@ std::vector<ProfileCatalog::Listing> listingsFromAccount(const std::vector<Marke
             impulse.badge = "IR";
             impulse.conditionProfile = 0;
             impulse.conditionAmount = 0.0f;
+            impulse.sound.gain.clear();
+            impulse.sound.variant.clear();
+            impulse.sound.settings.clear();
             listings.push_back(impulse);
         }
     }
@@ -71,6 +93,7 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
     addAndMakeVisible(_presetPanel);
     addAndMakeVisible(_marketplacePanel);
     addAndMakeVisible(_accountPanel);
+    _accountPanel.setDeviceId(_audioProcessor.spectraDeviceId());
     addChildComponent(_notificationBanner);
 
     _presetPanel.onPresetLoaded = [this](const juce::String& warning) {
@@ -84,7 +107,16 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
     };
     _accountPanel.setSavedPresetCount(_audioProcessor.getPresetManager().getCount());
 
-    _marketplacePanel.onDownloadClicked = [this](const juce::String& id) { _accountPanel.downloadById(id); };
+    _marketplacePanel.onDownloadClicked = [this](const std::vector<juce::String>& ids) {
+        if (ids.size() == 1) {
+            _accountPanel.downloadById(ids.front());
+            return;
+        }
+        _accountPanel.downloadSounds(ids, [this](bool success, const juce::String& message) {
+            showMessage(message, success);
+            refreshMarketplace();
+        });
+    };
 
     _accountPanel.onStateChanged = [this]() { refreshMarketplace(); };
     _accountPanel.onLibraryChanged = [this](const std::vector<Marketplace::LibraryItem>& items) {
@@ -98,10 +130,44 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
         }
         catalog.syncAccount(listings);
     };
+    _accountPanel.onSessionEnded = [this]() {
+        _audioProcessor.getProfileCatalog().forgetAccountKeys();
+    };
+    _accountPanel.onMissingKeys = [this]() {
+        const auto& catalog = _audioProcessor.getProfileCatalog();
+        std::vector<juce::String> ids;
+        for (const auto kind : {ProfileCatalog::Kind::Amp, ProfileCatalog::Kind::Pedal, ProfileCatalog::Kind::Ir}) {
+            for (const auto& entry : catalog.entries(kind)) {
+                juce::MemoryBlock key;
+                if (entry.cipherOnDisk && !entry.local && !entry.id.endsWith("-cab") && !catalog.copyKey(entry.id, kind, key)) {
+                    ids.push_back(entry.id);
+                }
+                key.fillWith(0);
+            }
+        }
+        return ids;
+    };
+    _accountPanel.onKeyFetched = [this](const juce::String& id, const juce::MemoryBlock& key) {
+        auto& catalog = _audioProcessor.getProfileCatalog();
+        for (const auto kind : {ProfileCatalog::Kind::Amp, ProfileCatalog::Kind::Pedal, ProfileCatalog::Kind::Ir}) {
+            const auto* entry = catalog.find(id, kind);
+            if (entry != nullptr && entry->cipherOnDisk) {
+                catalog.rememberKey(id, kind, key);
+            }
+        }
+        refreshMarketplace();
+    };
     _accountPanel.onEncryptedProfile = [this](const juce::String& accessToken, const juce::String& id, const juce::String& title,
                                               const juce::String& kind, const juce::MemoryBlock& cipher, const juce::MemoryBlock& key,
                                               int conditionProfile, float conditionAmount, juce::String* errorMessage) {
-        return storeEncryptedProfile(accessToken, id, title, kind, cipher, key, conditionProfile, conditionAmount, errorMessage);
+        return storeEncryptedProfile(accessToken, id, title, kind, cipher, key, conditionProfile, conditionAmount, true,
+                                     errorMessage);
+    };
+    _accountPanel.onStoredProfile = [this](const juce::String& accessToken, const juce::String& id, const juce::String& title,
+                                           const juce::String& kind, const juce::MemoryBlock& cipher, const juce::MemoryBlock& key,
+                                           int conditionProfile, float conditionAmount, juce::String* errorMessage) {
+        return storeEncryptedProfile(accessToken, id, title, kind, cipher, key, conditionProfile, conditionAmount, false,
+                                     errorMessage);
     };
     _audioProcessor.getProfileCatalog().addChangeListener(this);
     _accountPanel.start();
@@ -114,6 +180,11 @@ ProfilView::~ProfilView() {
 
 void ProfilView::downloadAccountProfile(const juce::String& id) {
     _accountPanel.downloadById(id);
+}
+
+void ProfilView::downloadSounds(std::vector<juce::String> ids,
+                                std::function<void(bool, const juce::String&)> done) {
+    _accountPanel.downloadSounds(std::move(ids), std::move(done));
 }
 
 void ProfilView::paint(juce::Graphics& g) {
@@ -148,12 +219,30 @@ void ProfilView::visibilityChanged() {
 
 void ProfilView::refreshMarketplace() {
     const auto& catalog = _audioProcessor.getProfileCatalog();
+    // Une carte par pack : ses sons sont choisis ensuite dans le bloc.
     std::vector<MarketplaceGridPanel::Entry> entries;
     for (const auto& item : _accountPanel.getItems()) {
         if (item.id.isEmpty()) {
             continue;
         }
-        entries.push_back({item, isDownloaded(catalog, item)});
+        const auto downloaded = isDownloaded(catalog, item);
+        const auto pack = item.packId.isNotEmpty()
+                              ? std::find_if(entries.begin(), entries.end(),
+                                             [&](const MarketplaceGridPanel::Entry& entry) {
+                                                 return entry.item.packId == item.packId;
+                                             })
+                              : entries.end();
+        if (pack != entries.end()) {
+            pack->ids.push_back(item.id);
+            pack->downloaded = pack->downloaded && downloaded;
+            continue;
+        }
+        entries.push_back({item, downloaded, {item.id}});
+    }
+    for (auto& entry : entries) {
+        if (entry.ids.size() > 1 && entry.item.packTitle.isNotEmpty()) {
+            entry.item.title = entry.item.packTitle;
+        }
     }
     _marketplacePanel.setContent(_accountPanel.getLibraryState(),
                                  std::move(entries),
@@ -176,6 +265,7 @@ bool ProfilView::storeEncryptedProfile(const juce::String& accessToken,
                                        const juce::MemoryBlock& key,
                                        int conditionProfile,
                                        float conditionAmount,
+                                       bool loadIntoChain,
                                        juce::String* errorMessage) {
     if (accessToken.isNotEmpty()) {
         _audioProcessor.unlockSpectraSession(accessToken);
@@ -185,15 +275,10 @@ bool ProfilView::storeEncryptedProfile(const juce::String& accessToken,
         _audioProcessor.getProfileCatalog().find(id, ProfileCatalog::Kind::Pedal) != nullptr) {
         catalogKind = ProfileCatalog::Kind::Pedal;
     }
-    return _audioProcessor.importEncryptedProfile(catalogKind,
-                                                  id,
-                                                  title,
-                                                  cipher,
-                                                  key,
-                                                  conditionProfile,
-                                                  conditionAmount,
-                                                  false,
-                                                  errorMessage);
+    const auto store = loadIntoChain ? &ProfilerAudioProcessor::importEncryptedProfile
+                                     : &ProfilerAudioProcessor::storeEncryptedProfile;
+    return (_audioProcessor.*store)(catalogKind, id, title, cipher, key, conditionProfile, conditionAmount, false,
+                                    errorMessage);
 }
 
 void ProfilView::changeListenerCallback(juce::ChangeBroadcaster* source) {

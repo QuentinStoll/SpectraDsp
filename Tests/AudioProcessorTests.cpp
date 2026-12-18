@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -87,6 +88,14 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         runCase("audio processor spectra neural amp", [this] {
             testSpectraNeuralAmp();
+        });
+
+        runCase("audio processor pedal clone follows the level knob", [this] {
+            testPedalCloneLevel();
+        });
+
+        runCase("audio processor chain blocks stay independent", [this] {
+            testChainBlocksStayIndependent();
         });
 
         runCase("audio processor output limiter", [this] {
@@ -437,9 +446,12 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         doubledLayout.place(SignalChain::Stage::Amp, 3);
         doubledAmp.setChainLayout(doubledLayout);
         prepareProcessor(doubledAmp, 44100.0, 256);
+        doubledAmp.setEditingChainSlot(2);
+        setParameterValue(doubledAmp, "gain", 6.0f);
+        doubledAmp.setEditingChainSlot(3);
         setParameterValue(doubledAmp, "gain", 6.0f);
         const auto twoAmpRms = processSineAndMeasureRms(doubledAmp);
-        expect(twoAmpRms > oneAmpRms * 1.5f, "Two amp blocks in series should apply the amp stage twice.");
+        expect(twoAmpRms > oneAmpRms * 1.5f, "Each amp block should apply its own gain.");
 
         ProfilerAudioProcessor reordered;
         reordered.setChainLayout(layout);
@@ -981,9 +993,10 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         amps.setChainSlotBypassed(firstAmp, true);
         const auto noAmps = renderChainRms(amps);
         amps.releaseResources();
-        expect(bothAmps > secondAmpOnly * 1.5f, "Two doubling amps should be louder than one.");
-        expect(secondAmpOnly > noAmps * 1.5f, "Bypassing the first amp should leave the second one running.");
-        expect(firstAmpOnly > noAmps * 1.5f, "Bypassing the second amp should leave the first one running.");
+        expect(secondAmpOnly > noAmps * 1.5f, "The amp that was already loaded should keep its model.");
+        expect(firstAmpOnly < secondAmpOnly * 0.75f, "A second amp block should not copy the loaded model.");
+        expect(std::abs(bothAmps - secondAmpOnly) < secondAmpOnly * 0.4f,
+               "The empty amp should not stack a second copy of the same model.");
 
         ProfilerAudioProcessor tuned;
         SignalChain::Layout tuneLayout;
@@ -1070,7 +1083,67 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         attenuated.releaseResources();
     }
 
-    double measureRealtimeRatio(const juce::File& nam, double sampleRate, int blockSize) {
+    juce::String makeWeightArray(int count, std::uint32_t seed) {
+        juce::String weights = "[";
+        std::uint32_t state = seed;
+        for (int index = 0; index < count; ++index) {
+            state = state * 1664525u + 1013904223u;
+            const float value = (static_cast<float>(state >> 8) / static_cast<float>(1u << 24)) * 0.02f - 0.01f;
+            if (index > 0) {
+                weights << ",";
+            }
+            weights << juce::String(value, 8);
+        }
+        weights << "]";
+        return weights;
+    }
+
+    juce::String makeA2Submodel(int channels, int weightCount, std::uint32_t seed) {
+        juce::String activation = "[";
+        juce::String gating = "[";
+        juce::String secondary = "[";
+        for (int index = 0; index < 23; ++index) {
+            if (index > 0) {
+                activation << ",";
+                gating << ",";
+                secondary << ",";
+            }
+            activation << R"({"type":"LeakyReLU","negative_slope":0.01})";
+            gating << R"("none")";
+            secondary << "null";
+        }
+        activation << "]";
+        gating << "]";
+        secondary << "]";
+
+        juce::String json;
+        json << R"({"version":"0.7.0","architecture":"WaveNet","config":{"layers":[{"input_size":1,"condition_size":1,"head":{"out_channels":1,"kernel_size":16,"bias":true},"channels":)"
+             << channels
+             << R"(,"kernel_sizes":[6,6,6,6,6,6,6,6,6,6,6,6,6,6,15,15,6,6,6,6,6,6,6],"dilations":[1,3,7,17,41,101,239,1,3,7,17,41,101,239,1,13,1,3,7,17,41,101,239],"activation":)"
+             << activation << R"(,"bottleneck":)" << channels
+             << R"(,"head1x1":{"active":false,"out_channels":1,"groups":1},"layer1x1":{"active":true,"groups":1},"groups_input":1,"groups_input_mixin":1,"conv_pre_film":{"active":false,"shift":true,"groups":1},"conv_post_film":{"active":false,"shift":true,"groups":1},"input_mixin_pre_film":{"active":false,"shift":true,"groups":1},"input_mixin_post_film":{"active":false,"shift":true,"groups":1},"activation_pre_film":{"active":false,"shift":true,"groups":1},"activation_post_film":{"active":false,"shift":true,"groups":1},"layer1x1_post_film":{"active":false,"shift":true,"groups":1},"head1x1_post_film":{"active":false,"shift":true,"groups":1},"gating_mode":)"
+             << gating << R"(,"secondary_activation":)" << secondary
+             << R"(,"slimmable":null}],"head":null,"head_scale":0.007143978219080087},"weights":)"
+             << makeWeightArray(weightCount, seed) << R"(,"sample_rate":48000})";
+        return json;
+    }
+
+    juce::File writeSyntheticA2Container() {
+        const auto dir = juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("nam_a2");
+        dir.createDirectory();
+        const auto file = dir.getChildFile("synthetic-a2.nam");
+        juce::String json;
+        json << R"({"version":"0.7.0","architecture":"SlimmableContainer","config":{"submodels":[{"max_value":0.5,"model":)"
+             << makeA2Submodel(3, 1871, 0xA23u) << R"(},{"max_value":1.0,"model":)"
+             << makeA2Submodel(8, 12146, 0xA28u) << R"(}]},"weights":[],"sample_rate":48000})";
+        expect(file.replaceWithText(json), "Synthetic A2 fixture should write.");
+        return file;
+    }
+
+    double measureRealtimeRatio(const juce::File& nam,
+                                double sampleRate,
+                                int blockSize,
+                                SpectraAmp::Quality quality = SpectraAmp::Quality::Full) {
         if (!nam.existsAsFile()) {
             logMessage("Missing " + nam.getFullPathName());
             return -1.0;
@@ -1078,6 +1151,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         ProfilerAudioProcessor processor;
         silenceOtherStages(processor);
+        processor.setNeuralQuality(quality);
         expect(processor.loadAmpFile(nam), "Should load " + nam.getFileName());
         prepareProcessor(processor, sampleRate, blockSize);
 
@@ -1105,22 +1179,26 @@ class AudioProcessorUnitTests : public juce::UnitTest {
     }
 
     void testNamA2Realtime() {
-        const juce::File capture(
-            "C:/Users/quent/Documents/Profiler/Captures/Test1 2026-10-22 13-25-47");
-        const auto eight = measureRealtimeRatio(capture.getChildFile("Test1-wavenet-8ch.nam"), 48000.0, 512);
-        const auto three = measureRealtimeRatio(capture.getChildFile("Test1-wavenet-3ch.nam"), 48000.0, 512);
-        const auto orange = measureRealtimeRatio(
-            juce::File("C:/Users/quent/Downloads/Orange Dual Terror (0.5.2)/ORANGE - DUAL TERROR - FAT - G1.nam"),
-            48000.0, 512);
-        if (three >= 0.0) {
-            expect(three < 0.5, "A2-Lite should stay under realtime at 48 kHz / 512, ratio " + juce::String(three, 3));
+        const auto fixture = writeSyntheticA2Container();
+        expect(fixture.existsAsFile(), "Synthetic A2 fixture should exist.");
+
+        double liteBest = 1.0e9;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            liteBest = juce::jmin(liteBest, measureRealtimeRatio(fixture, 48000.0, 512, SpectraAmp::Quality::Light));
         }
-        if (orange >= 0.0) {
-            expect(orange < 0.5, "Orange's slim network should stay under realtime, ratio " + juce::String(orange, 3));
+        expect(liteBest >= 0.0 && liteBest < 0.5,
+               "A2-Lite should stay under realtime at 48 kHz / 512, ratio " + juce::String(liteBest, 3));
+
+#if defined(PROFILER_NAM_OPTIMIZED_BUILD)
+        double fullBest = 1.0e9;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            fullBest = juce::jmin(fullBest, measureRealtimeRatio(fixture, 48000.0, 512, SpectraAmp::Quality::Full));
         }
-        if (eight >= 0.0) {
-            logMessage("A2-Full is " + juce::String(eight, 3) + "x realtime on this CPU; keep Slim on the 3-channel net.");
-        }
+        expect(fullBest >= 0.0 && fullBest < 1.0,
+               "Optimised A2-Full should stay under realtime at 48 kHz / 512, ratio " + juce::String(fullBest, 3));
+#else
+        logMessage("Skipping A2-Full realtime assert on a Debug build of spectra_nam.");
+#endif
     }
 
     void testNamCloneQuality() {
@@ -1143,8 +1221,8 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         const auto dryVsWet = AmpCapture::esr(dry.data(), wet.data(), AmpCapture::kValidationFrames);
         expect(dryVsWet > 0.2, "The capture should differ from the reamp file, ESR " + juce::String(dryVsWet, 4));
 
-        const auto ratio = measureRealtimeRatio(modelFile, AmpCapture::kSampleRate, 512);
-        expect(ratio >= 0.0 && ratio < 0.5, "The cloned 3-channel net should stay under realtime, ratio " +
+        const auto ratio = measureRealtimeRatio(modelFile, AmpCapture::kSampleRate, 512, SpectraAmp::Quality::Full);
+        expect(ratio >= 0.0 && ratio < 0.5, "The cloned network should stay under realtime, ratio " +
                                                 juce::String(ratio, 3));
 
         ProfilerAudioProcessor processor;
@@ -1438,6 +1516,113 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         withCalibration.releaseResources();
     }
 
+    void testPedalCloneLevel() {
+        constexpr double rate = 48000.0;
+        constexpr int blockSize = 256;
+        const char* unity =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})";
+
+        SignalChain::Layout layout;
+        clearMovableSlots(layout);
+        layout.place(SignalChain::Stage::Pedal, SignalChain::chainSlotForMovableIndex(0));
+
+        ProfilerAudioProcessor dry;
+        silenceOtherStages(dry);
+        dry.setChainLayout(layout);
+        prepareProcessor(dry, rate, blockSize);
+        const auto dryRms = renderSineRms(dry, rate, blockSize, 16);
+        dry.releaseResources();
+        expect(dryRms > 0.05f, "Dry path should pass the test tone.");
+
+        ProfilerAudioProcessor clone;
+        silenceOtherStages(clone);
+        clone.setChainLayout(layout);
+        expect(clone.loadPedalFromMemory(unity, std::strlen(unity)), "Unity pedal clone should load.");
+        setParameterValue(clone, "isPedalEnabled", 1.0f);
+        setParameterValue(clone, "pedalLevel", 0.0f);
+        prepareProcessor(clone, rate, blockSize);
+        const auto unityRms = renderSineRms(clone, rate, blockSize, 16);
+        expect(std::abs(unityRms - dryRms) < dryRms * 0.12f,
+               "0 dB should keep the clone level. dry " + juce::String(dryRms, 4) + " clone " + juce::String(unityRms, 4));
+
+        setParameterValue(clone, "pedalLevel", 6.0f);
+        const auto boosted = renderSineRms(clone, rate, blockSize, 16);
+        const auto sixDb = std::pow(10.0f, 6.0f / 20.0f);
+        expect(std::abs(boosted - unityRms * sixDb) < unityRms * sixDb * 0.12f,
+               "The level knob should raise the clone. unity " + juce::String(unityRms, 4) + " boosted " +
+                   juce::String(boosted, 4));
+
+        setParameterValue(clone, "pedalLevel", -24.0f);
+        expect(std::abs(getParameterValue(clone, "pedalLevel") - (-24.0f)) < 0.05f, "Pedal level should reach -24 dB.");
+        setParameterValue(clone, "pedalLevel", 24.0f);
+        expect(std::abs(getParameterValue(clone, "pedalLevel") - 24.0f) < 0.05f, "Pedal level should reach +24 dB.");
+        clone.releaseResources();
+    }
+
+    void testChainBlocksStayIndependent() {
+        constexpr double rate = 48000.0;
+        constexpr int blockSize = 256;
+        const char* unity =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})";
+        const char* half =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
+        const auto slotA = SignalChain::chainSlotForMovableIndex(0);
+        const auto slotB = SignalChain::chainSlotForMovableIndex(1);
+
+        SignalChain::Layout layout;
+        clearMovableSlots(layout);
+        layout.place(SignalChain::Stage::Pedal, slotA);
+        layout.place(SignalChain::Stage::Pedal, slotB);
+
+        ProfilerAudioProcessor dry;
+        silenceOtherStages(dry);
+        SignalChain::Layout empty;
+        clearMovableSlots(empty);
+        dry.setChainLayout(empty);
+        prepareProcessor(dry, rate, blockSize);
+        const auto dryRms = renderSineRms(dry, rate, blockSize, 16);
+        dry.releaseResources();
+        expect(dryRms > 0.05f, "Dry path should pass the test tone.");
+
+        ProfilerAudioProcessor clone;
+        silenceOtherStages(clone);
+        clone.setChainLayout(layout);
+        clone.setEditingChainSlot(slotA);
+        expect(clone.loadPedalFromMemory(unity, std::strlen(unity)), "The first pedal should load.");
+        setParameterValue(clone, "isPedalEnabled", 1.0f);
+        setParameterValue(clone, "pedalLevel", 0.0f);
+        clone.setEditingChainSlot(slotB);
+        expect(clone.loadPedalFromMemory(half, std::strlen(half)), "The second pedal should load its own model.");
+        setParameterValue(clone, "isPedalEnabled", 1.0f);
+        setParameterValue(clone, "pedalLevel", 0.0f);
+        expect(clone.isPedalLoadedAt(slotA), "The first pedal should keep its model.");
+        expect(clone.isPedalLoadedAt(slotB), "The second pedal should keep its model.");
+        expect(clone.getActivePedalProfileId().isEmpty(), "A memory load has no catalog id to copy across blocks.");
+        prepareProcessor(clone, rate, blockSize);
+        const auto stacked = renderSineRms(clone, rate, blockSize, 16);
+        clone.releaseResources();
+        expect(std::abs(stacked - dryRms * 0.5f) < dryRms * 0.18f,
+               "Unity then half should halve the dry level, not apply one model twice. dry " + juce::String(dryRms, 4) +
+                   " stacked " + juce::String(stacked, 4));
+
+        SignalChain::Layout eqs;
+        clearMovableSlots(eqs);
+        const auto eqA = SignalChain::chainSlotForMovableIndex(2);
+        const auto eqB = SignalChain::chainSlotForMovableIndex(3);
+        eqs.place(SignalChain::Stage::Eq, eqA);
+        eqs.place(SignalChain::Stage::Eq, eqB);
+        ProfilerAudioProcessor eq;
+        eq.setChainLayout(eqs);
+        eq.setEditingChainSlot(eqA);
+        setParameterValue(eq, "bass", 10.0f);
+        eq.setEditingChainSlot(eqB);
+        setParameterValue(eq, "bass", -8.0f);
+        eq.setEditingChainSlot(eqA);
+        expect(std::abs(getParameterValue(eq, "bass") - 10.0f) < 0.05f, "The first EQ should keep its own bass.");
+        eq.setEditingChainSlot(eqB);
+        expect(std::abs(getParameterValue(eq, "bass") - (-8.0f)) < 0.05f, "The second EQ should keep its own bass.");
+    }
+
     void testSpectraNeuralAmp() {
         constexpr double matchedRate = 48000.0;
         constexpr double hostRate = 44100.0;
@@ -1451,6 +1636,18 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         ProfilerAudioProcessor broken;
         expect(!loadAmpJson(broken, brokenModel), "A neural model with empty weights should be rejected.");
+        const char junk[] = "not a model";
+        expect(!broken.loadAmpFromMemory(junk, sizeof(junk) - 1), "Garbage bytes should be refused.");
+        const char* truncated = "{\"architecture\":\"WaveNet\",\"weights\":[0.1,";
+        expect(!broken.loadAmpFromMemory(truncated, std::strlen(truncated)), "A truncated model should be refused.");
+
+        const char* scored =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000,"metadata":{"spectra_esr":[{"name":"channels_8","esr":0.0049}],"training":{"validation_esr":0.02}}})";
+        ProfilerAudioProcessor noted;
+        expect(loadAmpJson(noted, scored), "A scored model should load.");
+        expect(noted.ampFidelityNote().contains("0.0049"), "The plugin should show the heavy-size ESR.");
+        expect(noted.ampFidelityNote().contains("channels_8"), "The plugin should name the measured size.");
+        expect(!noted.ampFidelityNote().contains("0.0200"), "The per-size score replaces the packed sum.");
 
         ProfilerAudioProcessor dry;
         silenceOtherStages(dry);
@@ -1463,6 +1660,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         ProfilerAudioProcessor matched;
         silenceOtherStages(matched);
         expect(loadAmpJson(matched, halfModel), "Half-gain linear model should load.");
+        expect(matched.ampFidelityNote().isEmpty(), "A model without an ESR should not keep a fidelity note.");
         prepareProcessor(matched, matchedRate, blockSize);
         expect(matched.getLatencySamples() == dryLatency,
                "A model running at the host rate should not add latency.");
@@ -1474,12 +1672,33 @@ class AudioProcessorUnitTests : public juce::UnitTest {
             R"({"version":"0.5.4","architecture":"SlimmableContainer","config":{"submodels":[{"max_value":0.5,"model":{"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.25],"sample_rate":48000}},{"max_value":1.0,"model":{"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000}}]},"weights":[],"sample_rate":48000})";
         ProfilerAudioProcessor slim;
         silenceOtherStages(slim);
+        slim.setNeuralQuality(SpectraAmp::Quality::Light);
         expect(loadAmpJson(slim, smallContainer), "A slimmable container should load.");
         prepareProcessor(slim, matchedRate, blockSize);
         const auto slimRms = renderSineRms(slim, matchedRate, blockSize, 16);
         expect(std::abs(slimRms - dryRms * 0.25f) < dryRms * 0.12f,
-               "A slimmable model should start on its smallest network, matching NAM's Slim default of 0.");
+               "Light quality should keep the smallest network.");
         slim.releaseResources();
+
+        ProfilerAudioProcessor slimFull;
+        silenceOtherStages(slimFull);
+        slimFull.setNeuralQuality(SpectraAmp::Quality::Full);
+        expect(loadAmpJson(slimFull, smallContainer), "A slimmable container should load in Full.");
+        prepareProcessor(slimFull, matchedRate, blockSize);
+        const auto slimFullRms = renderSineRms(slimFull, matchedRate, blockSize, 16);
+        expect(std::abs(slimFullRms - dryRms * 0.5f) < dryRms * 0.12f,
+               "Full quality should keep the heaviest network.");
+        slimFull.releaseResources();
+
+        ProfilerAudioProcessor slimAuto;
+        silenceOtherStages(slimAuto);
+        slimAuto.setNeuralQuality(SpectraAmp::Quality::Auto);
+        expect(loadAmpJson(slimAuto, smallContainer), "A slimmable container should load in Auto.");
+        prepareProcessor(slimAuto, matchedRate, blockSize);
+        const auto slimAutoRms = renderSineRms(slimAuto, matchedRate, blockSize, 16);
+        expect(std::abs(slimAutoRms - dryRms * 0.5f) < dryRms * 0.12f,
+               "Auto should keep the heavy Linear network when it fits the realtime budget.");
+        slimAuto.releaseResources();
 
         setParameterValue(matched, "isAmpEnabled", 0.0f);
         const auto bypassedRms = renderSineRms(matched, matchedRate, blockSize, 32);

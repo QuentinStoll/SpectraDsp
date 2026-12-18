@@ -69,8 +69,24 @@ void moveOffExclusiveMode() {
     markMigrated(settings);
     holder->saveAudioDeviceState();
 }
+
+int xRunCount() {
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    if (holder == nullptr) {
+        return -1;
+    }
+    auto* device = holder->deviceManager.getCurrentAudioDevice();
+    if (device == nullptr) {
+        return -1;
+    }
+    return device->getXRunCount();
+}
 #else
 void moveOffExclusiveMode() {}
+
+int xRunCount() {
+    return -1;
+}
 #endif
 
 }  // namespace StandaloneAudio

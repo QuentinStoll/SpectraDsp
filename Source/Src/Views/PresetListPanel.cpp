@@ -1,5 +1,6 @@
 #include "Views/PresetListPanel.h"
 
+#include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 
@@ -106,7 +107,7 @@ PresetListPanel::PresetListPanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
     setWantsKeyboardFocus(true);
 
-    _title.setText("PRESETS", juce::dontSendNotification);
+    _title.setText(tr("PRESETS"), juce::dontSendNotification);
     _title.setFont(ProfilerStyle::Fonts::moduleTitle());
     _title.setColour(juce::Label::textColourId, ProfilerStyle::Colors::caption);
     _title.setInterceptsMouseClicks(false, false);
@@ -118,7 +119,7 @@ PresetListPanel::PresetListPanel(ProfilerAudioProcessor& processor)
     _countLabel.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(_countLabel);
 
-    _helpLabel.setText("Click: load preset and return to the rig.\nRight-click: rename, save, duplicate, reset.",
+    _helpLabel.setText(tr("Click: load preset and return to the rig.\nRight-click: rename, save, duplicate, reset."),
                        juce::dontSendNotification);
     _helpLabel.setFont(ProfilerStyle::Fonts::regular(10.0f));
     _helpLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
@@ -157,7 +158,7 @@ void PresetListPanel::paint(juce::Graphics& g) {
     }
     g.setColour(ProfilerStyle::Colors::textMuted);
     g.setFont(ProfilerStyle::Fonts::regular(12.0f));
-    g.drawFittedText("No saved presets yet.\nRight-click here to save the current chain.",
+    g.drawFittedText(tr("No saved presets yet.\nRight-click here to save the current chain."),
                      _viewport.getBounds().removeFromTop(64).reduced(4),
                      juce::Justification::centredLeft,
                      3);
@@ -331,13 +332,13 @@ void PresetListPanel::moveFocus(int delta) {
 void PresetListPanel::loadPreset(const juce::String& presetId) {
     const auto index = _processor.getPresetManager().indexOfId(presetId);
     if (index < 0) {
-        report("Preset not found.", false);
+        report(tr("Preset not found."), false);
         return;
     }
 
     juce::String warning;
     if (!_processor.applyPreset(index, &warning)) {
-        report(warning.isNotEmpty() ? warning : "Could not load the preset.", false);
+        report(warning.isNotEmpty() ? warning : tr("Could not load the preset."), false);
         return;
     }
     if (onPresetLoaded) {
@@ -348,11 +349,11 @@ void PresetListPanel::loadPreset(const juce::String& presetId) {
 void PresetListPanel::showContextMenu(const juce::String& presetId, juce::Rectangle<int> screenTarget) {
     cancelRename();
     juce::PopupMenu menu;
-    menu.addItem(renameItem, "Rename");
-    menu.addItem(saveItem, "Save current preset");
-    menu.addItem(duplicateItem, "Duplicate");
+    menu.addItem(renameItem, tr("Rename"));
+    menu.addItem(saveItem, tr("Save current preset"));
+    menu.addItem(duplicateItem, tr("Duplicate"));
     menu.addSeparator();
-    menu.addItem(juce::PopupMenu::Item("Reset to empty").setID(resetItem).setColour(ProfilerStyle::Colors::accent));
+    menu.addItem(juce::PopupMenu::Item(tr("Reset to empty")).setID(resetItem).setColour(ProfilerStyle::Colors::accent));
 
     const juce::Component::SafePointer<PresetListPanel> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screenTarget),
@@ -383,7 +384,7 @@ void PresetListPanel::showContextMenu(const juce::String& presetId, juce::Rectan
 void PresetListPanel::showEmptyAreaMenu(juce::Rectangle<int> screenTarget) {
     cancelRename();
     juce::PopupMenu menu;
-    menu.addItem(newPresetItem, "Save current chain as new preset");
+    menu.addItem(newPresetItem, tr("Save current chain as new preset"));
     const juce::Component::SafePointer<PresetListPanel> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screenTarget), [safeThis](int result) {
         if (safeThis != nullptr && result == newPresetItem) {
@@ -421,12 +422,12 @@ void PresetListPanel::commitRename() {
 
     juce::String error;
     if (!presets.renamePreset(index, newName, &error)) {
-        report(error.isNotEmpty() ? error : "Could not rename the preset.", false);
+        report(error.isNotEmpty() ? error : tr("Could not rename the preset."), false);
         _renameEditor.grabKeyboardFocus();
         return;
     }
     cancelRename();
-    report("Preset renamed", true);
+    report(tr("Preset renamed"), true);
 }
 
 void PresetListPanel::cancelRename(bool refocusList) {
@@ -444,7 +445,7 @@ void PresetListPanel::saveCurrentChainInto(const juce::String& presetId) {
     const auto index = _processor.getPresetManager().indexOfId(presetId);
     const auto* preset = _processor.getPresetManager().getPreset(index);
     if (preset == nullptr) {
-        report("Preset not found.", false);
+        report(tr("Preset not found."), false);
         return;
     }
 
@@ -455,9 +456,9 @@ void PresetListPanel::saveCurrentChainInto(const juce::String& presetId) {
         juce::String error;
         const auto target = safeThis->_processor.getPresetManager().indexOfId(presetId);
         if (safeThis->_processor.overwritePresetWithCurrentChain(target, &error)) {
-            safeThis->report("Preset saved", true);
+            safeThis->report(tr("Preset saved"), true);
         } else {
-            safeThis->report(error.isNotEmpty() ? error : "Could not save the preset.", false);
+            safeThis->report(error.isNotEmpty() ? error : tr("Could not save the preset."), false);
         }
     };
 
@@ -465,9 +466,9 @@ void PresetListPanel::saveCurrentChainInto(const juce::String& presetId) {
         save();
         return;
     }
-    confirm("Save current preset",
-            "Replace \"" + preset->name + "\" with the current chain? Its saved settings will be overwritten.",
-            "Save",
+    confirm(tr("Save current preset"),
+            tr("Replace \"{0}\" with the current chain? Its saved settings will be overwritten.", {preset->name}),
+            tr("Save"),
             std::move(save));
 }
 
@@ -476,23 +477,23 @@ void PresetListPanel::duplicatePreset(const juce::String& presetId) {
     juce::String newId;
     juce::String error;
     if (!presets.duplicatePreset(presets.indexOfId(presetId), &newId, &error)) {
-        report(error.isNotEmpty() ? error : "Could not duplicate the preset.", false);
+        report(error.isNotEmpty() ? error : tr("Could not duplicate the preset."), false);
         return;
     }
     _focusedId = newId;
-    report("Preset duplicated", true);
+    report(tr("Preset duplicated"), true);
 }
 
 void PresetListPanel::resetPresetToEmpty(const juce::String& presetId) {
     const auto* preset = _processor.getPresetManager().getPreset(_processor.getPresetManager().indexOfId(presetId));
     if (preset == nullptr) {
-        report("Preset not found.", false);
+        report(tr("Preset not found."), false);
         return;
     }
 
-    confirm("Reset to empty",
-            "Reset \"" + preset->name + "\" to an empty chain? Its blocks and settings will be lost.",
-            "Reset",
+    confirm(tr("Reset to empty"),
+            tr("Reset \"{0}\" to an empty chain? Its blocks and settings will be lost.", {preset->name}),
+            tr("Reset"),
             [safeThis = juce::Component::SafePointer<PresetListPanel>(this), presetId]() {
                 if (safeThis == nullptr) {
                     return;
@@ -500,9 +501,9 @@ void PresetListPanel::resetPresetToEmpty(const juce::String& presetId) {
                 juce::String error;
                 const auto target = safeThis->_processor.getPresetManager().indexOfId(presetId);
                 if (safeThis->_processor.resetPresetToEmpty(target, &error)) {
-                    safeThis->report("Preset reset to an empty chain", true);
+                    safeThis->report(tr("Preset reset to an empty chain"), true);
                 } else {
-                    safeThis->report(error.isNotEmpty() ? error : "Could not reset the preset.", false);
+                    safeThis->report(error.isNotEmpty() ? error : tr("Could not reset the preset."), false);
                 }
             });
 }
@@ -517,9 +518,9 @@ void PresetListPanel::saveCurrentChainAsNewPreset() {
     juce::String error;
     if (_processor.saveCurrentPreset("Preset " + juce::String(number), &error)) {
         _focusedId = presets.getCurrentId();
-        report("Preset saved", true);
+        report(tr("Preset saved"), true);
     } else {
-        report(error.isNotEmpty() ? error : "Could not save the preset.", false);
+        report(error.isNotEmpty() ? error : tr("Could not save the preset."), false);
     }
 }
 
@@ -532,7 +533,7 @@ void PresetListPanel::confirm(const juce::String& title,
                                      .withTitle(title)
                                      .withMessage(message)
                                      .withButton(confirmLabel)
-                                     .withButton("Cancel")
+                                     .withButton(tr("Cancel"))
                                      .withParentComponent(getTopLevelComponent()),
                                  [safeThis = juce::Component::SafePointer<PresetListPanel>(this),
                                   onConfirmed = std::move(onConfirmed)](int result) {

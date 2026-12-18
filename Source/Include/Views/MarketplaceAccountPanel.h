@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include <functional>
+#include <set>
 
 #include "Components/CustomTextButton.h"
 #include "Components/CustomTextEditor.h"
@@ -33,9 +34,24 @@ class MarketplaceAccountPanel : public juce::Component,
                        float conditionAmount,
                        juce::String* errorMessage)>
         onEncryptedProfile;
+    // Déconnexion, volontaire ou refusée par le serveur.
+    std::function<void()> onSessionEnded;
+    // Sons déjà sur le disque dont il manque la clé, puis la clé une fois reçue.
+    std::function<std::vector<juce::String>()> onMissingKeys;
+    std::function<void(const juce::String& id, const juce::MemoryBlock& key)> onKeyFetched;
+
+    // Les clés demandées ne s'ouvriront que sur cet ordinateur.
+    void setDeviceId(const juce::String& deviceId) {
+        _deviceId = deviceId;
+    }
+    // Même contrat, sans charger le profil dans la chaîne.
+    decltype(onEncryptedProfile) onStoredProfile;
 
     void start();
     void downloadById(const juce::String& id);
+    // Télécharge plusieurs sons d'un coup. `done` reçoit un message à afficher.
+    void downloadSounds(std::vector<juce::String> ids,
+                        std::function<void(bool success, const juce::String& message)> done);
     void setSavedPresetCount(int count);
 
     LibraryState getLibraryState() const noexcept;
@@ -61,6 +77,11 @@ class MarketplaceAccountPanel : public juce::Component,
     };
 
     Marketplace::Client _client;
+    std::set<juce::String> _keysTried;
+    juce::String _deviceId;
+
+    void fetchMissingKeys();
+    void endSession();
     juce::ThreadPool _jobs{1};
     Mode _mode = Mode::Login;
     bool _busy = false;
@@ -70,6 +91,7 @@ class MarketplaceAccountPanel : public juce::Component,
     Marketplace::MfaChallenge _challenge;
     std::vector<Marketplace::LibraryItem> _items;
     juce::String _libraryMessage;
+    juce::String _trainingCredits{juce::String::fromUTF8("\xe2\x80\x94")};
 
     juce::Label _titleLabel;
     juce::Label _emailLabel;

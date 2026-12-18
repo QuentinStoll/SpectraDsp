@@ -17,6 +17,9 @@ class ProfilView : public juce::Component,
     std::function<void(const juce::String& warning)> onPresetLoaded;
 
     void downloadAccountProfile(const juce::String& id);
+    bool isBusy() const noexcept { return _accountPanel.isBusy(); }
+    void downloadSounds(std::vector<juce::String> ids,
+                        std::function<void(bool success, const juce::String& message)> done);
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -39,6 +42,7 @@ class ProfilView : public juce::Component,
                                const juce::MemoryBlock& key,
                                int conditionProfile,
                                float conditionAmount,
+                               bool loadIntoChain,
                                juce::String* errorMessage);
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
 };

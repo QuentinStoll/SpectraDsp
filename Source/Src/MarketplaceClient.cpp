@@ -2,6 +2,8 @@
 
 #include <mutex>
 
+#include "KeyVault.h"
+#include "Localisation.h"
 #include "SettingsPath.h"
 
 #if JUCE_WINDOWS
@@ -25,6 +27,8 @@ WindowsHttpResult windowsExchange(const juce::String& method,
                                   size_t size);
 #endif
 namespace {
+constexpr const char* kSessionLabel = "marketplace-session";
+
 class UrlHttpTransport : public HttpTransport {
    public:
     HttpResponse send(const juce::String& method,
@@ -125,6 +129,8 @@ Status statusFromCode(int statusCode, bool loginCall) {
             return Status::Unauthorized;
         case 403:
             return loginCall ? Status::MfaRequired : Status::Unexpected;
+        case 402:
+            return Status::InsufficientCredits;
         case 503:
             return Status::Unavailable;
         case 0:
@@ -137,17 +143,19 @@ Status statusFromCode(int statusCode, bool loginCall) {
 juce::String messageFor(Status status, bool mfaCall) {
     switch (status) {
         case Status::Unauthorized:
-            return mfaCall ? "That code was refused or has expired. Sign in again."
-                           : "Email or password was refused.";
+            return mfaCall ? tr("That code was refused or has expired. Sign in again.")
+                           : tr("Email or password was refused.");
         case Status::BadRequest:
-            return mfaCall ? "Enter the 6-digit code."
-                           : "The sign-in request is invalid.";
+            return mfaCall ? tr("Enter the 6-digit code.")
+                           : tr("The sign-in request is invalid.");
         case Status::Unavailable:
-            return "Sign-in is unavailable right now.";
+            return tr("Sign-in is unavailable right now.");
         case Status::TransportError:
-            return "Could not reach spectradsp.com.";
+            return tr("Could not reach spectradsp.com.");
+        case Status::InsufficientCredits:
+            return tr("No amp trainings left. Buy a pack at spectradsp.com/training.");
         case Status::Unexpected:
-            return "spectradsp.com returned an unexpected response.";
+            return tr("spectradsp.com returned an unexpected response.");
         case Status::Success:
         case Status::MfaRequired:
             break;
@@ -200,7 +208,7 @@ LoginResult parseLoginBody(int statusCode, const juce::MemoryBlock& body, bool m
         result.challenge.challengeId = jsonString(parsed, "challengeId");
         if (result.challenge.factorId.isEmpty() || result.challenge.challengeId.isEmpty()) {
             result.status = Status::Unexpected;
-            result.message = "spectradsp.com did not return a verification challenge.";
+            result.message = tr("spectradsp.com did not return a verification challenge.");
             result.challenge = {};
         }
         return result;
@@ -209,7 +217,7 @@ LoginResult parseLoginBody(int statusCode, const juce::MemoryBlock& body, bool m
     if (result.status == Status::Success) {
         if (!readSession(parsed, result.session)) {
             result.status = Status::Unexpected;
-            result.message = "The sign-in response did not include a session.";
+            result.message = tr("The sign-in response did not include a session.");
             result.session = {};
         }
         return result;
@@ -237,6 +245,7 @@ LibraryItem parseItem(const juce::var& item) {
     }
     libraryItem.fileUrl = jsonString(item, "fileUrl");
     libraryItem.irFileUrl = jsonString(item, "irFileUrl");
+    libraryItem.coverUrl = jsonString(item, "coverUrl");
     libraryItem.hasIntegratedIr = jsonBool(item, "hasIntegratedIr", false);
     libraryItem.hasSeparateIr = libraryItem.irFileUrl.isNotEmpty();
     libraryItem.kind = jsonString(item, "kind");
@@ -245,6 +254,21 @@ LibraryItem parseItem(const juce::var& item) {
         libraryItem.conditionProfile = conditionProfile;
     }
     libraryItem.conditionAmount = juce::jlimit(0.0f, 100.0f, jsonFloat(item, "conditionAmount", 0.0f));
+    libraryItem.packId = jsonString(item, "packId");
+    libraryItem.packTitle = jsonString(item, "packTitle");
+    libraryItem.profileTitle = jsonString(item, "profileTitle");
+    libraryItem.gainLevel = jsonString(item, "gainLevel");
+    libraryItem.variant = jsonString(item, "variant");
+    if (auto* object = item.getDynamicObject()) {
+        if (auto* settings = object->getProperty("settings").getArray()) {
+            for (const auto& setting : *settings) {
+                const auto name = jsonString(setting, "name");
+                if (name.isNotEmpty()) {
+                    libraryItem.settings.push_back({name, juce::jlimit(-5.0f, 5.0f, jsonFloat(setting, "value", 0.0f))});
+                }
+            }
+        }
+    }
     return libraryItem;
 }
 }  // namespace
@@ -269,7 +293,7 @@ LoginResult Client::submitCode(const juce::String& factorId,
     LoginResult rejected;
     if (!isSixDigitCode(code)) {
         rejected.status = Status::BadRequest;
-        rejected.message = "Enter the 6-digit code.";
+        rejected.message = tr("Enter the 6-digit code.");
         return rejected;
     }
 
@@ -282,11 +306,11 @@ LoginResult Client::submitCode(const juce::String& factorId,
     const auto response = _transport->send("POST", _apiBaseUrl + "/api/v1/plugin/mfa", json, {});
     auto result = parseLoginBody(response.statusCode, response.body, true);
     if (result.status == Status::Unauthorized) {
-        result.message = "That code was refused or has expired. Sign in again.";
+        result.message = tr("That code was refused or has expired. Sign in again.");
     } else if (result.status == Status::BadRequest) {
-        result.message = "Enter the 6-digit code.";
+        result.message = tr("Enter the 6-digit code.");
     } else if (result.status == Status::Unavailable) {
-        result.message = "Sign-in is unavailable right now.";
+        result.message = tr("Sign-in is unavailable right now.");
     }
     return result;
 }
@@ -295,7 +319,7 @@ LoginResult Client::refresh(const juce::String& refreshToken) const {
     LoginResult rejected;
     if (refreshToken.isEmpty()) {
         rejected.status = Status::Unauthorized;
-        rejected.message = "Your session has expired. Sign in again.";
+        rejected.message = tr("Your session has expired. Sign in again.");
         return rejected;
     }
 
@@ -309,7 +333,7 @@ LoginResult Client::refresh(const juce::String& refreshToken) const {
         result.challenge = {};
         if (result.status == Status::Unauthorized || result.status == Status::MfaRequired) {
             result.status = Status::Unauthorized;
-            result.message = "Your session has expired. Sign in again.";
+            result.message = tr("Your session has expired. Sign in again.");
         }
     }
     return result;
@@ -319,7 +343,7 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     LibraryResult result;
     if (accessToken.isEmpty()) {
         result.status = Status::Unauthorized;
-        result.message = "Sign in to load your marketplace library.";
+        result.message = tr("Sign in to load your marketplace library.");
         return result;
     }
 
@@ -327,14 +351,14 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     result.status = statusFromCode(response.statusCode, false);
 
     if (result.status == Status::Unauthorized) {
-        result.message = "Your session has expired. Sign in again.";
+        result.message = tr("Your session has expired. Sign in again.");
         return result;
     }
 
     if (result.status != Status::Success) {
         result.message = result.status == Status::TransportError
-                             ? "Could not reach spectradsp.com."
-                             : "Could not load your marketplace library.";
+                             ? tr("Could not reach spectradsp.com.")
+                             : tr("Could not load your marketplace library.");
         return result;
     }
 
@@ -342,7 +366,7 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     auto* object = parsed.getDynamicObject();
     if (object == nullptr) {
         result.status = Status::Unexpected;
-        result.message = "The library response was invalid.";
+        result.message = tr("The library response was invalid.");
         return result;
     }
 
@@ -356,7 +380,7 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     }
 
     result.status = Status::Unexpected;
-    result.message = "The library response was invalid.";
+    result.message = tr("The library response was invalid.");
     return result;
 }
 
@@ -373,14 +397,14 @@ LibraryResult Client::loadLibrary(Session& session) const {
     if (refreshed.status != Status::Success) {
         result.status = Status::Unauthorized;
         result.items.clear();
-        result.message = "Your session has expired. Sign in again.";
+        result.message = tr("Your session has expired. Sign in again.");
         return result;
     }
 
     session = refreshed.session;
     result = fetchLibrary(session.accessToken);
     if (result.status == Status::Unauthorized) {
-        result.message = "Your session has expired. Sign in again.";
+        result.message = tr("Your session has expired. Sign in again.");
     }
     return result;
 }
@@ -406,7 +430,7 @@ DownloadResult Client::download(const juce::String& fileUrl, const juce::String&
     const auto absoluteUrl = resolveUrl(fileUrl);
     if (absoluteUrl.isEmpty()) {
         result.status = Status::BadRequest;
-        result.message = "This pack has no file to download.";
+        result.message = tr("This pack has no file to download.");
         return result;
     }
 
@@ -419,11 +443,11 @@ DownloadResult Client::download(const juce::String& fileUrl, const juce::String&
     }
 
     if (result.status == Status::Unauthorized) {
-        result.message = "Your session has expired. Sign in again.";
+        result.message = tr("Your session has expired. Sign in again.");
     } else if (result.status == Status::TransportError) {
-        result.message = "Could not reach spectradsp.com.";
+        result.message = tr("Could not reach spectradsp.com.");
     } else {
-        result.message = "Could not download this pack.";
+        result.message = tr("Could not download this pack.");
     }
 
     return result;
@@ -437,12 +461,12 @@ CaptureResult Client::submitIrCapture(const juce::String& accessToken,
     const auto trimmedTitle = title.trim().substring(0, 80);
     if (accessToken.isEmpty()) {
         result.status = Status::Unauthorized;
-        result.message = "Sign in to clone an IR.";
+        result.message = tr("Sign in to clone an IR.");
         return result;
     }
     if (trimmedTitle.isEmpty() || sealed.getSize() < 36) {
         result.status = Status::BadRequest;
-        result.message = "Name the IR before cloning it.";
+        result.message = tr("Name the IR before cloning it.");
         return result;
     }
 
@@ -454,13 +478,13 @@ CaptureResult Client::submitIrCapture(const juce::String& accessToken,
     const auto response = _transport->send("POST", _apiBaseUrl + "/api/v1/plugin/captures/ir", json, accessToken);
     result.status = statusFromCode(response.statusCode, false);
     if (result.status == Status::Unauthorized) {
-        result.message = "Your session has expired. Sign in again.";
+        result.message = tr("Your session has expired. Sign in again.");
         return result;
     }
     if (result.status != Status::Success) {
         const auto parsed = juce::JSON::parse(bodyAsString(response.body));
         const auto error = jsonString(parsed, "error");
-        result.message = error.isNotEmpty() ? error : "Could not store the sealed IR.";
+        result.message = error.isNotEmpty() ? error : tr("Could not store the sealed IR.");
         return result;
     }
 
@@ -468,10 +492,10 @@ CaptureResult Client::submitIrCapture(const juce::String& accessToken,
     result.id = jsonString(parsed, "id");
     if (result.id.isEmpty()) {
         result.status = Status::Unexpected;
-        result.message = "The capture response was invalid.";
+        result.message = tr("The capture response was invalid.");
         return result;
     }
-    result.message = "Saved under My creations on spectradsp.com, not in purchased packs.";
+    result.message = tr("Saved under My creations on spectradsp.com, not in purchased packs.");
     return result;
 }
 
@@ -482,7 +506,7 @@ AmpJobResult jobFrom(const HttpResponse& response) {
     if (result.status != Status::Success) {
         const auto parsed = juce::JSON::parse(bodyAsString(response.body));
         const auto error = jsonString(parsed, "error");
-        result.message = error.isNotEmpty() ? error : "Could not start the amp clone.";
+        result.message = error.isNotEmpty() ? error : tr("Could not start the amp clone.");
         return result;
     }
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
@@ -491,7 +515,7 @@ AmpJobResult jobFrom(const HttpResponse& response) {
     result.outputUploadUrl = jsonString(parsed, "outputUploadUrl");
     if (result.id.isEmpty() || result.inputUploadUrl.isEmpty() || result.outputUploadUrl.isEmpty()) {
         result.status = Status::Unexpected;
-        result.message = "The amp clone response was invalid.";
+        result.message = tr("The amp clone response was invalid.");
     }
     return result;
 }
@@ -500,14 +524,18 @@ AmpTrainResult trainFrom(const HttpResponse& response) {
     AmpTrainResult result;
     result.status = statusFromCode(response.statusCode, false);
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    if (result.status == Status::InsufficientCredits) {
+        result.message = messageFor(Status::InsufficientCredits, false);
+        return result;
+    }
     if (result.status != Status::Success) {
         const auto error = jsonString(parsed, "error");
-        result.message = error.isNotEmpty() ? error : "Could not start training.";
+        result.message = error.isNotEmpty() ? error : tr("Could not start training.");
         return result;
     }
     if (jsonString(parsed, "status") != "training") {
         result.status = Status::Unexpected;
-        result.message = "The training response was invalid.";
+        result.message = tr("The training response was invalid.");
     }
     return result;
 }
@@ -518,7 +546,7 @@ AmpStatusResult statusFrom(const HttpResponse& response, bool keyCall) {
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
     if (result.status != Status::Success) {
         const auto error = jsonString(parsed, "error");
-        result.message = error.isNotEmpty() ? error : "Could not read the amp clone.";
+        result.message = error.isNotEmpty() ? error : tr("Could not read the amp clone.");
         return result;
     }
     result.state = jsonString(parsed, "status");
@@ -544,7 +572,7 @@ AmpJobResult Client::createAmpJob(const juce::String& accessToken,
     AmpJobResult result;
     if (accessToken.isEmpty()) {
         result.status = Status::Unauthorized;
-        result.message = "Sign in to clone an amp.";
+        result.message = tr("Sign in to clone an amp.");
         return result;
     }
     const auto profileKind = kind == "pedal" ? juce::String("pedal") : juce::String("amp");
@@ -559,30 +587,70 @@ AmpTrainResult Client::startAmpTrain(const juce::String& accessToken, const juce
     AmpTrainResult result;
     if (accessToken.isEmpty() || captureId.isEmpty()) {
         result.status = Status::BadRequest;
-        result.message = "The amp clone is missing.";
+        result.message = tr("The amp clone is missing.");
         return result;
     }
     return trainFrom(_transport->send("POST", _apiBaseUrl + "/api/v1/plugin/captures/amp/" + captureId, {}, accessToken));
+}
+
+TrainingCreditsResult Client::fetchTrainingCredits(const juce::String& accessToken) const {
+    TrainingCreditsResult result;
+    if (accessToken.isEmpty()) {
+        result.status = Status::Unauthorized;
+        result.message = tr("Sign in to see the amp trainings left.");
+        return result;
+    }
+
+    const auto response = _transport->send("GET", _apiBaseUrl + "/api/v1/plugin/credits", {}, accessToken);
+    result.status = statusFromCode(response.statusCode, false);
+    if (result.status != Status::Success) {
+        const auto error = jsonString(juce::JSON::parse(bodyAsString(response.body)), "error");
+        result.message = error.isNotEmpty() ? error : tr("Could not read the amp trainings left.");
+        return result;
+    }
+
+    const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    result.unlimited = jsonBool(parsed, "unlimited", false);
+    if (auto* object = parsed.getDynamicObject()) {
+        const auto balance = object->getProperty("balance");
+        if (!balance.isVoid() && (balance.isInt() || balance.isInt64() || balance.isDouble())) {
+            result.balance = juce::jmax(0, static_cast<int>(static_cast<double>(balance)));
+        }
+    }
+    return result;
 }
 
 AmpStatusResult Client::ampStatus(const juce::String& accessToken, const juce::String& captureId) const {
     if (accessToken.isEmpty() || captureId.isEmpty()) {
         AmpStatusResult result;
         result.status = Status::Unauthorized;
-        result.message = "Sign in to clone an amp.";
+        result.message = tr("Sign in to clone an amp.");
         return result;
     }
     return statusFrom(_transport->send("GET", _apiBaseUrl + "/api/v1/plugin/captures/amp/" + captureId, {}, accessToken), false);
 }
 
-AmpStatusResult Client::ampKey(const juce::String& accessToken, const juce::String& captureId) const {
+AmpStatusResult Client::ampKey(const juce::String& accessToken,
+                               const juce::String& captureId,
+                               const juce::String& deviceId) const {
     if (accessToken.isEmpty() || captureId.isEmpty()) {
         AmpStatusResult result;
         result.status = Status::Unauthorized;
-        result.message = "Sign in to play this amp.";
+        result.message = tr("Sign in to play this amp.");
         return result;
     }
-    return statusFrom(_transport->send("GET", _apiBaseUrl + "/api/v1/plugin/captures/amp/" + captureId + "/key", {}, accessToken), true);
+    if (deviceId.isEmpty()) {
+        AmpStatusResult result;
+        result.status = Status::BadRequest;
+        result.message = tr("Update the Spectra engine to play this profile.");
+        return result;
+    }
+    auto payload = std::make_unique<juce::DynamicObject>();
+    payload->setProperty("device", deviceId);
+    const auto json = juce::JSON::toString(juce::var(payload.release()), false);
+    return statusFrom(_transport->send("POST", _apiBaseUrl + "/api/v1/plugin/captures/amp/" + captureId + "/key", json,
+                                       accessToken),
+                      true);
 }
 
 void noteUploadFailure(juce::String* failure, const juce::String& message) {
@@ -627,13 +695,13 @@ WindowsHttpResult windowsExchange(const juce::String& method,
     parts.lpszExtraInfo = extra;
     parts.dwExtraInfoLength = (DWORD)std::size(extra);
     if (!InternetCrackUrlW(signedUrl.toWideCharPointer(), 0, 0, &parts)) {
-        result.failure = "The storage address was invalid.";
+        result.failure = tr("The storage address was invalid.");
         return result;
     }
 
     InternetHandle session{InternetOpenW(L"Spectra", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0)};
     if (session.handle == nullptr) {
-        result.failure = "Could not open a connection.";
+        result.failure = tr("Could not open a connection.");
         return result;
     }
 
@@ -646,7 +714,7 @@ WindowsHttpResult windowsExchange(const juce::String& method,
                                                0,
                                                0)};
     if (connection.handle == nullptr) {
-        result.failure = "Could not reach the capture storage.";
+        result.failure = tr("Could not reach the capture storage.");
         return result;
     }
 
@@ -665,7 +733,7 @@ WindowsHttpResult windowsExchange(const juce::String& method,
                                             flags,
                                             0)};
     if (request.handle == nullptr) {
-        result.failure = "Could not open the storage request.";
+        result.failure = tr("Could not open the storage request.");
         return result;
     }
 
@@ -680,7 +748,7 @@ WindowsHttpResult windowsExchange(const juce::String& method,
     buffers.dwHeadersLength = headerText.isEmpty() ? 0 : (DWORD)headerText.length();
     buffers.dwBufferTotal = (DWORD)size;
     if (!HttpSendRequestExW(request.handle, &buffers, nullptr, 0, 0)) {
-        result.failure = "Could not start the storage request.";
+        result.failure = tr("Could not start the storage request.");
         return result;
     }
 
@@ -690,14 +758,14 @@ WindowsHttpResult windowsExchange(const juce::String& method,
         DWORD written = 0;
         const auto chunk = (DWORD)std::min<size_t>(64 * 1024, size - sent);
         if (!InternetWriteFile(request.handle, bytes + sent, chunk, &written) || written == 0) {
-            result.failure = "The storage transfer was interrupted.";
+            result.failure = tr("The storage transfer was interrupted.");
             HttpEndRequestW(request.handle, nullptr, 0, 0);
             return result;
         }
         sent += written;
     }
     if (!HttpEndRequestW(request.handle, nullptr, 0, 0)) {
-        result.failure = "The storage transfer did not finish.";
+        result.failure = tr("The storage transfer did not finish.");
         return result;
     }
 
@@ -721,7 +789,7 @@ WindowsHttpResult windowsExchange(const juce::String& method,
         const auto detail = juce::String::fromUTF8(static_cast<const char*>(result.body.getData()),
                                                    (int)std::min<size_t>(result.body.getSize(), 240))
                                 .trim();
-        result.failure = "Storage refused the transfer (HTTP " + juce::String(result.statusCode) + ")" +
+        result.failure = tr("Storage refused the transfer (HTTP {0})", {juce::String(result.statusCode)}) +
                          (detail.isNotEmpty() ? ": " + detail : juce::String());
     }
     return result;
@@ -730,7 +798,7 @@ WindowsHttpResult windowsExchange(const juce::String& method,
 
 Status uploadSigned(const juce::String& signedUrl, const void* data, size_t size, juce::String* failure) {
     if (signedUrl.isEmpty() || data == nullptr || size == 0) {
-        noteUploadFailure(failure, "The capture upload was not prepared.");
+        noteUploadFailure(failure, tr("The capture upload was not prepared."));
         return Status::BadRequest;
     }
 
@@ -758,11 +826,11 @@ Status uploadSigned(const juce::String& signedUrl, const void* data, size_t size
                              .withHttpRequestCmd("PUT")
                              .withStatusCode(&statusCode);
     if (requestUrl.createInputStream(options) == nullptr && statusCode == 0) {
-        noteUploadFailure(failure, "Could not reach the capture storage.");
+        noteUploadFailure(failure, tr("Could not reach the capture storage."));
         return Status::TransportError;
     }
     if (!uploadAccepted(statusCode)) {
-        noteUploadFailure(failure, "Storage refused the upload (HTTP " + juce::String(statusCode) + ").");
+        noteUploadFailure(failure, tr("Storage refused the upload (HTTP {0}).", {juce::String(statusCode)}));
         return statusFromCode(statusCode, false);
     }
     return Status::Success;
@@ -787,9 +855,12 @@ juce::String Client::resolveUrl(const juce::String& fileUrl) const {
 }
 
 bool Client::sendBearerToken(const juce::String& absoluteUrl) {
+    // Le jeton ne part que chiffré, et seulement vers le marketplace.
+    if (!absoluteUrl.startsWithIgnoreCase("https://")) {
+        return false;
+    }
     const auto host = juce::URL(absoluteUrl).getDomain();
-    return host.equalsIgnoreCase("spectradsp.com") || host.endsWithIgnoreCase(".spectradsp.com") ||
-           host.equalsIgnoreCase("profiler.audio") || host.endsWithIgnoreCase(".profiler.audio");
+    return host.equalsIgnoreCase("spectradsp.com") || host.endsWithIgnoreCase(".spectradsp.com");
 }
 
 bool saveSession(const juce::File& file, const Session& session) {
@@ -808,7 +879,23 @@ bool saveSession(const juce::File& file, const Session& session) {
         return false;
     }
 
-    return file.replaceWithText(juce::JSON::toString(juce::var(root.release()), false));
+    // Les jetons ne sont jamais écrits en clair : sans chiffrement possible, rien n'est gardé.
+    auto text = juce::JSON::toString(juce::var(root.release()), false);
+    juce::MemoryBlock secret(text.toRawUTF8(), text.getNumBytesAsUTF8());
+    juce::MemoryBlock sealed;
+    const auto protectedOk = KeyVault::seal(secret, kSessionLabel, sealed);
+    secret.fillWith(0);
+    if (!protectedOk) {
+        return false;
+    }
+    auto envelope = std::make_unique<juce::DynamicObject>();
+    envelope->setProperty("protected", sealed.toBase64Encoding());
+
+    if (!file.replaceWithText(juce::JSON::toString(juce::var(envelope.release()), false))) {
+        return false;
+    }
+    keepPrivate(file);
+    return true;
 }
 
 bool loadSession(const juce::File& file, Session& session) {
@@ -817,12 +904,27 @@ bool loadSession(const juce::File& file, Session& session) {
         return false;
     }
 
-    const auto parsed = juce::JSON::parse(file.loadFileAsString());
+    keepPrivate(file);
+    auto parsed = juce::JSON::parse(file.loadFileAsString());
+    const auto envelope = parsed.getProperty("protected", {}).toString();
+    if (envelope.isNotEmpty()) {
+        juce::MemoryBlock sealed;
+        juce::MemoryBlock secret;
+        if (!sealed.fromBase64Encoding(envelope) || !KeyVault::open(sealed, kSessionLabel, secret)) {
+            return false;
+        }
+        parsed = juce::JSON::parse(secret.toString());
+        secret.fillWith(0);
+    }
     if (!readSession(parsed, session)) {
         session = {};
         return false;
     }
 
+    // Une session écrite en clair par une ancienne version est chiffrée dès sa lecture.
+    if (envelope.isEmpty()) {
+        saveSession(file, session);
+    }
     return true;
 }
 
