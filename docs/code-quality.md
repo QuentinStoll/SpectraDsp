@@ -16,7 +16,7 @@ The [clang-format configuration](../.clang-format) uses Google style with four-s
 
 `-*` resets the default check list so the project opts into the families in the table. Platform- and framework-specific families such as `android-*`, `mpi-*` and `abseil-*` target APIs outside the build. Style suites such as `llvm-*` and `fuchsia-*` would add separate conventions alongside the project's Google style. Suites such as `cert-*`, `cppcoreguidelines-*`, and `hicpp-*` overlap with the selected rules and introduce separate standards. List the exact enabled checks with `clang-tidy-18 --config-file=.clang-tidy --list-checks`. See the [LLVM check list](https://releases.llvm.org/18.1.8/tools/clang/tools/extra/docs/clang-tidy/checks/list.html) for individual rules.
 
-clang-tidy warnings are recorded in the CI log for triage under [QA-05](https://github.com/QuentinStoll/SpectraDsp/issues/201). `WarningsAsErrors` is empty so existing warnings can be reviewed and addressed incrementally. An analyzer failure or a C++ compilation error fails the job. C++ type checking comes from the compiler during application and test builds and from Clang when parsing the same translation units for analysis.
+The Linux CI job prints diagnostic counts and uploads the complete `clang-tidy-report` artifact for triage under [QA-05](https://github.com/QuentinStoll/SpectraDsp/issues/201). Counts include repeated diagnostics from headers shared by translation units. `WarningsAsErrors` is empty so existing warnings can be reviewed and addressed incrementally. An analyzer failure or a C++ compilation error fails the job. C++ type checking comes from the compiler during application and test builds and from Clang when parsing the same translation units for analysis.
 
 ## Run locally
 

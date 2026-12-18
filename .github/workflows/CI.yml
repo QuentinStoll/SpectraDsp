@@ -401,11 +401,34 @@ jobs:
           ./install.sh build
 
       - name: Lint and analyze C++ (Linux)
+        id: clang_tidy
         if: runner.os == 'Linux'
         run: |
-          clang-tidy-18 --config-file=.clang-tidy --verify-config
-          run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -config-file .clang-tidy \
-            -p "$BUILD_DIR" -j 2 -quiet "^${PWD}/(Source|Tests)/"
+          report="$RUNNER_TEMP/clang-tidy.log"
+          status=0
+          (
+            clang-tidy-18 --config-file=.clang-tidy --verify-config &&
+            run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -config-file .clang-tidy \
+              -p "$BUILD_DIR" -j 2 -quiet "^${PWD}/(Source|Tests)/"
+          ) > "$report" 2>&1 || status=$?
+          awk '
+            /: warning: / { warnings++ }
+            /: (fatal )?error: / { errors++; if (errors <= 20) print }
+            END { printf "clang-tidy diagnostics: %d warnings, %d errors\n", warnings, errors }
+          ' "$report"
+          if [ "$status" -ne 0 ]; then
+            tail -n 50 "$report"
+          fi
+          exit "$status"
+
+      - name: Upload clang-tidy report
+        if: always() && runner.os == 'Linux' && (steps.clang_tidy.outcome == 'success' || steps.clang_tidy.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-tidy-report
+          path: ${{ runner.temp }}/clang-tidy.log
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Stage SpectraDsp into plugin bundles
         if: steps.spectra.outputs.library != ''
