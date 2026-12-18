@@ -25,31 +25,32 @@ constexpr int kClickBody = 480;
 int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
     const auto begin = blip - kLookahead;
     const auto count = kLookahead + kLookback;
-    if (begin < 0 || begin + count > static_cast<int>(recorded.size())) {
+    if (begin < 0 || static_cast<std::size_t>(begin) + count > recorded.size()) {
         return -1 - kLookahead;
     }
+    const auto* samples = recorded.data() + begin;
     float peak = 0.0f;
     for (int offset = 0; offset < count; ++offset) {
-        peak = std::max(peak, std::abs(recorded[static_cast<std::size_t>(begin + offset)]));
+        peak = std::max(peak, std::abs(samples[offset]));
     }
     if (peak < 1.0e-5f || peak < noisePeak * 3.0f) {
         return -1 - kLookahead;
     }
     const auto floor = std::max(noisePeak * 3.0f, 1.0e-5f);
     for (int offset = 0; offset < count; ++offset) {
-        if (std::abs(recorded[static_cast<std::size_t>(begin + offset)]) < floor) {
+        if (std::abs(samples[offset]) < floor) {
             continue;
         }
         const auto body = std::min(kClickBody, count - offset);
         auto peakMag = 0.0f;
         for (int index = 0; index < body; ++index) {
-            peakMag = std::max(peakMag, std::abs(recorded[static_cast<std::size_t>(begin + offset + index)]));
+            peakMag = std::max(peakMag, std::abs(samples[offset + index]));
         }
         // The first sample of the loud part. The single loudest sample of a
         // clipped click hops around from one test to the next.
         const auto mark = peakMag * 0.5f;
         for (int index = 0; index < body; ++index) {
-            if (std::abs(recorded[static_cast<std::size_t>(begin + offset + index)]) >= mark) {
+            if (std::abs(samples[offset + index]) >= mark) {
                 return offset + index - kLookahead;
             }
         }
@@ -60,18 +61,20 @@ int clickOnset(const std::vector<float>& recorded, int blip, float noisePeak) {
 
 // Loudest 1 ms chunk. Hiss peaks are tall but short; a click fills the whole chunk.
 double maxWindowEnergy(const std::vector<float>& recorded, int begin, int count, int window) {
-    if (count <= window || begin < 0 || begin + count > static_cast<int>(recorded.size())) {
+    if (window <= 0 || count <= window || begin < 0 ||
+        static_cast<std::size_t>(begin) + static_cast<std::size_t>(count) > recorded.size()) {
         return 0.0;
     }
+    const auto* samples = recorded.data() + begin;
     double energy = 0.0;
     for (int index = 0; index < window; ++index) {
-        const double sample = recorded[static_cast<std::size_t>(begin + index)];
+        const double sample = samples[index];
         energy += sample * sample;
     }
     double best = energy;
     for (int offset = 1; offset <= count - window; ++offset) {
-        const double leave = recorded[static_cast<std::size_t>(begin + offset - 1)];
-        const double enter = recorded[static_cast<std::size_t>(begin + offset + window - 1)];
+        const double leave = samples[offset - 1];
+        const double enter = samples[offset + window - 1];
         energy += enter * enter - leave * leave;
         if (energy < 0.0) {
             energy = 0.0;
@@ -87,20 +90,21 @@ int clickOnsetEnergy(const std::vector<float>& recorded, int blip, double noiseW
     constexpr int window = 48;
     const auto begin = blip - kLookahead;
     const auto count = kLookahead + kLookback;
-    if (begin < 0 || begin + count > static_cast<int>(recorded.size())) {
+    if (begin < 0 || static_cast<std::size_t>(begin) + count > recorded.size()) {
         return -1 - kLookahead;
     }
+    const auto* samples = recorded.data() + begin;
 
     double energy = 0.0;
     for (int index = 0; index < window; ++index) {
-        const double sample = recorded[static_cast<std::size_t>(begin + index)];
+        const double sample = samples[index];
         energy += sample * sample;
     }
     int best = 0;
     double bestEnergy = energy;
     for (int offset = 1; offset <= count - window; ++offset) {
-        const double leave = recorded[static_cast<std::size_t>(begin + offset - 1)];
-        const double enter = recorded[static_cast<std::size_t>(begin + offset + window - 1)];
+        const double leave = samples[offset - 1];
+        const double enter = samples[offset + window - 1];
         energy += enter * enter - leave * leave;
         if (energy < 0.0) {
             energy = 0.0;
@@ -118,7 +122,7 @@ int clickOnsetEnergy(const std::vector<float>& recorded, int blip, double noiseW
     int peak = best;
     float peakAbs = 0.0f;
     for (int index = 0; index < window; ++index) {
-        const auto sample = std::abs(recorded[static_cast<std::size_t>(begin + best + index)]);
+        const auto sample = std::abs(samples[best + index]);
         if (sample > peakAbs) {
             peakAbs = sample;
             peak = best + index;

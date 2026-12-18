@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -174,6 +176,9 @@ void SpectraAmp::prepare(double sampleRate, int maxBlockSize) {
     try {
         configure(*_owned[slot]);
     } catch (const std::exception&) {
+        for (auto& instance : _owned[slot]->instances) {
+            instance.ready = false;
+        }
         _latency.store(0, std::memory_order_relaxed);
         return;
     }
@@ -337,14 +342,20 @@ int SpectraAmp::chooseSize(SpectraNeuralModel& model, double resetRate, int mode
 }
 
 void SpectraAmp::configure(Engine& engine) const {
+    const int hostBlock = std::max(1, _maxBlock);
+    const bool resample = needsExternalResample(engine.modelRate, _hostRate, engine.arbitraryRate);
+    const double ratio = resample ? engine.modelRate / _hostRate : 1.0;
+    const double modelFrames = std::ceil(static_cast<double>(hostBlock) * ratio);
+    if (!(modelFrames <= std::numeric_limits<int>::max() - 8)) {
+        throw std::invalid_argument("Unsupported resampling block size");
+    }
     engine.hostRate = _hostRate;
-    engine.maxHostBlock = std::max(1, _maxBlock);
-    engine.resample = needsExternalResample(engine.modelRate, _hostRate, engine.arbitraryRate);
+    engine.maxHostBlock = hostBlock;
+    engine.resample = resample;
     engine.latency = 0;
 
-    const double ratio = engine.resample ? engine.modelRate / _hostRate : 1.0;
     engine.modelBlock = engine.resample
-                            ? static_cast<int>(std::ceil(static_cast<double>(engine.maxHostBlock) * ratio)) + 8
+                            ? static_cast<int>(modelFrames) + 8
                             : engine.maxHostBlock;
     engine.modelBlock = std::max(engine.modelBlock, 1);
 
