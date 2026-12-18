@@ -85,6 +85,7 @@ if(PROFILER_ENABLE_COVERAGE)
     set(PROFILER_COVERAGE_DIR "${CMAKE_BINARY_DIR}/coverage")
 
     target_compile_definitions(ProfilerTests PRIVATE
+        PROFILER_ENABLE_COVERAGE=1
         JUCE_DISABLE_ASSERTIONS=1
         JUCE_LOG_ASSERTIONS=0
     )
