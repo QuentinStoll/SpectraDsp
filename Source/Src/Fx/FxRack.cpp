@@ -187,6 +187,7 @@ struct FxRack::Impl {
     std::array<std::vector<float>, FxDsp::kVoices> live;
     std::array<std::vector<char>, FxDsp::kVoices> primed;
     std::array<bool, kStages * FxDsp::kVoices> switching{};
+    std::array<float, FxDsp::kVoices> tunerGain{1.0f, 1.0f, 1.0f, 1.0f};
     int activeInstance = 0;
     FxDsp::Harmonizer harmonizer;
     FxDsp::Octaver octaver;
@@ -558,8 +559,18 @@ void FxRack::process(SignalChain::Stage stage,
                     TunerSnapshot snapshot;
                     const float* tuneLeft = monitorLeft != nullptr ? monitorLeft + offset + done : stepL;
                     const float* tuneRight = monitorRight != nullptr ? monitorRight + offset + done : stepR;
-                    fx.tuner.process(instance, tuneLeft, tuneRight, step, {(int)fx.val("tunMode", 0.0f), true}, snapshot);
+                    const bool mute = fx.val("tunOut", 0.0f) > 0.5f;
+                    fx.tuner.process(instance, tuneLeft, tuneRight, step,
+                                     {(int)fx.val("tunMode", 0.0f), true, fx.val("tunRef", 440.0f), mute, (int)fx.val("tunPoly", 0.0f)}, snapshot);
                     fx.tunerLock.publish(snapshot);
+                    // Silent tuning on stage: fade the signal out while the tuner mutes it.
+                    float& gain = fx.tunerGain[(size_t)instance];
+                    const float target = mute ? 0.0f : 1.0f;
+                    for (int sample = 0; sample < step; ++sample) {
+                        gain += fx.bypassCoef * (target - gain);
+                        stepL[sample] *= gain;
+                        stepR[sample] *= gain;
+                    }
                     break;
                 }
                 default:

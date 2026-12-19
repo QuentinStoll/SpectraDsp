@@ -13,6 +13,7 @@ set(PROFILER_TEST_SOURCES
     SpectraEngineTests.cpp
     FxQualityTests.cpp
     FxSmoothingTests.cpp
+    FxTunerTests.cpp
     AmpConditionTests.cpp
     AudioContractTests.cpp
     LocalisationTests.cpp

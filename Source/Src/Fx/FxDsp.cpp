@@ -189,14 +189,29 @@ float dropAlign(const DelayLine& left, const DelayLine& right, float from, float
 }
 }  // namespace
 
-void PitchTracker::prepare(double newSampleRate) {
+void PitchTracker::prepare(double newSampleRate, float lowestHz, float highestHz) {
     sampleRate = juce::jmax(8000.0, newSampleRate);
-    ring.assign(8192, 0.0f);
-    difference.assign(2048, 1.0f);
-    write = 0;
-    since = 0;
-    filled = 0;
-    hop = 512;
+    decimation = juce::jmax(1, (int)std::floor(sampleRate / 48000.0 + 0.25));
+    const double rate = sampleRate / (double)decimation;
+    antiAliasCoef = std::exp(-juce::MathConstants<float>::twoPi * (float)(rate * 0.4) / (float)sampleRate);
+    maxLag = juce::jmax(16, (int)std::ceil(rate / juce::jmax(10.0f, lowestHz)));
+    minLag = juce::jmax(4, (int)std::floor(rate / juce::jmax(lowestHz * 2.0f, highestHz)));
+    window = juce::jmax(maxLag, (int)std::lround(1536.0 * rate / 48000.0));
+    hop = juce::jmax(64, (int)std::lround(512.0 * rate / 48000.0));
+    const int span = window + maxLag + 2;
+    int order = 1;
+    while ((1 << order) < span) {
+        ++order;
+    }
+    fft = std::make_unique<juce::dsp::FFT>(order);
+    const int size = 1 << order;
+    ring.assign((size_t)span, 0.0f);
+    recent.assign((size_t)span, 0.0f);
+    windowed.assign((size_t)size * 2, 0.0f);
+    spectrum.assign((size_t)size * 2, 0.0f);
+    squares.assign((size_t)span + 1, 0.0f);
+    difference.assign((size_t)maxLag + 2, 1.0f);
+    clear();
 }
 
 void PitchTracker::clear() {
@@ -204,51 +219,85 @@ void PitchTracker::clear() {
     write = 0;
     since = 0;
     filled = 0;
+    decimationPhase = 0;
+    antiAlias[0] = antiAlias[1] = 0.0f;
 }
 
 bool PitchTracker::push(float sample, float& periodSamples, float& confidence) {
-    if (ring.empty()) {
+    if (ring.empty() || fft == nullptr) {
         return false;
+    }
+    if (decimation > 1) {
+        antiAlias[0] = sample + antiAliasCoef * (antiAlias[0] - sample);
+        antiAlias[1] = antiAlias[0] + antiAliasCoef * (antiAlias[1] - antiAlias[0]);
+        if (++decimationPhase < decimation) {
+            return false;
+        }
+        decimationPhase = 0;
+        sample = antiAlias[1];
     }
     ring[(size_t)write] = sample;
     write = (write + 1) % (int)ring.size();
     filled = juce::jmin(filled + 1, (int)ring.size());
-    if (++since < hop || filled < 3200) {
+    if (++since < hop || filled < (int)ring.size()) {
         return false;
     }
     since = 0;
+    analyse(periodSamples, confidence);
+    return true;
+}
 
-    const int window = 1536;
-    const int maxLag = juce::jmin(1400, (int)(sampleRate / 45.0));
-    const int minLag = juce::jmax(8, (int)(sampleRate / 1200.0));
-    const int ringSize = (int)ring.size();
-    auto at = [&](int index) {
-        int wrapped = write - 1 - index;
-        wrapped %= ringSize;
-        if (wrapped < 0) {
-            wrapped += ringSize;
-        }
-        return ring[(size_t)wrapped];
-    };
-
+void PitchTracker::analyse(float& periodSamples, float& confidence) {
+    const int span = (int)ring.size();
+    const int size = fft->getSize();
+    // Newest sample first, as the original direct sum read it.
     float peak = 0.0f;
-    for (int index = 0; index < window; ++index) {
-        peak = juce::jmax(peak, std::abs(at(index)));
+    for (int index = 0; index < span; ++index) {
+        int wrapped = write - 1 - index;
+        if (wrapped < 0) {
+            wrapped += span;
+        }
+        recent[(size_t)index] = ring[(size_t)wrapped];
+        if (index < window) {
+            peak = juce::jmax(peak, std::abs(recent[(size_t)index]));
+        }
     }
     if (peak < 0.0005f) {
         confidence = 0.0f;
-        return true;
+        return;
     }
+
+    // c(tau) = sum over the window of x[j] * x[j + tau], by FFT correlation.
+    std::fill(windowed.begin(), windowed.end(), 0.0f);
+    std::fill(spectrum.begin(), spectrum.end(), 0.0f);
+    std::copy(recent.begin(), recent.begin() + window, windowed.begin());
+    std::copy(recent.begin(), recent.end(), spectrum.begin());
+    fft->performRealOnlyForwardTransform(windowed.data());
+    fft->performRealOnlyForwardTransform(spectrum.data());
+    for (int bin = 0; bin < size; ++bin) {
+        const float ar = windowed[(size_t)bin * 2];
+        const float ai = windowed[(size_t)bin * 2 + 1];
+        const float br = spectrum[(size_t)bin * 2];
+        const float bi = spectrum[(size_t)bin * 2 + 1];
+        spectrum[(size_t)bin * 2] = ar * br + ai * bi;
+        spectrum[(size_t)bin * 2 + 1] = ar * bi - ai * br;
+    }
+    fft->performRealOnlyInverseTransform(spectrum.data());
+
+    squares[0] = 0.0f;
+    for (int index = 0; index < span; ++index) {
+        squares[(size_t)index + 1] = squares[(size_t)index] + recent[(size_t)index] * recent[(size_t)index];
+    }
+    const float energy = squares[(size_t)window];
+    // The inverse transform's scale depends on the FFT engine; c(0) is the window energy.
+    const float scale = std::abs(spectrum[0]) > 1.0e-12f ? energy / spectrum[0] : 0.0f;
 
     float running = 0.0f;
     int best = minLag;
     float bestValue = 1.0f;
     for (int tau = 1; tau <= maxLag; ++tau) {
-        float sum = 0.0f;
-        for (int index = 0; index < window; index += 2) {
-            const float delta = at(index) - at(index + tau);
-            sum += delta * delta;
-        }
+        const float shifted = squares[(size_t)(tau + window)] - squares[(size_t)tau];
+        const float sum = juce::jmax(0.0f, energy + shifted - 2.0f * spectrum[(size_t)tau] * scale);
         running += sum;
         const float value = running > 1.0e-9f ? sum * (float)tau / running : 1.0f;
         difference[(size_t)tau] = value;
@@ -277,9 +326,8 @@ bool PitchTracker::push(float sample, float& periodSamples, float& confidence) {
         }
     }
 
-    periodSamples = juce::jmax(2.0f, refined);
+    periodSamples = juce::jmax(2.0f, refined * (float)decimation);
     confidence = juce::jlimit(0.0f, 1.0f, 1.0f - bestValue);
-    return true;
 }
 
 void Harmonizer::prepare(double newSampleRate, int) {
@@ -2080,18 +2128,44 @@ void NoiseGate::process(int voiceIndex, float* left, float* right, int numSample
     }
 }
 
+namespace {
+constexpr float kHoldSeconds = 1.5f;
+constexpr float kQuietRms = 0.0008f;
+
+float midiFor(float frequency, float reference) noexcept {
+    return 69.0f + 12.0f * std::log2(juce::jmax(1.0f, frequency) / juce::jlimit(400.0f, 480.0f, reference));
+}
+
+float median3(float a, float b, float c) noexcept {
+    return juce::jmax(juce::jmin(a, b), juce::jmin(juce::jmax(a, b), c));
+}
+
+void advanceStrobe(float& strobe, float cents) noexcept {
+    if (std::abs(cents) > 1.0f) {
+        strobe += cents * 0.00035f;
+    } else {
+        strobe *= 0.85f;
+    }
+}
+}  // namespace
+
 void Tuner::prepare(double newSampleRate, int) {
     sampleRate = juce::jmax(8000.0, newSampleRate);
-    constexpr int fftSize = 4096;
+    levelCoef = std::exp(-1.0f / (0.05f * (float)sampleRate));
+    int order = 10;
+    while ((1 << order) < (int)(sampleRate * 0.34)) {
+        ++order;
+    }
+    const int size = 1 << order;
     for (auto& voice : voices) {
-        voice.tracker.prepare(sampleRate);
-        voice.fft = std::make_unique<juce::dsp::FFT>(12);
-        voice.fftData.assign((size_t)fftSize * 2, 0.0f);
-        voice.window.assign(fftSize, 0.0f);
-        for (int index = 0; index < fftSize; ++index) {
-            voice.window[(size_t)index] = 0.5f * (1.0f - std::cos(juce::MathConstants<float>::twoPi * (float)index / (float)(fftSize - 1)));
+        voice.tracker.prepare(sampleRate, 25.0f, 1500.0f);
+        voice.fft = std::make_unique<juce::dsp::FFT>(order);
+        voice.ring.assign((size_t)size, 0.0f);
+        voice.fftData.assign((size_t)size * 2, 0.0f);
+        voice.window.assign((size_t)size, 0.0f);
+        for (int index = 0; index < size; ++index) {
+            voice.window[(size_t)index] = 0.5f * (1.0f - std::cos(juce::MathConstants<float>::twoPi * (float)index / (float)(size - 1)));
         }
-        voice.filled = 0;
     }
     reset();
 }
@@ -2099,100 +2173,207 @@ void Tuner::prepare(double newSampleRate, int) {
 void Tuner::reset() {
     for (auto& voice : voices) {
         voice.tracker.clear();
+        std::fill(voice.ring.begin(), voice.ring.end(), 0.0f);
         std::fill(voice.fftData.begin(), voice.fftData.end(), 0.0f);
+        voice.write = 0;
+        voice.sincePoly = 0;
         voice.filled = 0;
         voice.strobe = 0.0f;
+        voice.level = 0.0f;
+        voice.recentCount = 0;
+        voice.smoothMidi = -1.0f;
+        voice.samplesSinceEstimate = 0;
+        voice.quietSeconds = 0.0f;
         voice.held = {};
     }
 }
 
-void Tuner::analyseMono(Voice& voice, float period, float confidence, float rms, Fx::TunerSnapshot& snapshot) {
-    snapshot.mode = 0;
-    snapshot.count = 0;
-    snapshot.confidence = confidence;
-    if (rms < 0.0008f || confidence < 0.55f || period < 2.0f) {
-        voice.strobe *= 0.9f;
-        snapshot.strobe = voice.strobe;
-        return;
-    }
-    const float frequency = (float)sampleRate / period;
-    const float midiFloat = 69.0f + 12.0f * std::log2(frequency / 440.0f);
-    const int midi = (int)std::round(midiFloat);
-    const float cents = (midiFloat - (float)midi) * 100.0f;
-    snapshot.count = 1;
-    snapshot.midi[0] = midi;
-    snapshot.cents[0] = cents;
-    if (std::abs(cents) > 1.2f) {
-        voice.strobe += cents * 0.00035f;
+// After the string stops, the last note stays on screen, dimmed, for a moment.
+void Tuner::hold(Voice& voice, float seconds, Fx::TunerSnapshot& snapshot) {
+    voice.quietSeconds += seconds;
+    voice.strobe *= 0.9f;
+    voice.recentCount = 0;
+    if (voice.held.count > 0 && voice.quietSeconds < kHoldSeconds) {
+        voice.held.held = true;
     } else {
-        voice.strobe *= 0.85f;
+        voice.held.count = 0;
+        voice.held.held = false;
+        voice.smoothMidi = -1.0f;
     }
-    snapshot.strobe = voice.strobe;
+    voice.held.strobe = voice.strobe;
+    const int mode = snapshot.mode;
+    snapshot = voice.held;
+    snapshot.mode = mode;
 }
 
-void Tuner::analysePoly(Voice& voice, Fx::TunerSnapshot& snapshot) {
+void Tuner::analyseMono(Voice& voice, float period, float confidence, float reference, float seconds, Fx::TunerSnapshot& snapshot) {
+    snapshot.mode = 0;
+    snapshot.confidence = confidence;
+    if (std::sqrt(voice.level) < kQuietRms || confidence < 0.55f || period < 2.0f) {
+        hold(voice, seconds, snapshot);
+        return;
+    }
+    voice.quietSeconds = 0.0f;
+    const float frequency = (float)sampleRate / period;
+    float estimate = midiFor(frequency, reference);
+    // One estimate a hop; the median of three drops a single octave slip.
+    voice.recent[voice.recentCount % 3] = estimate;
+    ++voice.recentCount;
+    if (voice.recentCount >= 3) {
+        estimate = median3(voice.recent[0], voice.recent[1], voice.recent[2]);
+    }
+    if (voice.smoothMidi < 0.0f || std::abs(estimate - voice.smoothMidi) > 0.4f) {
+        voice.smoothMidi = estimate;
+    } else {
+        voice.smoothMidi += 0.3f * (estimate - voice.smoothMidi);
+    }
+    const int midi = (int)std::round(voice.smoothMidi);
+    const float cents = (voice.smoothMidi - (float)midi) * 100.0f;
+    snapshot.count = 1;
+    snapshot.held = false;
+    snapshot.midi[0] = midi;
+    snapshot.cents[0] = cents;
+    snapshot.frequency[0] = reference * std::pow(2.0f, (voice.smoothMidi - 69.0f) / 12.0f);
+    advanceStrobe(voice.strobe, cents);
+    snapshot.strobe = voice.strobe;
+    voice.held = snapshot;
+}
+
+const int* Tuner::tuningStrings(int tuning, int& count) noexcept {
+    // MIDI notes, lowest string first.
+    static const int sets[][8] = {
+        {40, 45, 50, 55, 59, 64},          // E standard
+        {39, 44, 49, 54, 58, 63},          // Eb standard
+        {38, 43, 48, 53, 57, 62},          // D standard
+        {38, 45, 50, 55, 59, 64},          // Drop D
+        {36, 43, 48, 53, 57, 62},          // Drop C
+        {36, 41, 46, 51, 55, 60},          // C standard
+        {35, 40, 45, 50, 55, 59, 64},      // 7-string B standard
+        {30, 35, 40, 45, 50, 55, 59, 64},  // 8-string F# standard
+        {28, 33, 38, 43},                  // Bass E
+        {23, 28, 33, 38, 43},              // Bass 5 B
+    };
+    static const int counts[] = {6, 6, 6, 6, 6, 6, 7, 8, 4, 5};
+    const int index = juce::jlimit(0, 9, tuning);
+    count = juce::jmin(counts[index], 6);
+    // Seven and eight strings: show the six lowest, where tuning goes wrong first.
+    return sets[index];
+}
+
+void Tuner::analysePoly(Voice& voice, float reference, int tuning, Fx::TunerSnapshot& snapshot) {
     snapshot.mode = 1;
-    snapshot.count = 0;
     if (voice.fft == nullptr) {
         return;
     }
-    std::fill(voice.fftData.begin() + 4096, voice.fftData.end(), 0.0f);
-    voice.fft->performFrequencyOnlyForwardTransform(voice.fftData.data());
-    float scores[100];
-    int notes[100];
-    int candidates = 0;
-    float maxScore = 0.0f;
-    for (int midi = 40; midi <= 88 && candidates < 100; ++midi) {
-        const float frequency = 440.0f * std::pow(2.0f, ((float)midi - 69.0f) / 12.0f);
-        auto magnitude = [&](float freq) {
-            const float bin = freq * 4096.0f / (float)sampleRate;
-            const int k = (int)std::round(bin);
-            if (k < 1 || k >= 2046) {
-                return 0.0f;
-            }
-            return voice.fftData[(size_t)k];
-        };
-        const float score = magnitude(frequency) + 0.55f * magnitude(frequency * 2.0f) + 0.3f * magnitude(frequency * 3.0f);
-        scores[candidates] = score;
-        notes[candidates] = midi;
-        maxScore = juce::jmax(maxScore, score);
-        ++candidates;
+    const int size = voice.fft->getSize();
+    const float binHz = (float)sampleRate / (float)size;
+    for (int index = 0; index < size; ++index) {
+        voice.fftData[(size_t)index] = voice.ring[(size_t)((voice.write + index) % size)] * voice.window[(size_t)index];
     }
-    if (maxScore < 1.0e-4f) {
-        voice.strobe *= 0.9f;
-        snapshot.strobe = voice.strobe;
+    std::fill(voice.fftData.begin() + size, voice.fftData.end(), 0.0f);
+    voice.fft->performFrequencyOnlyForwardTransform(voice.fftData.data());
+    const int last = size / 2 - 2;
+    float loudest = 0.0f;
+    for (int k = 2; k < last; ++k) {
+        loudest = juce::jmax(loudest, voice.fftData[(size_t)k]);
+    }
+    if (loudest < 1.0e-3f || std::sqrt(voice.level) < kQuietRms) {
+        hold(voice, (float)(size / 4) / (float)sampleRate, snapshot);
+        snapshot.mode = 1;
         return;
     }
-    for (int index = 1; index < candidates - 1 && snapshot.count < 6; ++index) {
-        if (scores[index] < maxScore * 0.18f || scores[index] < scores[index - 1] || scores[index] < scores[index + 1]) {
-            continue;
+
+    int stringCount = 0;
+    const int* strings = tuningStrings(tuning, stringCount);
+    float expected[6]{};
+    for (int string = 0; string < stringCount; ++string) {
+        expected[string] = reference * std::pow(2.0f, ((float)strings[string] - 69.0f) / 12.0f);
+    }
+    // A partial that lands within 40 cents of another string's partial is shared,
+    // so it would pull both readings; only clean partials are used.
+    auto shared = [&](int self, float hz) {
+        for (int other = 0; other < stringCount; ++other) {
+            if (other == self) {
+                continue;
+            }
+            for (int harmonic = 1; harmonic <= 8; ++harmonic) {
+                if (std::abs(1200.0f * std::log2(hz / (expected[other] * (float)harmonic))) < 40.0f) {
+                    return true;
+                }
+            }
         }
-        const int midi = notes[index];
-        const float frequency = 440.0f * std::pow(2.0f, ((float)midi - 69.0f) / 12.0f);
-        const float bin = frequency * 4096.0f / (float)sampleRate;
-        const int k = juce::jlimit(1, 2045, (int)std::round(bin));
-        const float s0 = voice.fftData[(size_t)(k - 1)];
-        const float s1 = voice.fftData[(size_t)k];
-        const float s2 = voice.fftData[(size_t)(k + 1)];
-        const float denom = s0 - 2.0f * s1 + s2;
-        float delta = 0.0f;
-        if (std::abs(denom) > 1.0e-8f) {
-            delta = 0.5f * (s0 - s2) / denom;
+        return false;
+    };
+    // Strongest bin within the search band, refined by a parabola on log magnitude.
+    auto peakNear = [&](float hz, float spanCents, float& found) {
+        const int low = juce::jmax(2, (int)std::floor(hz * std::pow(2.0f, -spanCents / 1200.0f) / binHz));
+        const int high = juce::jmin(last - 1, (int)std::ceil(hz * std::pow(2.0f, spanCents / 1200.0f) / binHz));
+        int best = -1;
+        for (int k = low; k <= high; ++k) {
+            if (voice.fftData[(size_t)k] >= voice.fftData[(size_t)k - 1] && voice.fftData[(size_t)k] >= voice.fftData[(size_t)k + 1] && (best < 0 || voice.fftData[(size_t)k] > voice.fftData[(size_t)best])) {
+                best = k;
+            }
         }
-        const float refined = ((float)k + delta) * (float)sampleRate / 4096.0f;
-        const float cents = 1200.0f * std::log2(juce::jmax(1.0f, refined) / frequency);
-        snapshot.midi[snapshot.count] = midi;
-        snapshot.cents[snapshot.count] = juce::jlimit(-50.0f, 50.0f, cents);
+        if (best < 0) {
+            return 0.0f;
+        }
+        const float a = std::log(voice.fftData[(size_t)best - 1] + 1.0e-9f);
+        const float b = std::log(voice.fftData[(size_t)best] + 1.0e-9f);
+        const float c = std::log(voice.fftData[(size_t)best + 1] + 1.0e-9f);
+        const float denom = a - 2.0f * b + c;
+        const float delta = std::abs(denom) > 1.0e-9f ? juce::jlimit(-0.5f, 0.5f, 0.5f * (a - c) / denom) : 0.0f;
+        found = ((float)best + delta) * binHz;
+        return voice.fftData[(size_t)best];
+    };
+
+    snapshot.count = 0;
+    snapshot.held = false;
+    for (int string = 0; string < stringCount; ++string) {
+        float weighted = 0.0f;
+        float weights = 0.0f;
+        float level = 0.0f;
+        // Start from the clean partial closest to 60 cents either way, then follow it up.
+        float centsGuess = 0.0f;
+        bool guessed = false;
+        for (int harmonic = 1; harmonic <= 6; ++harmonic) {
+            const float target = expected[string] * (float)harmonic * std::pow(2.0f, centsGuess / 1200.0f);
+            if (shared(string, expected[string] * (float)harmonic)) {
+                continue;
+            }
+            float found = 0.0f;
+            const float peak = peakNear(target, guessed ? 15.0f : 60.0f, found);
+            if (peak < loudest * 0.02f || found <= 0.0f) {
+                continue;
+            }
+            const float cents = 1200.0f * std::log2(found / (expected[string] * (float)harmonic));
+            if (!guessed) {
+                centsGuess = cents;
+                guessed = true;
+            }
+            const float weight = peak * (float)harmonic;
+            weighted += weight * cents;
+            weights += weight;
+            level = juce::jmax(level, peak);
+        }
+        const int slot = snapshot.count;
+        snapshot.midi[slot] = strings[string];
+        snapshot.frequency[slot] = expected[string];
+        snapshot.cents[slot] = 0.0f;
+        // No clean partial: the string is not ringing. Reported with zero frequency.
+        if (weights > 0.0f) {
+            const float cents = juce::jlimit(-50.0f, 50.0f, weighted / weights);
+            snapshot.cents[slot] = cents;
+            snapshot.frequency[slot] = expected[string] * std::pow(2.0f, cents / 1200.0f);
+        } else {
+            snapshot.frequency[slot] = 0.0f;
+        }
         ++snapshot.count;
     }
-    snapshot.confidence = juce::jlimit(0.0f, 1.0f, maxScore > 0.0f ? 0.8f : 0.0f);
-    const float cents = snapshot.count > 0 ? snapshot.cents[0] : 0.0f;
-    if (snapshot.count > 0 && std::abs(cents) > 1.2f) {
-        voice.strobe += cents * 0.00035f;
-    } else {
-        voice.strobe *= 0.85f;
-    }
+    voice.quietSeconds = 0.0f;
+    snapshot.confidence = 0.8f;
+    advanceStrobe(voice.strobe, snapshot.count > 0 && snapshot.frequency[0] > 0.0f ? snapshot.cents[0] : 0.0f);
     snapshot.strobe = voice.strobe;
+    voice.held = snapshot;
 }
 
 void Tuner::process(int voiceIndex, const float* left, const float* right, int numSamples, const TunerSettings& settings, Fx::TunerSnapshot& snapshot) {
@@ -2206,28 +2387,37 @@ void Tuner::process(int voiceIndex, const float* left, const float* right, int n
         snapshot = {};
         return;
     }
-    // A block that misses the analysis hop must keep the last note. Publishing
+    // A block that misses the analysis hop must keep the last reading. Publishing
     // a fresh empty snapshot made the tuner flicker off between estimates.
     snapshot = voice.held;
-    float sum = 0.0f;
+    if (voice.held.count == 0) {
+        snapshot.mode = settings.mode;
+    }
+    const int polySize = voice.fft != nullptr ? voice.fft->getSize() : 0;
     for (int sample = 0; sample < numSamples; ++sample) {
         const float mid = 0.5f * (left[sample] + right[sample]);
-        sum += mid * mid;
+        voice.level = mid * mid + levelCoef * (voice.level - mid * mid);
+        ++voice.samplesSinceEstimate;
         if (settings.mode == 0) {
             float period = 0.0f;
             float confidence = 0.0f;
             if (voice.tracker.push(mid, period, confidence)) {
-                analyseMono(voice, period, confidence, std::sqrt(sum / (float)(sample + 1)), snapshot);
-                voice.held = snapshot;
+                const float seconds = (float)voice.samplesSinceEstimate / (float)sampleRate;
+                voice.samplesSinceEstimate = 0;
+                analyseMono(voice, period, confidence, settings.reference, seconds, snapshot);
             }
-        } else if (voice.filled < 4096) {
-            voice.fftData[(size_t)voice.filled] = mid * voice.window[(size_t)voice.filled];
-            if (++voice.filled >= 4096) {
-                analysePoly(voice, snapshot);
-                voice.held = snapshot;
-                voice.filled = 0;
+        } else if (polySize > 0) {
+            voice.ring[(size_t)voice.write] = mid;
+            voice.write = (voice.write + 1) % polySize;
+            voice.filled = juce::jmin(voice.filled + 1, polySize);
+            if (++voice.sincePoly >= polySize / 4 && voice.filled >= polySize) {
+                voice.sincePoly = 0;
+                analysePoly(voice, settings.reference, settings.tuning, snapshot);
             }
         }
     }
+    snapshot.reference = settings.reference;
+    snapshot.levelDb = 10.0f * std::log10(juce::jmax(1.0e-12f, voice.level));
+    snapshot.muted = settings.mute;
 }
 }  // namespace FxDsp

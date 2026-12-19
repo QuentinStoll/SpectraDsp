@@ -289,20 +289,38 @@ struct FirstAllpass {
     float state = 0.0f;
 };
 
+// YIN pitch tracker. The difference function comes from one FFT correlation per
+// hop instead of a direct sum over every lag, so a tracker costs about 1 % of a core
+// rather than a quarter. Above 64 kHz the input is low-passed and decimated first.
 class PitchTracker {
    public:
-    void prepare(double sampleRate);
+    void prepare(double sampleRate, float lowestHz = 45.0f, float highestHz = 1200.0f);
     void clear();
+    // Returns true when a new estimate is ready. periodSamples is at the input rate.
     bool push(float sample, float& periodSamples, float& confidence);
 
    private:
+    void analyse(float& periodSamples, float& confidence);
+
     double sampleRate = 48000.0;
+    int decimation = 1;
+    int decimationPhase = 0;
+    float antiAlias[2]{};
+    float antiAliasCoef = 0.0f;
     std::vector<float> ring;
-    std::vector<float> difference;
     int write = 0;
     int since = 0;
     int filled = 0;
     int hop = 512;
+    int window = 1536;
+    int minLag = 40;
+    int maxLag = 1066;
+    std::unique_ptr<juce::dsp::FFT> fft;
+    std::vector<float> recent;
+    std::vector<float> windowed;
+    std::vector<float> spectrum;
+    std::vector<float> squares;
+    std::vector<float> difference;
 };
 
 struct HarmonizerSettings {
@@ -977,27 +995,47 @@ class NoiseGate {
 struct TunerSettings {
     int mode = 0;
     bool enabled = true;
+    float reference = 440.0f;
+    bool mute = false;
+    int tuning = 0;
 };
 
+// Mono: YIN from 25 Hz (low B of a five-string bass) to 1.5 kHz, median of three
+// estimates, then a glide on the same note. Poly: a strum, read against the open
+// strings of the chosen tuning; each string from its partials that no other string
+// shares, from a 0.34 s FFT updated twelve times a second.
 class Tuner {
    public:
     void prepare(double sampleRate, int maxBlock);
     void reset();
     void process(int voice, const float* left, const float* right, int numSamples, const TunerSettings& settings, Fx::TunerSnapshot& snapshot);
+    // Open strings of a poly tuning, lowest first, as MIDI notes. At most six are shown.
+    static const int* tuningStrings(int tuning, int& count) noexcept;
 
    private:
     struct Voice {
         PitchTracker tracker;
         std::unique_ptr<juce::dsp::FFT> fft;
+        std::vector<float> ring;
         std::vector<float> fftData;
         std::vector<float> window;
+        int write = 0;
+        int sincePoly = 0;
         int filled = 0;
         float strobe = 0.0f;
+        float level = 0.0f;
+        float recent[3]{};
+        int recentCount = 0;
+        float smoothMidi = -1.0f;
+        int samplesSinceEstimate = 0;
+        float quietSeconds = 0.0f;
         Fx::TunerSnapshot held{};
     };
     double sampleRate = 48000.0;
+    float levelCoef = 0.0f;
     std::array<Voice, kVoices> voices;
-    void analyseMono(Voice& voice, float period, float confidence, float rms, Fx::TunerSnapshot& snapshot);
-    void analysePoly(Voice& voice, Fx::TunerSnapshot& snapshot);
+    void analyseMono(Voice& voice, float period, float confidence, float reference, float seconds, Fx::TunerSnapshot& snapshot);
+    void analysePoly(Voice& voice, float reference, int tuning, Fx::TunerSnapshot& snapshot);
+    void hold(Voice& voice, float seconds, Fx::TunerSnapshot& snapshot);
 };
 }  // namespace FxDsp

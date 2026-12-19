@@ -248,7 +248,10 @@ constexpr ParamSpec kGate[] = {
 
 constexpr ParamSpec kTun[] = {
     on("tunOn"),
-    choice("tunMode", "Mode", "Mono|Poly", 0.0f)};
+    choice("tunMode", "Mode", "Mono|Poly", 0.0f),
+    flt("tunRef", "Reference", 430.0f, 450.0f, 0.1f, 440.0f, "Hz"),
+    choice("tunOut", "Output", "Thru|Mute", 0.0f),
+    choice("tunPoly", "Poly tuning", "E standard|Eb standard|D standard|Drop D|Drop C|C standard|7-string B|8-string F#|Bass E|Bass 5 B", 0.0f)};
 
 constexpr ModuleSpec kModules[] = {
     {SignalChain::Stage::PitchHarmonizer, "Harmonizer", "HARM",
@@ -305,7 +308,7 @@ constexpr ModuleSpec kModules[] = {
     {SignalChain::Stage::NoiseGate, "Gate", "GATE",
      "Lookahead noise gate with hold and sidechain HPF", kGate, (int)(sizeof(kGate) / sizeof(kGate[0]))},
     {SignalChain::Stage::Tuner, "Tuner", "TUNE",
-     "YIN mono tuner and harmonic-product polyphonic tuner", kTun, (int)(sizeof(kTun) / sizeof(kTun[0]))}};
+     "YIN mono tuner from 25 Hz and strummed polyphonic tuner", kTun, (int)(sizeof(kTun) / sizeof(kTun[0]))}};
 }  // namespace
 
 int moduleCount() noexcept {
