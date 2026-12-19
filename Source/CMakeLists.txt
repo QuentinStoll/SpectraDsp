@@ -29,7 +29,7 @@ juce_add_plugin(${PLUGIN_NAME}
     ICON_BIG   "${CMAKE_CURRENT_SOURCE_DIR}/Assets/png/SpectraIcon.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/png/SpectraIcon.png"
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
@@ -119,8 +119,10 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/Views/AmpCapturePanel.cpp
     Src/Views/IrCapturePanel.cpp
     Src/Views/SettingsView.cpp
+    Src/Views/StageView.cpp
     Src/ProfileManager.cpp
     Src/PresetManager.cpp
+    Src/StageControl.cpp
     Src/ProfileCatalog.cpp
     Src/KeyVault.cpp
     Src/SoundGroups.cpp

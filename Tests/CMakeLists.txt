@@ -17,6 +17,7 @@ set(PROFILER_TEST_SOURCES
     FxPedalTests.cpp
     FxEffectsTests.cpp
     FxNewEffectsTests.cpp
+    StageControlTests.cpp
     AmpConditionTests.cpp
     AudioContractTests.cpp
     LocalisationTests.cpp
@@ -36,6 +37,7 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/Fx/FxExtra.cpp
     ../Source/Src/ProfileManager.cpp
     ../Source/Src/PresetManager.cpp
+    ../Source/Src/StageControl.cpp
     ../Source/Src/ProfileCatalog.cpp
     ../Source/Src/KeyVault.cpp
     ../Source/Src/SoundGroups.cpp
@@ -62,7 +64,7 @@ target_compile_definitions(ProfilerTests PRIVATE
     JUCE_REPORT_APP_USAGE=0
     PROFILER_HEADLESS_TESTS=1
     JucePlugin_IsSynth=0
-    JucePlugin_WantsMidiInput=0
+    JucePlugin_WantsMidiInput=1
     JucePlugin_ProducesMidiOutput=0
     JucePlugin_IsMidiEffect=0
     JucePlugin_Name="Spectra"

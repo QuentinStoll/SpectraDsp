@@ -10,6 +10,7 @@ constexpr int kLogoMarkSide = 47;
 constexpr float kLogoFontHeight = 23.4f;
 constexpr int kCloneButtonWidth = 98;
 constexpr int kMuteButtonWidth = 70;
+constexpr int kLiveButtonWidth = 70;
 constexpr int kSideButtonHeight = 33;
 constexpr int kPresetBoxWidth = 425;
 }  // namespace
@@ -68,6 +69,14 @@ StudioTopBar::StudioTopBar(ProfilerAudioProcessor& processor, bool restoreLastPr
     _settingsButton.setButtonText(tr("Clone"));
     _settingsButton.setTooltip(tr("Clone and settings"));
     addAndMakeVisible(_settingsButton);
+    _liveButton.setButtonText(tr("Live"));
+    _liveButton.setTooltip(tr("Scenes, setlist and foot controller"));
+    _liveButton.onClick = [this]() {
+        if (onLiveClicked) {
+            onLiveClicked();
+        }
+    };
+    addAndMakeVisible(_liveButton);
 
     _muteButton.setClickingTogglesState(true);
     _muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(_apvts, "isMute", _muteButton);
@@ -113,10 +122,12 @@ void StudioTopBar::resized() {
     brand.removeFromLeft(8);
     _logoLabel.setBounds(brand);
 
-    auto right = area.removeFromRight(kCloneButtonWidth + kMuteButtonWidth + 8);
+    auto right = area.removeFromRight(kCloneButtonWidth + kMuteButtonWidth + kLiveButtonWidth + 16);
     _settingsButton.setBounds(right.removeFromRight(kCloneButtonWidth).withSizeKeepingCentre(kCloneButtonWidth, kSideButtonHeight));
     right.removeFromRight(8);
     _muteButton.setBounds(right.removeFromRight(kMuteButtonWidth).withSizeKeepingCentre(kMuteButtonWidth, kSideButtonHeight));
+    right.removeFromRight(8);
+    _liveButton.setBounds(right.removeFromRight(kLiveButtonWidth).withSizeKeepingCentre(kLiveButtonWidth, kSideButtonHeight));
 
     area = area.withSizeKeepingCentre(juce::jmin(kPresetBoxWidth, area.getWidth() - 40), area.getHeight());
     _presetMenu.setBounds(area);

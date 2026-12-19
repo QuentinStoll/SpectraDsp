@@ -243,7 +243,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         ProfilerAudioProcessor processor;
 
         expect(processor.getName() == "Spectra", "Processor should expose the plugin name.");
-        expect(!processor.acceptsMidi(), "Spectra should not accept MIDI.");
+        expect(processor.acceptsMidi(), "Spectra reads a MIDI foot controller.");
         expect(!processor.producesMidi(), "Spectra should not produce MIDI.");
         expect(!processor.isMidiEffect(), "Spectra should not be a MIDI effect.");
         expect(processor.getTailLengthSeconds() == 0.0, "Spectra should not declare a tail.");

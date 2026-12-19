@@ -270,6 +270,8 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
               .withInput("Input", juce::AudioChannelSet::mono(), true)
 #endif
               .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+              // The guitar as it came in, for a DI to the desk or a re-amp; off unless the host enables it.
+              .withOutput("Direct", juce::AudioChannelSet::stereo(), false)
 #endif
               ),
       _fx(_apvts),
@@ -302,6 +304,9 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     _outputParam = _apvts.getRawParameterValue("output");
     _tempoParam = _apvts.getRawParameterValue("tempo");
     _tempoHostParam = _apvts.getRawParameterValue("tempoHost");
+    _midiMap.load(midiMapFile());
+    // Scenes, setlist steps and program changes posted by the audio thread.
+    startTimerHz(100);
 
     for (int band = 0; band < EqBands::count; ++band) {
         _eqGainParams[static_cast<size_t>(band)] = _apvts.getRawParameterValue(EqBands::specs[band].gainId);
@@ -344,6 +349,7 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
 }
 
 ProfilerAudioProcessor::~ProfilerAudioProcessor() {
+    stopTimer();
     stopBranchWorker();
 }
 
@@ -395,6 +401,7 @@ void ProfilerAudioProcessor::changeProgramName(int /*index*/, const juce::String
 
 //==============================================================================
 void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
+    _dryLeft.assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0f);
     // A device restart breaks the timeline between send and return.
     stopAmpCapture();
     if (_ampCapture.state.load(std::memory_order_acquire) == static_cast<int>(AmpCaptureState::Stopping)) {
@@ -594,6 +601,13 @@ bool ProfilerAudioProcessor::isBusesLayoutSupported(
         return false;
 #endif
 
+    // The direct output is optional: off, mono or stereo.
+    if (layouts.outputBuses.size() > 1) {
+        const auto direct = layouts.outputBuses[1];
+        if (!direct.isDisabled() && direct != juce::AudioChannelSet::mono() && direct != juce::AudioChannelSet::stereo()) {
+            return false;
+        }
+    }
     return true;
 #endif
 }
@@ -605,7 +619,43 @@ bool ProfilerAudioProcessor::isBusesLayoutSupported(
     an oversampled non-linear amp stage, and an IR convolution stage.
 */
 void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
-                                          juce::MidiBuffer& /*midiMessages*/) {
+                                          juce::MidiBuffer& midiMessages) {
+    const int numSamples = buffer.getNumSamples();
+    // The foot controller first, so a switch pressed in this block acts in it.
+    _midiMap.process(midiMessages, numSamples, getSampleRate(), *this);
+    midiMessages.clear();
+
+    const bool directBus = getBusCount(false) > 1 && getBus(false, 1) != nullptr && getBus(false, 1)->isEnabled();
+    const int routing = _outputRouting.load(std::memory_order_relaxed);
+    const bool keepDry = (directBus || routing == 1) && buffer.getNumChannels() > 0 && numSamples > 0 &&
+                         (int)_dryLeft.size() >= numSamples;
+    if (keepDry) {
+        std::copy(buffer.getReadPointer(0), buffer.getReadPointer(0) + numSamples, _dryLeft.begin());
+    }
+
+    processMain(buffer);
+
+    if (!keepDry) {
+        return;
+    }
+    if (routing == 1 && getMainBusNumOutputChannels() >= 2 && buffer.getNumChannels() >= 2) {
+        // Left: the processed sound summed to mono. Right: the guitar as it came in, for a DI or a re-amp.
+        auto* left = buffer.getWritePointer(0);
+        auto* right = buffer.getWritePointer(1);
+        for (int sample = 0; sample < numSamples; ++sample) {
+            left[sample] = 0.5f * (left[sample] + right[sample]);
+            right[sample] = _dryLeft[(size_t)sample];
+        }
+    }
+    if (directBus) {
+        auto direct = getBusBuffer(buffer, false, 1);
+        for (int channel = 0; channel < direct.getNumChannels(); ++channel) {
+            direct.copyFrom(channel, 0, _dryLeft.data(), numSamples);
+        }
+    }
+}
+
+void ProfilerAudioProcessor::processMain(juce::AudioBuffer<float>& buffer) {
     ZoneScopedNC("test2", tracy::Color::Purple);
 
     juce::ScopedNoDenormals noDenormals;
@@ -804,6 +854,208 @@ void ProfilerAudioProcessor::setTempo(double bpm) {
 
 double ProfilerAudioProcessor::currentTempo() const noexcept {
     return _fx.tempo();
+}
+
+namespace {
+const juce::Identifier kScenesId{"Scenes"};
+const juce::Identifier kSceneId{"Scene"};
+const juce::Identifier kSceneIndexId{"sceneIndex"};
+const juce::Identifier kSceneSlotsId{"sceneSlotBypass"};
+const juce::Identifier kSceneRouteId{"sceneRouteBypass"};
+
+// What a scene holds: every sound setting, not the rig (tempo, input, routing, mute).
+bool sceneHolds(const juce::String& id) {
+    static const juce::StringArray excluded{"tempo", "tempoHost", "isMute", "input", "conditionProfile",
+                                            "splitMode", "splitRoute", "ampLevelMatch", "outputLimiter"};
+    return !excluded.contains(id);
+}
+}  // namespace
+
+juce::ValueTree ProfilerAudioProcessor::scenesTree() {
+    return _apvts.state.getOrCreateChildWithName(kScenesId, nullptr);
+}
+
+void ProfilerAudioProcessor::storeScene(int index) {
+    if (index < 0 || index >= kSceneCount) {
+        return;
+    }
+    auto scenes = scenesTree();
+    for (int child = scenes.getNumChildren() - 1; child >= 0; --child) {
+        if ((int)scenes.getChild(child).getProperty(kSceneIndexId, -1) == index) {
+            scenes.removeChild(child, nullptr);
+        }
+    }
+    juce::ValueTree scene(kSceneId);
+    scene.setProperty(kSceneIndexId, index, nullptr);
+    for (auto* parameter : getParameters()) {
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter)) {
+            if (sceneHolds(ranged->getParameterID())) {
+                scene.setProperty(juce::Identifier(ranged->getParameterID()), (double)ranged->getValue(), nullptr);
+            }
+        }
+    }
+    scene.setProperty(kSceneSlotsId, (int)_slotBypassMask.load(), nullptr);
+    scene.setProperty(kSceneRouteId, (int)_routeBypass.load(), nullptr);
+    scenes.appendChild(scene, nullptr);
+    _currentScene.store(index);
+    _stageBroadcaster.sendChangeMessage();
+}
+
+bool ProfilerAudioProcessor::isSceneStored(int index) const {
+    const auto scenes = _apvts.state.getChildWithName(kScenesId);
+    for (const auto& scene : scenes) {
+        if ((int)scene.getProperty(kSceneIndexId, -1) == index) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ProfilerAudioProcessor::recallScene(int index) {
+    const auto scenes = _apvts.state.getChildWithName(kScenesId);
+    juce::ValueTree scene;
+    for (const auto& child : scenes) {
+        if ((int)child.getProperty(kSceneIndexId, -1) == index) {
+            scene = child;
+        }
+    }
+    if (!scene.isValid()) {
+        return false;
+    }
+    // Only what differs moves; the effects glide to their new values.
+    for (int property = 0; property < scene.getNumProperties(); ++property) {
+        const auto name = scene.getPropertyName(property);
+        if (name == kSceneIndexId || name == kSceneSlotsId || name == kSceneRouteId) {
+            continue;
+        }
+        if (auto* parameter = _apvts.getParameter(name.toString())) {
+            const auto value = (float)(double)scene.getProperty(name);
+            if (std::abs(parameter->getValue() - value) > 1.0e-6f) {
+                parameter->beginChangeGesture();
+                parameter->setValueNotifyingHost(value);
+                parameter->endChangeGesture();
+            }
+        }
+    }
+    const auto slots = (std::uint32_t)(int)scene.getProperty(kSceneSlotsId, (int)_slotBypassMask.load());
+    for (int movable = 0; movable < SignalChain::movableSlotCount; ++movable) {
+        const bool bypassed = (slots & (1u << movable)) != 0;
+        const auto slot = SignalChain::chainSlotForMovableIndex(movable);
+        if (isChainSlotBypassed(slot) != bypassed) {
+            setChainSlotBypassed(slot, bypassed);
+        }
+    }
+    const auto route = (std::uint32_t)(int)scene.getProperty(kSceneRouteId, (int)_routeBypass.load());
+    for (int path = 0; path < SignalChain::ParallelRoute::pathBCount; ++path) {
+        const bool bypassed = (route & (1u << path)) != 0;
+        const auto slot = SignalChain::pathBSlotForIndex(path);
+        if (isChainSlotBypassed(slot) != bypassed) {
+            setChainSlotBypassed(slot, bypassed);
+        }
+    }
+    _currentScene.store(index);
+    _stageBroadcaster.sendChangeMessage();
+    return true;
+}
+
+bool ProfilerAudioProcessor::stepSetlist(int delta) {
+    auto ids = _presetManager.getSetlist();
+    if (ids.isEmpty()) {
+        for (int index = 0; index < _presetManager.getCount(); ++index) {
+            ids.add(_presetManager.getPreset(index)->id);
+        }
+    }
+    if (ids.isEmpty() || delta == 0) {
+        return false;
+    }
+    const int position = ids.indexOf(_presetManager.getCurrentId());
+    const int next = position < 0 ? (delta > 0 ? 0 : ids.size() - 1) : juce::jlimit(0, ids.size() - 1, position + delta);
+    if (next == position) {
+        return false;
+    }
+    if (!applyPreset(_presetManager.indexOfId(ids[next]))) {
+        return false;
+    }
+    _stageBroadcaster.sendChangeMessage();
+    return true;
+}
+
+bool ProfilerAudioProcessor::loadProgram(int program) {
+    auto ids = _presetManager.getSetlist();
+    if (ids.isEmpty()) {
+        for (int index = 0; index < _presetManager.getCount(); ++index) {
+            ids.add(_presetManager.getPreset(index)->id);
+        }
+    }
+    if (program < 0 || program >= ids.size() || !applyPreset(_presetManager.indexOfId(ids[program]))) {
+        return false;
+    }
+    _stageBroadcaster.sendChangeMessage();
+    return true;
+}
+
+juce::File ProfilerAudioProcessor::midiMapFile() const {
+    return _presetManager.storageDirectory().getSiblingFile("midi-map.xml");
+}
+
+void ProfilerAudioProcessor::saveMidiMap() const {
+    _midiMap.save(midiMapFile());
+}
+
+void ProfilerAudioProcessor::setOutputRouting(int routing) {
+    const int value = juce::jlimit(0, 1, routing);
+    _outputRouting.store(value);
+    _apvts.state.setProperty("outputRouting", value, nullptr);
+}
+
+void ProfilerAudioProcessor::stageLooper(StageControl::Action action) {
+    switch (action) {
+        case StageControl::Action::LooperMain:
+            _fx.looperCommandNow(FxDsp::LooperCommand::RecordPlayDub);
+            break;
+        case StageControl::Action::LooperStop:
+            _fx.looperCommandNow(FxDsp::LooperCommand::Stop);
+            break;
+        case StageControl::Action::LooperUndo:
+            _fx.looperCommandNow(FxDsp::LooperCommand::Undo);
+            break;
+        case StageControl::Action::LooperClear:
+            _fx.looperCommandNow(FxDsp::LooperCommand::Clear);
+            break;
+        default:
+            break;
+    }
+}
+
+void ProfilerAudioProcessor::stageTap(double seconds) {
+    const double bpm = _midiTap.tap(seconds);
+    if (bpm > 0.0) {
+        if (auto* parameter = _apvts.getParameter("tempo")) {
+            parameter->setValueNotifyingHost(parameter->convertTo0to1((float)bpm));
+        }
+    }
+}
+
+void ProfilerAudioProcessor::timerCallback() {
+    StageControl::Event event;
+    while (_midiMap.nextEvent(event)) {
+        switch (event.action) {
+            case StageControl::Action::Scene:
+                recallScene(event.value);
+                break;
+            case StageControl::Action::PresetNext:
+                stepSetlist(1);
+                break;
+            case StageControl::Action::PresetPrevious:
+                stepSetlist(-1);
+                break;
+            case StageControl::Action::Program:
+                loadProgram(event.value);
+                break;
+            default:
+                break;
+        }
+    }
 }
 
 void ProfilerAudioProcessor::looperCommand(FxDsp::LooperCommand command) {
@@ -2110,8 +2362,10 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
             _routePathB.store(readRoutePathB(tree), std::memory_order_relaxed);
             _routeBypass.store(readRouteBypass(tree), std::memory_order_relaxed);
             syncAmpCopies();
+            _outputRouting.store(juce::jlimit(0, 1, (int)tree.getProperty("outputRouting", 0)));
             _apvts.replaceState(std::move(tree));
             readBlockPrograms(blockPrograms);
+            _currentScene.store(-1);
         }
     }
 }
@@ -3128,10 +3382,25 @@ Preset ProfilerAudioProcessor::capturePreset(const juce::String& name) const {
     preset.irProfileId = _activeIrProfileId;
     preset.pedalProfileId = _activePedalProfileId;
     preset.blockPrograms = encodeBlockPrograms();
+    const auto scenes = _apvts.state.getChildWithName("Scenes");
+    if (scenes.isValid() && scenes.getNumChildren() > 0) {
+        preset.scenes = scenes.toXmlString();
+    }
     return preset;
 }
 
 void ProfilerAudioProcessor::applyPresetDocument(const Preset& preset) {
+    // A preset brings its own scenes, or none.
+    _apvts.state.removeChild(_apvts.state.getChildWithName("Scenes"), nullptr);
+    if (preset.scenes.isNotEmpty()) {
+        if (auto xml = juce::parseXML(preset.scenes)) {
+            auto scenes = juce::ValueTree::fromXml(*xml);
+            if (scenes.hasType("Scenes")) {
+                _apvts.state.appendChild(scenes, nullptr);
+            }
+        }
+    }
+    _currentScene.store(-1);
     for (int index = 0; index < preset.parameters.size(); ++index) {
         const auto id = preset.parameters.getName(index).toString();
         const auto value = preset.parameters.getValueAt(index);

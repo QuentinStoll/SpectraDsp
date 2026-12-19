@@ -19,6 +19,7 @@
 #include "PluginProcessor.h"
 #include "Views/ProfilView.h"
 #include "Views/SettingsView.h"
+#include "Views/StageView.h"
 
 class ProfilerAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      private juce::ChangeListener,
@@ -42,7 +43,8 @@ class ProfilerAudioProcessorEditor : public juce::AudioProcessorEditor,
         None,
         Settings,
         Library,
-        Export
+        Export,
+        Live
     };
 
     // Tout ce qui affiche du texte : reconstruit d'un bloc au changement de langue.
@@ -66,6 +68,7 @@ class ProfilerAudioProcessorEditor : public juce::AudioProcessorEditor,
         BlockPickerPage blockPicker;
 
         SettingsView settingsView;
+        StageView stageView;
         juce::TextButton closeOverlayButton;
         juce::Component settingsHost;
 
