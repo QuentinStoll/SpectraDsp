@@ -1035,6 +1035,7 @@ void GranularReverb::reset() {
         voice.tone[0].clear();
         voice.tone[1].clear();
         voice.spawn = 0.0f;
+        voice.previous[0] = voice.previous[1] = 0.0f;
     }
 }
 
@@ -1056,8 +1057,9 @@ void GranularReverb::process(int voiceIndex, float* left, float* right, int numS
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
-    float previousLeft = 0.0f;
-    float previousRight = 0.0f;
+    // Kept in the voice: a local copy reset the feedback path at every block edge.
+    float previousLeft = voice.previous[0];
+    float previousRight = voice.previous[1];
 
     for (int sample = 0; sample < numSamples; ++sample) {
         const float inLeft = left[sample];
@@ -1110,6 +1112,8 @@ void GranularReverb::process(int voiceIndex, float* left, float* right, int numS
         left[sample] = safeSample(inLeft * dryGain + wetLeft * wetGain);
         right[sample] = safeSample(inRight * dryGain + wetRight * wetGain);
     }
+    voice.previous[0] = previousLeft;
+    voice.previous[1] = previousRight;
 }
 
 void TapeDelay::prepare(double newSampleRate, int) {
@@ -1133,6 +1137,7 @@ void TapeDelay::reset() {
             filter.clear();
         }
         voice.phase = 0.0f;
+        voice.flutterPhase = 0.0f;
         voice.time = 1000.0f;
     }
 }
@@ -1160,8 +1165,11 @@ void TapeDelay::process(int voiceIndex, float* left, float* right, int numSample
 
     for (int sample = 0; sample < numSamples; ++sample) {
         voice.time += (target - voice.time) * 0.0015f;
-        voice.phase = wrapPhase(voice.phase + juce::jmap(settings.wow, 0.0f, 100.0f, 0.15f, 1.1f) / (float)sampleRate);
-        const float flutter = sine(voice.phase * 5.3f) * wow * 0.18f;
+        const float wowRate = juce::jmap(settings.wow, 0.0f, 100.0f, 0.15f, 1.1f) / (float)sampleRate;
+        voice.phase = wrapPhase(voice.phase + wowRate);
+        // Its own phase: sine(phase * 5.3) jumped each time phase wrapped, a click every few seconds.
+        voice.flutterPhase = wrapPhase(voice.flutterPhase + wowRate * 5.3f);
+        const float flutter = sine(voice.flutterPhase) * wow * 0.18f;
         const float delay = juce::jmax(2.0f, voice.time + sine(voice.phase) * wow + flutter);
         auto saturate = [&](float value, int channel) {
             const float shaped = std::tanh(value * drive) * norm;
@@ -1558,6 +1566,7 @@ void LeadChorus::reset() {
     for (auto& voice : voices) {
         voice.delay.clear();
         voice.phase = 0.0f;
+        voice.vibratoPhase = 0.0f;
     }
 }
 
@@ -1579,11 +1588,13 @@ void LeadChorus::process(int voiceIndex, float* left, float* right, int numSampl
         const float inRight = right[sample];
         voice.delay.push(0.5f * (inLeft + inRight));
         voice.phase = wrapPhase(voice.phase + rate);
+        // Its own phase: triangle(phase * 1.7) jumped each time phase wrapped.
+        voice.vibratoPhase = wrapPhase(voice.vibratoPhase + rate * 1.7f);
         const float lfoA = triangle(voice.phase);
         const float lfoB = triangle(voice.phase + 0.5f);
         const float a = voice.delay.read(millisToSamples(16.0f, sampleRate) + lfoA * depth);
         const float b = voice.delay.read(millisToSamples(34.0f, sampleRate) + lfoB * depth);
-        const float vibrato = voice.delay.read(millisToSamples(5.0f, sampleRate) + triangle(voice.phase * 1.7f) * depth * 0.35f);
+        const float vibrato = voice.delay.read(millisToSamples(5.0f, sampleRate) + triangle(voice.vibratoPhase) * depth * 0.35f);
         const float wet = (a + b) * 0.35f + vibrato * vibe * 0.5f;
         left[sample] = safeSample(inLeft * dryGain + (wet + a * 0.15f) * wetGain);
         right[sample] = safeSample(inRight * dryGain + (wet + b * 0.15f) * wetGain);
