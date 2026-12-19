@@ -561,6 +561,7 @@ class GranularReverb {
         std::array<Grain, 24> grains;
         OnePole tone[2];
         float spawn = 0.0f;
+        float previous[2]{};
         juce::Random random;
     };
     double sampleRate = 48000.0;
@@ -589,6 +590,7 @@ class TapeDelay {
         OnePole lowpass[2];
         OnePole highpass[2];
         float phase = 0.0f;
+        float flutterPhase = 0.0f;
         float time = 1000.0f;
     };
     double sampleRate = 48000.0;
@@ -756,6 +758,7 @@ class LeadChorus {
     struct Voice {
         DelayLine delay;
         float phase = 0.0f;
+        float vibratoPhase = 0.0f;
     };
     double sampleRate = 48000.0;
     std::array<Voice, kVoices> voices;
