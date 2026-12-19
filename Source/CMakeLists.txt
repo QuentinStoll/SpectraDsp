@@ -59,6 +59,7 @@ juce_add_binary_data(ProfilerAssets
 target_sources(${PLUGIN_NAME} PRIVATE
     Src/Components/CustomComboBox.cpp
     Src/Components/TunerDisplay.cpp
+    Src/Components/PedalResponseDisplay.cpp
     Src/Components/CustomImageButton.cpp
     Src/Components/CustomKnob.cpp
     Src/Components/CustomLookAndFeel.cpp

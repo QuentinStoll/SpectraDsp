@@ -116,7 +116,8 @@ class AudioContractUnitTests : public juce::UnitTest {
         setParameter(processor, "isPedalEnabled", 1.0f);
         setParameter(processor, "pedalDrive", 0.0f);
         setParameter(processor, "pedalModel", 2.0f);
-        setParameter(processor, "pedalTone", 100.0f);
+        // The boost's second knob is a tilt; 50 is flat, so only the latency moves the sine.
+        setParameter(processor, "pedalTone", 50.0f);
         setParameter(processor, "pedalLevel", 0.0f);
     }
 

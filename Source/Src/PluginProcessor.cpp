@@ -2092,7 +2092,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProfilerAudioProcessor::crea
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"pedalModel", 1},
         "Pedal Model",
-        juce::StringArray{"Screamer", "Distortion", "Boost"},
+        [] {
+            juce::StringArray names;
+            for (int model = 0; model < PedalDrive::kModelCount; ++model) {
+                names.add(PedalDrive::info(model).name);
+            }
+            return names;
+        }(),
         0));
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"conditionProfile", 1},

@@ -885,9 +885,15 @@ PedalDrivePanel::PedalDrivePanel(ProfilerAudioProcessor& processor)
     configureBypassLabel(_bypassLabel);
     _enabled.setLabelVisible(false);
 
-    _model.addItem("Screamer", 1);
-    _model.addItem(tr("Distortion"), 2);
-    _model.addItem("Boost", 3);
+    for (int model = 0; model < PedalDrive::kModelCount; ++model) {
+        _model.addItem(trText(PedalDrive::info(model).name), model + 1);
+    }
+    _character.setFont(ProfilerStyle::Fonts::regular(11.0f));
+    _character.setColour(juce::Label::textColourId, ProfilerStyle::Colors::caption);
+    _character.setJustificationType(juce::Justification::centredLeft);
+    _character.setMinimumHorizontalScale(0.8f);
+    addAndMakeVisible(_character);
+    addAndMakeVisible(_response);
     addAndMakeVisible(_title);
     addAndMakeVisible(_bypassLabel);
     addAndMakeVisible(_library);
@@ -934,9 +940,38 @@ PedalDrivePanel::PedalDrivePanel(ProfilerAudioProcessor& processor)
     };
     showProfiles();
     refreshBypassState();
+    refreshCircuit();
+    startTimerHz(15);
+}
+
+// The circuit's name, what its second knob does, and its curves follow the model.
+void PedalDrivePanel::refreshCircuit() {
+    auto* modelParam = _processor._apvts.getRawParameterValue("pedalModel");
+    auto* driveParam = _processor._apvts.getRawParameterValue("pedalDrive");
+    auto* toneParam = _processor._apvts.getRawParameterValue("pedalTone");
+    if (modelParam == nullptr || driveParam == nullptr || toneParam == nullptr) {
+        return;
+    }
+    const int model = juce::jlimit(0, PedalDrive::kModelCount - 1, (int)std::lround(modelParam->load()));
+    if (model != _shownModel) {
+        _shownModel = model;
+        const auto& info = PedalDrive::info(model);
+        _toneKnob.setLabelText(trText(info.toneLabel));
+        _character.setText(trText(info.character), juce::dontSendNotification);
+        _toneKnob.repaint();
+    }
+    const bool bypassed = !_enabled.getToggleState();
+    _response.setSettings(model, driveParam->load(), toneParam->load(), bypassed);
+}
+
+void PedalDrivePanel::timerCallback() {
+    if (isShowing()) {
+        refreshCircuit();
+    }
 }
 
 PedalDrivePanel::~PedalDrivePanel() {
+    stopTimer();
     _processor.getProfileCatalog().removeChangeListener(this);
 }
 
@@ -944,7 +979,7 @@ void PedalDrivePanel::showProfiles() {
     const auto cloneLoaded = _processor.isPedalModelLoaded();
     _library.setContent(_processor.getProfileCatalog().entries(ProfileCatalog::Kind::Pedal),
                         cloneLoaded ? _processor.getActivePedalProfileId() : juce::String{},
-                        {{circuitId, tr("Circuit"), tr("Screamer, distortion, boost"), !cloneLoaded}});
+                        {{circuitId, tr("Circuit"), tr("Ten circuit pedals, from boost to fuzz"), !cloneLoaded}});
 }
 
 void PedalDrivePanel::loadProfile(const juce::String& id) {
@@ -1039,14 +1074,24 @@ void PedalDrivePanel::resized() {
         auto side = area.removeFromRight(kKnobWidth);
         area.removeFromRight(8);
         _library.setBounds(area);
+        _response.setVisible(false);
+        _character.setVisible(false);
         _levelKnob.setBounds(side.removeFromTop(juce::jmin(kKnobRowHeight, side.getHeight())));
         return;
     }
 
     auto controls = area.removeFromRight(juce::jmin(area.getWidth() / 2, kKnobWidth * 3 + kKnobGap * 2));
     area.removeFromRight(8);
-    _library.setBounds(area);
-    _model.setBounds(controls.removeFromTop(24).removeFromLeft(180));
+    // Library on the left, the circuit's curves between it and the knobs.
+    _library.setBounds(area.removeFromLeft(juce::jmax(200, area.getWidth() / 2)));
+    area.removeFromLeft(8);
+    _response.setBounds(area);
+    _response.setVisible(area.getWidth() > 120);
+    _character.setVisible(true);
+    auto modelRow = controls.removeFromTop(24);
+    _model.setBounds(modelRow.removeFromLeft(180));
+    modelRow.removeFromLeft(8);
+    _character.setBounds(modelRow);
     controls.removeFromTop(6);
     constexpr int knobWidth = kKnobWidth;
     constexpr int gap = kKnobGap;

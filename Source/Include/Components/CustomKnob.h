@@ -14,6 +14,7 @@ class CustomKnob : public juce::Component {
     void resized() override;
 
     juce::Slider& getSlider() { return _slider; };
+    void setLabelText(const juce::String& name);
 
    private:
     class FineSlider : public juce::Slider {
