@@ -8,6 +8,7 @@
 #include "Components/CustomComboBox.h"
 #include "Components/CustomKnob.h"
 #include "Components/CustomToggleButton.h"
+#include "Components/FxVisualDisplay.h"
 #include "Components/TunerDisplay.h"
 #include "Fx/FxCatalog.h"
 #include "Fx/TunerSnapshot.h"
@@ -52,6 +53,7 @@ class FxEditPanel : public juce::Component,
     std::vector<BoolControl> _flags;
     std::vector<juce::Component*> _order;
     TunerDisplay _tunerDisplay;
+    FxVisualDisplay _visual;
     juce::TextButton _fullScreen;
     std::unique_ptr<juce::Component> _stageView;
     Fx::TunerSnapshot _tuner;

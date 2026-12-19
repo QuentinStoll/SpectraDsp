@@ -30,6 +30,8 @@ class FxRack {
     int latencySamplesFor(SignalChain::Stage stage) const;
     double tailSecondsFor(SignalChain::Stage stage) const;
     bool readTuner(TunerSnapshot& snapshot) const;
+    // Compressors and the gate: detector level and gain reduction in dB, for the meters.
+    bool readMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const;
 
    private:
     struct Impl;

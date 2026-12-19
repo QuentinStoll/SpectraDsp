@@ -754,6 +754,10 @@ bool ProfilerAudioProcessor::readTuner(Fx::TunerSnapshot& snapshot) const {
     return _fx.readTuner(snapshot);
 }
 
+bool ProfilerAudioProcessor::readFxMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const {
+    return _fx.readMeter(stage, levelDb, reductionDb);
+}
+
 void ProfilerAudioProcessor::updateReportedLatency() {
     const auto layout = getChainLayout();
     const auto route = getParallelRoute();
