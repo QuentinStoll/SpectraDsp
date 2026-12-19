@@ -1,5 +1,7 @@
 #include <JuceHeader.h>
 
+#include <tuple>
+
 #include "PluginProcessor.h"
 #include "StageControl.h"
 #include "TestRunner.h"
@@ -63,6 +65,9 @@ class StageControlUnitTests : public juce::UnitTest {
         runCase("the setlist and program changes step through presets", [this] { testSetlist(); });
         runCase("mono plus DI puts the dry guitar on the right", [this] { testRouting(); });
         runCase("tap tempo averages the last taps", [this] { testTap(); });
+        runCase("the processor obeys the foot controller", [this] { testProcessorMidi(); });
+        runCase("the direct output carries the dry guitar", [this] { testDirectBus(); });
+        runCase("editing the MIDI map", [this] { testEditing(); });
     }
 
    private:
@@ -312,6 +317,155 @@ class StageControlUnitTests : public juce::UnitTest {
         expect(std::abs(tap.tap(11.5) - 120.0) < 0.01, "Steady taps stay at 120.");
         expect(tap.tap(20.0) == 0.0, "A long pause starts over.");
         expect(std::abs(tap.tap(20.4) - 150.0) < 0.01, "Then 400 ms gives 150 BPM.");
+    }
+
+    void testProcessorMidi() {
+        LiveFolder folder;
+        auto processor = folder.makeProcessor();
+        processor->clearAllChainBlocks();
+        processor->placeChainStage(SignalChain::Stage::Looper, 3);
+        juce::String error;
+        expect(processor->saveCurrentPreset("A", &error), error);
+        processor->storeScene(0);
+        setPlain(processor->_apvts, "gain", 4.0f);
+        processor->storeScene(1);
+        expect(processor->saveCurrentPreset("B", &error), error);
+        expect(processor->applyPreset(processor->getPresetManager().indexOfId(processor->getPresetManager().getCurrentId()), &error), error);
+        processor->prepareToPlay(48000.0, 256);
+
+        std::vector<StageControl::Mapping> mappings;
+        for (auto [cc, action, scene] : {std::tuple{20, StageControl::Action::LooperMain, 0}, std::tuple{21, StageControl::Action::TapTempo, 0},
+                                         std::tuple{22, StageControl::Action::Scene, 0}, std::tuple{23, StageControl::Action::PresetPrevious, 0},
+                                         std::tuple{24, StageControl::Action::LooperStop, 0}, std::tuple{25, StageControl::Action::LooperUndo, 0},
+                                         std::tuple{26, StageControl::Action::LooperClear, 0}}) {
+            StageControl::Mapping mapping;
+            mapping.controller = cc;
+            mapping.action = action;
+            mapping.scene = scene;
+            mappings.push_back(mapping);
+        }
+        processor->getMidiMap().setMappings(mappings);
+        juce::AudioBuffer<float> buffer(2, 256);
+        auto block = [&](juce::MidiBuffer midi) {
+            buffer.clear();
+            for (int sample = 0; sample < 256; ++sample) {
+                buffer.setSample(0, sample, 0.1f * std::sin(0.07f * (float)sample));
+            }
+            processor->processBlock(buffer, midi);
+        };
+        block(controller(1, 20, 127));
+        for (int index = 0; index < 20; ++index) {
+            block({});
+        }
+        FxDsp::LooperSnapshot snapshot;
+        processor->readLooper(snapshot);
+        expect(snapshot.state == FxDsp::LooperState::Recording, "A footswitch starts the looper.");
+        block(controller(1, 24, 127));
+        block({});
+        processor->readLooper(snapshot);
+        expect(snapshot.state == FxDsp::LooperState::Stopped || snapshot.state == FxDsp::LooperState::Empty, "Stop ends it.");
+        block(controller(1, 25, 127));
+        block(controller(1, 26, 127));
+
+        // Two taps 24000 samples apart at 48 kHz: 120 BPM, then 93 blocks later.
+        block(controller(1, 21, 127));
+        block(controller(1, 21, 0));
+        for (int index = 0; index < 90; ++index) {
+            block({});
+        }
+        block(controller(1, 21, 127, 0));
+        const double expected = 60.0 / ((92.0 * 256.0) / 48000.0);
+        expect(std::abs(plain(processor->_apvts, "tempo") - expected) < 0.5, "Tap from the pedal sets the tempo: " + juce::String(plain(processor->_apvts, "tempo")));
+
+        block(controller(1, 22, 127));
+        processor->handleStageEvents();
+        expect(processor->currentScene() == 0 && std::abs(plain(processor->_apvts, "gain")) < 0.05f, "A switch recalls scene 1.");
+        const auto before = processor->getPresetManager().getCurrentId();
+        block(controller(1, 23, 127));
+        processor->handleStageEvents();
+        expect(processor->getPresetManager().getCurrentId() != before, "A switch steps to the previous preset.");
+        juce::MidiBuffer program;
+        program.addEvent(juce::MidiMessage::programChange(1, 1), 0);
+        block(program);
+        processor->handleStageEvents();
+        expect(processor->getPresetManager().getCurrentId() == before, "Program change 2 loads the second preset.");
+    }
+
+    void testDirectBus() {
+        LiveFolder folder;
+        auto processor = folder.makeProcessor();
+        auto layout = processor->getBusesLayout();
+        expect(layout.outputBuses.size() == 2 && layout.outputBuses[1].isDisabled(), "The direct output is off by default.");
+        layout.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+        expect(processor->setBusesLayout(layout), "A host can turn the direct output on.");
+        processor->prepareToPlay(48000.0, 128);
+        juce::AudioBuffer<float> buffer(4, 128);
+        buffer.clear();
+        for (int sample = 0; sample < 128; ++sample) {
+            buffer.setSample(0, sample, 0.25f * std::sin(0.1f * (float)sample));
+        }
+        juce::AudioBuffer<float> input;
+        input.makeCopyOf(buffer);
+        juce::MidiBuffer midi;
+        processor->processBlock(buffer, midi);
+        float difference = 0.0f;
+        for (int channel = 2; channel < 4; ++channel) {
+            for (int sample = 0; sample < 128; ++sample) {
+                difference = juce::jmax(difference, std::abs(buffer.getSample(channel, sample) - input.getSample(0, sample)));
+            }
+        }
+        expect(difference < 1.0e-6f, "Both direct channels carry the input.");
+        auto wrong = layout;
+        wrong.outputBuses.getReference(1) = juce::AudioChannelSet::create5point1();
+        expect(!processor->checkBusesLayoutSupported(wrong), "Only mono or stereo direct outputs.");
+    }
+
+    void testEditing() {
+        LiveFolder folder;
+        auto processor = folder.makeProcessor();
+        auto& map = processor->getMidiMap();
+        StageControl::Mapping a;
+        a.controller = 1;
+        a.parameterId = "wahPos";
+        StageControl::Mapping b;
+        b.controller = 2;
+        b.parameterId = "volLevel";
+        map.setMappings({a, b});
+        auto changed = b;
+        changed.outHigh = 0.5f;
+        map.replace(1, changed);
+        expect(map.mappings()[1].outHigh == 0.5f, "A mapping can be changed in place.");
+        map.remove(0);
+        expect(map.mappings().size() == 1 && map.mappings()[0].parameterId == "volLevel", "And removed.");
+        map.remove(5);
+        expect(map.mappings().size() == 1, "Removing past the end does nothing.");
+        map.armLearn(a);
+        map.cancelLearn();
+        expect(!map.isLearning() && !map.finishLearn(), "Cancelling a learn maps nothing.");
+        StageControl::Mapping unknown;
+        unknown.controller = 9;
+        unknown.parameterId = "noSuchParameter";
+        map.setMappings({unknown});
+        Recorder recorder;
+        map.process(controller(1, 9, 100), 32, 48000.0, recorder);
+        expect(recorder.looper.empty() && recorder.taps.empty(), "A mapping to a missing parameter is ignored.");
+        // A pedal barely moved keeps its calibration.
+        StageControl::Mapping pedal;
+        pedal.controller = 11;
+        pedal.parameterId = "wahPos";
+        map.setMappings({pedal});
+        map.startCalibration(0);
+        map.process(controller(1, 11, 60), 32, 48000.0, recorder);
+        map.process(controller(1, 11, 64), 32, 48000.0, recorder);
+        map.stopCalibration();
+        expect(map.mappings()[0].inLow == 0 && map.mappings()[0].inHigh == 127, "Calibration needs real travel.");
+        const auto tree = map.toTree();
+        map.fromTree(juce::ValueTree("Other"));
+        expect(map.mappings().empty(), "An unknown tree gives an empty map.");
+        map.fromTree(tree);
+        expect(map.mappings().size() == 1, "And the map comes back from its tree.");
+        map.load(folder.folder.getChildFile("missing.xml"));
+        expect(map.mappings().size() == 1, "A missing file leaves the map alone.");
     }
 };
 

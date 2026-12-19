@@ -187,6 +187,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     void setOutputRouting(int routing);
     // Told when a scene, the setlist or a MIDI program change changed the sound.
     juce::ChangeBroadcaster& getStageBroadcaster() noexcept { return _stageBroadcaster; }
+    // Message thread: acts on what the foot controller posted (the timer calls it).
+    void handleStageEvents();
     SignalChain::Layout getChainLayout() const noexcept;
     void setChainLayout(const SignalChain::Layout& layout);
     void resetChainLayout();
@@ -309,6 +311,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     std::atomic<float> _pendingTempo{0.0f};
     juce::ChangeBroadcaster _stageBroadcaster;
     std::vector<float> _dryLeft;
+    double _stageSampleRate = 48000.0;
     void stageLooper(StageControl::Action action) override;
     void stageTap(double seconds) override;
     void timerCallback() override;

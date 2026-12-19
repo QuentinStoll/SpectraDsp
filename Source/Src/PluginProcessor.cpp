@@ -402,6 +402,7 @@ void ProfilerAudioProcessor::changeProgramName(int /*index*/, const juce::String
 //==============================================================================
 void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     _dryLeft.assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0f);
+    _stageSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     // A device restart breaks the timeline between send and return.
     stopAmpCapture();
     if (_ampCapture.state.load(std::memory_order_acquire) == static_cast<int>(AmpCaptureState::Stopping)) {
@@ -622,7 +623,7 @@ void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                           juce::MidiBuffer& midiMessages) {
     const int numSamples = buffer.getNumSamples();
     // The foot controller first, so a switch pressed in this block acts in it.
-    _midiMap.process(midiMessages, numSamples, getSampleRate(), *this);
+    _midiMap.process(midiMessages, numSamples, _stageSampleRate, *this);
     midiMessages.clear();
 
     const bool directBus = getBusCount(false) > 1 && getBus(false, 1) != nullptr && getBus(false, 1)->isEnabled();
@@ -1037,6 +1038,10 @@ void ProfilerAudioProcessor::stageTap(double seconds) {
 }
 
 void ProfilerAudioProcessor::timerCallback() {
+    handleStageEvents();
+}
+
+void ProfilerAudioProcessor::handleStageEvents() {
     StageControl::Event event;
     while (_midiMap.nextEvent(event)) {
         switch (event.action) {
