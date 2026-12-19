@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797526471861,
+  "lastUpdate": 1797722035452,
   "repoUrl": "https://github.com/QuentinStoll/SpectraDsp",
   "entries": {
     "Profiler audio": [
@@ -2766,6 +2766,72 @@ window.BENCHMARK_DATA = {
           {
             "name": "Drop realtime ratio",
             "value": 0.0070809,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "114921049+QuentinStoll@users.noreply.github.com",
+            "name": "Quentin Stoll",
+            "username": "QuentinStoll"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4bdfb54a3f1abcf63a9a07d2a16087c722b4fd36",
+          "message": "Merge pull request #252 from QuentinStoll/feature/fx-pass5-new-effects\n\nfeat(fx): trémolo, wah, vibe, delay analogique, volume, utilitaire, métronome, looper, tap tempo",
+          "timestamp": "2026-12-19T23:57:51+01:00",
+          "tree_id": "8a70deb16b886f5708e0661be9a43cb057e04ffa",
+          "url": "https://github.com/QuentinStoll/SpectraDsp/commit/4bdfb54a3f1abcf63a9a07d2a16087c722b4fd36"
+        },
+        "date": 1797722034767,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Pedal latency",
+            "value": 5,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer latency",
+            "value": 1056,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop latency",
+            "value": 960,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Gate lookahead",
+            "value": 384,
+            "unit": "samples",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Pedal realtime ratio",
+            "value": 0.01682065,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Harmonizer realtime ratio",
+            "value": 0.02167765,
+            "unit": "x realtime",
+            "extra": "48 kHz"
+          },
+          {
+            "name": "Drop realtime ratio",
+            "value": 0.00497505,
             "unit": "x realtime",
             "extra": "48 kHz"
           }
