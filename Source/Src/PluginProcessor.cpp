@@ -31,16 +31,18 @@
 namespace {
 const juce::Identifier kChainLayoutId{"chainLayout"};
 const juce::Identifier kChainLayoutHighId{"chainLayoutHigh"};
+const juce::Identifier kChainLayoutExtraId{"chainLayoutExtra"};
 const juce::Identifier kChainBypassId{"chainBypass"};
 const juce::Identifier kRouteHeaderId{"routeHeader"};
 const juce::Identifier kRoutePathBId{"routePathB"};
 const juce::Identifier kRouteBypassId{"routeBypass"};
 
-void writeChainLayout(juce::ValueTree state, std::uint64_t packed) {
+void writeChainLayout(juce::ValueTree state, std::uint64_t packed, std::uint16_t extra) {
     if (!state.isValid()) {
         return;
     }
 
+    state.setProperty(kChainLayoutExtraId, static_cast<int>(extra), nullptr);
     state.setProperty(kChainLayoutHighId, static_cast<int>((packed >> 32) & 0xFFFFFFFFu), nullptr);
     state.setProperty(kChainLayoutId, static_cast<int>(packed & 0xFFFFFFFFu), nullptr);
 }
@@ -140,6 +142,10 @@ void stereoBalance(float pan, float& leftGain, float& rightGain) noexcept {
         leftGain = 1.0f;
         rightGain = 1.0f + limited;
     }
+}
+
+std::uint16_t readChainLayoutExtra(const juce::ValueTree& tree) {
+    return static_cast<std::uint16_t>(static_cast<int>(tree.getProperty(kChainLayoutExtraId, 0)) & 0x0FFF);
 }
 
 std::uint64_t readChainLayout(const juce::ValueTree& tree) {
@@ -294,6 +300,8 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     _noiseDepthParam = _apvts.getRawParameterValue("noiseDepth");
     _inputParam = _apvts.getRawParameterValue("input");
     _outputParam = _apvts.getRawParameterValue("output");
+    _tempoParam = _apvts.getRawParameterValue("tempo");
+    _tempoHostParam = _apvts.getRawParameterValue("tempoHost");
 
     for (int band = 0; band < EqBands::count; ++band) {
         _eqGainParams[static_cast<size_t>(band)] = _apvts.getRawParameterValue(EqBands::specs[band].gainId);
@@ -326,7 +334,7 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     _routeBPanParam = _apvts.getRawParameterValue("routeBPan");
     _routeBPolarityParam = _apvts.getRawParameterValue("routeBPolarity");
     _routeLevelParam = _apvts.getRawParameterValue("routeLevel");
-    writeChainLayout(_apvts.state, _chainLayoutPacked.load());
+    writeChainLayout(_apvts.state, _chainLayoutPacked.load(), 0);
     writeChainBypass(_apvts.state, 0);
     writeRouteState(_apvts.state, 0, 0, 0);
     for (auto& mix : _ampWetMix) {
@@ -673,22 +681,33 @@ void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         juce::FloatVectorOperations::copy(right, left, numSamples);
     }
 
-    double bpm = 120.0;
-    if (auto* hostPlayHead = getPlayHead()) {
-        if (auto position = hostPlayHead->getPosition()) {
-            if (auto value = position->getBpm()) {
-                if (*value > 1.0) {
-                    bpm = *value;
+    double bpm = juce::jlimit(40.0, 300.0, (double)getParameterValue(_tempoParam, 120.0f));
+    bool beatValid = false;
+    double beat = 0.0;
+    if (getParameterValue(_tempoHostParam, 1.0f) > 0.5f) {
+        if (auto* hostPlayHead = getPlayHead()) {
+            if (auto position = hostPlayHead->getPosition()) {
+                if (auto value = position->getBpm()) {
+                    if (*value > 1.0) {
+                        bpm = *value;
+                    }
+                }
+                if (position->getIsPlaying()) {
+                    if (auto ppq = position->getPpqPosition()) {
+                        beatValid = true;
+                        beat = *ppq;
+                    }
                 }
             }
         }
     }
     _fx.setTempo(bpm);
+    _fx.setBeatPosition(beatValid, beat);
 
     _cabLowCutSmoothed.setTargetValue(getParameterValue(_cabLowCutParam, 80.0f));
     updateCabLowCutCoefficients();
     ensureAudioScratch(numSamples);
-    const auto layout = SignalChain::Layout::fromPacked(_chainLayoutPacked.load(std::memory_order_relaxed));
+    const auto layout = getChainLayout();
     const auto graph = getForkGraph();
     const auto route = getParallelRoute();
     const float ampGain = juce::Decibels::decibelsToGain(getParameterValue(_gainParam, 0.0f));
@@ -754,6 +773,47 @@ bool ProfilerAudioProcessor::readTuner(Fx::TunerSnapshot& snapshot) const {
     return _fx.readTuner(snapshot);
 }
 
+void ProfilerAudioProcessor::tapTempo() {
+    // Four taps at most; a pause over two seconds starts a new count.
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (!_tapTimes.empty() && now - _tapTimes.back() > 2000.0) {
+        _tapTimes.clear();
+    }
+    _tapTimes.push_back(now);
+    while (_tapTimes.size() > 5) {
+        _tapTimes.erase(_tapTimes.begin());
+    }
+    if (_tapTimes.size() < 2) {
+        return;
+    }
+    const double interval = (_tapTimes.back() - _tapTimes.front()) / (double)(_tapTimes.size() - 1);
+    if (interval <= 0.0) {
+        return;
+    }
+    setTempo(60000.0 / interval);
+}
+
+void ProfilerAudioProcessor::setTempo(double bpm) {
+    if (auto* parameter = _apvts.getParameter("tempo")) {
+        const auto value = (float)juce::jlimit(40.0, 300.0, bpm);
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+        parameter->endChangeGesture();
+    }
+}
+
+double ProfilerAudioProcessor::currentTempo() const noexcept {
+    return _fx.tempo();
+}
+
+void ProfilerAudioProcessor::looperCommand(FxDsp::LooperCommand command) {
+    _fx.looperCommand(command);
+}
+
+void ProfilerAudioProcessor::readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept {
+    _fx.readLooper(snapshot);
+}
+
 bool ProfilerAudioProcessor::readFxMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const {
     return _fx.readMeter(stage, levelDb, reductionDb);
 }
@@ -778,7 +838,38 @@ void ProfilerAudioProcessor::updateReportedLatency() {
 }
 
 SignalChain::Layout ProfilerAudioProcessor::getChainLayout() const noexcept {
-    return SignalChain::Layout::fromPacked(_chainLayoutPacked.load(std::memory_order_relaxed));
+    std::uint64_t packed = 0;
+    std::uint16_t extra = 0;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const auto first = _chainLayoutSequence.load(std::memory_order_acquire);
+        packed = _chainLayoutPacked.load(std::memory_order_relaxed);
+        extra = _chainLayoutExtra.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if ((first & 1u) == 0u && _chainLayoutSequence.load(std::memory_order_relaxed) == first) {
+            break;
+        }
+    }
+    return SignalChain::Layout::fromPacked(packed, extra);
+}
+
+void ProfilerAudioProcessor::updateLooperNeed(const SignalChain::Layout& layout) {
+    bool wanted = layout.contains(SignalChain::Stage::Looper);
+    for (const auto& fork : getForkGraph().forks) {
+        for (const auto stage : fork.laneB) {
+            wanted = wanted || stage == SignalChain::Stage::Looper;
+        }
+    }
+    _fx.setLooperWanted(wanted);
+}
+
+void ProfilerAudioProcessor::storeChainLayout(const SignalChain::Layout& layout) {
+    _chainLayoutSequence.fetch_add(1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    _chainLayoutPacked.store(layout.packed(), std::memory_order_relaxed);
+    _chainLayoutExtra.store(layout.packedExtra(), std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    _chainLayoutSequence.fetch_add(1, std::memory_order_release);
+    updateLooperNeed(layout);
 }
 
 SignalChain::ParallelRoute ProfilerAudioProcessor::getParallelRoute() const noexcept {
@@ -884,6 +975,7 @@ void ProfilerAudioProcessor::setForkGraph(const SignalChain::ForkGraph& graph) {
     bindSharedOwners();
     suspendProcessing(false);
     syncAmpCopies();
+    updateLooperNeed(getChainLayout());
 }
 
 void ProfilerAudioProcessor::replacePathBStage(int visualIndex, SignalChain::Stage stage) {
@@ -905,7 +997,7 @@ void ProfilerAudioProcessor::replacePathBStage(int visualIndex, SignalChain::Sta
 
 void ProfilerAudioProcessor::setChainLayout(const SignalChain::Layout& layout) {
     const auto valid = layout.isValid() ? layout : SignalChain::Layout{};
-    const auto stored = SignalChain::Layout::fromPacked(valid.packed());
+    const auto stored = SignalChain::Layout::fromPacked(valid.packed(), valid.packedExtra());
     const auto previous = getChainLayout();
     auto mask = _slotBypassMask.load(std::memory_order_relaxed);
     for (int index = 0; index < SignalChain::movableSlotCount; ++index) {
@@ -915,9 +1007,8 @@ void ProfilerAudioProcessor::setChainLayout(const SignalChain::Layout& layout) {
         }
     }
     _slotBypassMask.store(mask, std::memory_order_relaxed);
-    const auto packed = stored.packed();
-    _chainLayoutPacked.store(packed, std::memory_order_relaxed);
-    writeChainLayout(_apvts.state, packed);
+    storeChainLayout(stored);
+    writeChainLayout(_apvts.state, stored.packed(), stored.packedExtra());
     writeChainBypass(_apvts.state, mask);
     suspendProcessing(true);
     diffChainSlots(previous, stored);
@@ -950,9 +1041,8 @@ void ProfilerAudioProcessor::swapChainSlots(int fromSlot, int toSlot) {
 
     auto layout = getChainLayout();
     layout.moveSlot(fromSlot, toSlot);
-    const auto packed = layout.packed();
-    _chainLayoutPacked.store(packed, std::memory_order_relaxed);
-    writeChainLayout(_apvts.state, packed);
+    storeChainLayout(layout);
+    writeChainLayout(_apvts.state, layout.packed(), layout.packedExtra());
     writeChainBypass(_apvts.state, mask);
     swapSlotPrograms(fromSlot, toSlot);
     syncAmpCopies();
@@ -1995,7 +2085,10 @@ juce::AudioProcessorEditor* ProfilerAudioProcessor::createEditor() {
 
 //==============================================================================
 void ProfilerAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
-    writeChainLayout(_apvts.state, _chainLayoutPacked.load(std::memory_order_relaxed));
+    {
+        const auto layout = getChainLayout();
+        writeChainLayout(_apvts.state, layout.packed(), layout.packedExtra());
+    }
     writeChainBypass(_apvts.state, _slotBypassMask.load(std::memory_order_relaxed));
     writeRouteState(_apvts.state,
                     _routeHeader.load(std::memory_order_relaxed),
@@ -2011,8 +2104,7 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
         if (xml->hasTagName(_apvts.state.getType())) {
             auto tree = juce::ValueTree::fromXml(*xml);
             const auto blockPrograms = tree.getProperty("blockPrograms").toString();
-            const auto packed = readChainLayout(tree);
-            _chainLayoutPacked.store(SignalChain::Layout::fromPacked(packed).packed(), std::memory_order_relaxed);
+            storeChainLayout(SignalChain::Layout::fromPacked(readChainLayout(tree), readChainLayoutExtra(tree)));
             _slotBypassMask.store(readChainBypass(tree), std::memory_order_relaxed);
             _routeHeader.store(readRouteHeader(tree), std::memory_order_relaxed);
             _routePathB.store(readRoutePathB(tree), std::memory_order_relaxed);
@@ -2149,6 +2241,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProfilerAudioProcessor::crea
         "Merge Level",
         juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f),
         0.0f));
+
+    // Tempo of the synced effects and the metronome when the host gives none (or is ignored).
+    layout.add(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"tempo", 1},
+        "Tempo",
+        juce::NormalisableRange<float>(40.0f, 300.0f, 0.1f),
+        120.0f));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"tempoHost", 1}, "Follow host tempo", true));
 
     Fx::addParameters(layout);
     return layout;
@@ -3015,7 +3115,11 @@ Preset ProfilerAudioProcessor::capturePreset(const juce::String& name) const {
         }
     }
 
-    preset.chainLayout = _chainLayoutPacked.load(std::memory_order_relaxed);
+    {
+        const auto layout = getChainLayout();
+        preset.chainLayout = layout.packed();
+        preset.chainLayoutExtra = layout.packedExtra();
+    }
     preset.chainBypass = _slotBypassMask.load(std::memory_order_relaxed);
     preset.routeHeader = _routeHeader.load(std::memory_order_relaxed);
     preset.routePathB = _routePathB.load(std::memory_order_relaxed);
@@ -3041,7 +3145,7 @@ void ProfilerAudioProcessor::applyPresetDocument(const Preset& preset) {
         }
     }
 
-    setChainLayout(SignalChain::Layout::fromPacked(preset.chainLayout));
+    setChainLayout(SignalChain::Layout::fromPacked(preset.chainLayout, preset.chainLayoutExtra));
     setParallelRoute(SignalChain::ParallelRoute::fromPacked(preset.routeHeader, preset.routePathB));
 
     for (int index = 0; index < SignalChain::movableSlotCount; ++index) {
@@ -3115,7 +3219,8 @@ bool ProfilerAudioProcessor::presetMatchesCurrentChain(int presetIndex) const {
     }
 
     const auto current = capturePreset(stored->name);
-    if (current.chainLayout != stored->chainLayout || current.chainBypass != stored->chainBypass ||
+    if (current.chainLayout != stored->chainLayout || current.chainLayoutExtra != stored->chainLayoutExtra ||
+        current.chainBypass != stored->chainBypass ||
         current.routeHeader != stored->routeHeader || current.routePathB != stored->routePathB ||
         current.routeBypass != stored->routeBypass || current.ampProfileId != stored->ampProfileId ||
         current.irProfileId != stored->irProfileId || current.pedalProfileId != stored->pedalProfileId ||

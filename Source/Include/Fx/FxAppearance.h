@@ -37,10 +37,13 @@ inline Appearance appearanceFor(SignalChain::Stage stage) noexcept {
         case SignalChain::Stage::DelayDark:
         case SignalChain::Stage::DelayTapeExtreme:
         case SignalChain::Stage::DelayReverse:
+        case SignalChain::Stage::DelayAnalog:
             return {ProfilerStyle::Colors::rigDelay, CustomLookAndFeel::RigIcon::Delay, captionFor(stage)};
+        case SignalChain::Stage::Tremolo:
         case SignalChain::Stage::ChorusEnsemble:
         case SignalChain::Stage::ChorusLead:
             return {ProfilerStyle::Colors::rigChorus, CustomLookAndFeel::RigIcon::Mod, captionFor(stage)};
+        case SignalChain::Stage::Vibe:
         case SignalChain::Stage::Phaser4:
         case SignalChain::Stage::Phaser8:
             return {ProfilerStyle::Colors::rigPhaser, CustomLookAndFeel::RigIcon::Mod, captionFor(stage)};
@@ -54,6 +57,16 @@ inline Appearance appearanceFor(SignalChain::Stage stage) noexcept {
             return {ProfilerStyle::Colors::rigDynamics, CustomLookAndFeel::RigIcon::Dynamics, captionFor(stage)};
         case SignalChain::Stage::Tuner:
             return {ProfilerStyle::Colors::rigTuner, CustomLookAndFeel::RigIcon::Tuner, "TUNE"};
+        case SignalChain::Stage::Wah:
+            return {ProfilerStyle::Colors::rigWah, CustomLookAndFeel::RigIcon::Wah, captionFor(stage)};
+        case SignalChain::Stage::Volume:
+            return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::Volume, captionFor(stage)};
+        case SignalChain::Stage::Utility:
+            return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::Utility, captionFor(stage)};
+        case SignalChain::Stage::Metronome:
+            return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::Metronome, captionFor(stage)};
+        case SignalChain::Stage::Looper:
+            return {ProfilerStyle::Colors::rigLooper, CustomLookAndFeel::RigIcon::Looper, captionFor(stage)};
         case SignalChain::Stage::Amp:
         case SignalChain::Stage::Empty:
         default:

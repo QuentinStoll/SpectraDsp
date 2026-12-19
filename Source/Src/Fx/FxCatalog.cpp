@@ -1,5 +1,7 @@
 #include "Fx/FxCatalog.h"
 
+#include "Fx/FxExtra.h"
+
 namespace Fx {
 namespace {
 constexpr ParamSpec flag(const char* id, const char* label, bool enabled) {
@@ -253,6 +255,69 @@ constexpr ParamSpec kTun[] = {
     choice("tunOut", "Output", "Thru|Mute", 0.0f),
     choice("tunPoly", "Poly tuning", "E standard|Eb standard|D standard|Drop D|Drop C|C standard|7-string B|8-string F#|Bass E|Bass 5 B", 0.0f)};
 
+constexpr ParamSpec kTrem[] = {
+    on("tremOn"),
+    choice("tremMode", "Mode", "Classic|Harmonic|Opto|Pan", 0.0f),
+    flt("tremRate", "Rate", 0.5f, 12.0f, 0.01f, 4.5f, "Hz", 0.5f),
+    flt("tremDepth", "Depth", 0.0f, 100.0f, 0.1f, 60.0f, "%"),
+    flt("tremShape", "Shape", 0.0f, 100.0f, 0.1f, 30.0f, "%"),
+    flag("tremSync", "Sync", false),
+    choice("tremDiv", "Division", FxDsp::kNoteChoices, 2.0f)};
+
+constexpr ParamSpec kWah[] = {
+    on("wahOn"),
+    choice("wahMode", "Mode", "Pedal|Auto|Envelope", 2.0f),
+    choice("wahModel", "Model", "Classic|Vintage|Wide", 0.0f),
+    flt("wahPos", "Position", 0.0f, 100.0f, 0.1f, 50.0f, "%"),
+    flt("wahRate", "Rate", 0.2f, 8.0f, 0.01f, 1.5f, "Hz", 0.5f),
+    flt("wahSens", "Sensitivity", 0.0f, 100.0f, 0.1f, 55.0f, "%"),
+    flt("wahRes", "Resonance", 0.0f, 100.0f, 0.1f, 55.0f, "%")};
+
+constexpr ParamSpec kVibe[] = {
+    on("vibeOn"),
+    choice("vibeMode", "Mode", "Chorus|Vibrato", 0.0f),
+    flt("vibeRate", "Speed", 0.3f, 10.0f, 0.01f, 2.0f, "Hz", 0.5f),
+    flt("vibeInt", "Intensity", 0.0f, 100.0f, 0.1f, 70.0f, "%"),
+    flag("vibeSync", "Sync", false),
+    choice("vibeDiv", "Division", FxDsp::kNoteChoices, 1.0f)};
+
+constexpr ParamSpec kBbd[] = {
+    on("bbdOn"),
+    flt("bbdTime", "Time", 20.0f, 600.0f, 0.1f, 320.0f, "ms", 0.6f),
+    flag("bbdSync", "Sync", false),
+    choice("bbdDiv", "Division", FxDsp::kNoteChoices, 1.0f),
+    flt("bbdFb", "Feedback", 0.0f, 110.0f, 0.1f, 40.0f, "%"),
+    flt("bbdMix", "Mix", 0.0f, 100.0f, 0.1f, 30.0f, "%"),
+    flt("bbdMod", "Modulation", 0.0f, 100.0f, 0.1f, 25.0f, "%")};
+
+constexpr ParamSpec kVol[] = {
+    on("volOn"),
+    flt("volLevel", "Volume", 0.0f, 100.0f, 0.1f, 100.0f, "%"),
+    choice("volTaper", "Taper", "Audio|Linear", 0.0f),
+    flt("volMin", "Minimum", 0.0f, 100.0f, 0.1f, 0.0f, "%")};
+
+constexpr ParamSpec kUtil[] = {
+    on("utlOn"),
+    flt("utlGain", "Gain", -24.0f, 24.0f, 0.1f, 0.0f, "dB"),
+    flt("utlPan", "Pan", -100.0f, 100.0f, 0.1f, 0.0f, ""),
+    flt("utlWidth", "Width", 0.0f, 200.0f, 0.1f, 100.0f, "%"),
+    choice("utlInvert", "Polarity", "Normal|Invert L|Invert R|Invert L+R", 0.0f),
+    flag("utlMono", "Mono", false)};
+
+constexpr ParamSpec kMet[] = {
+    on("metOn"),
+    flt("metLevel", "Level", -40.0f, 0.0f, 0.1f, -12.0f, "dB"),
+    flt("metBeats", "Beats", 1.0f, 12.0f, 1.0f, 4.0f, ""),
+    flag("metAccent", "Accent", true),
+    choice("metSound", "Sound", "Click|Beep|Wood", 0.0f)};
+
+constexpr ParamSpec kLoop[] = {
+    on("loopOn"),
+    flt("loopLevel", "Level", 0.0f, 100.0f, 0.1f, 100.0f, "%"),
+    flt("loopFb", "Feedback", 0.0f, 100.0f, 0.1f, 100.0f, "%"),
+    flag("loopHalf", "Half speed", false),
+    flag("loopRev", "Reverse", false)};
+
 constexpr ModuleSpec kModules[] = {
     {SignalChain::Stage::PitchHarmonizer, "Harmonizer", "HARM",
      "TD-PSOLA dual-window pitch shifter with spectral-tilt formant lock", kHarm,
@@ -307,6 +372,22 @@ constexpr ModuleSpec kModules[] = {
      "4-band dynamic EQ / multiband compressor", kDyn, (int)(sizeof(kDyn) / sizeof(kDyn[0]))},
     {SignalChain::Stage::NoiseGate, "Gate", "GATE",
      "Lookahead noise gate with hold and sidechain HPF", kGate, (int)(sizeof(kGate) / sizeof(kGate[0]))},
+    {SignalChain::Stage::Tremolo, "Tremolo", "TREM",
+     "Amp tremolo: classic, harmonic crossover, opto lamp or stereo pan", kTrem, (int)(sizeof(kTrem) / sizeof(kTrem[0]))},
+    {SignalChain::Stage::Wah, "Wah", "WAH",
+     "Inductor wah: resonant low-pass swept by a pedal, an LFO or your attack", kWah, (int)(sizeof(kWah) / sizeof(kWah[0]))},
+    {SignalChain::Stage::Vibe, "Vibe", "VIBE",
+     "Four lamp-driven phase stages with the slow-cooling throb of the bulb", kVibe, (int)(sizeof(kVibe) / sizeof(kVibe[0]))},
+    {SignalChain::Stage::DelayAnalog, "Analog Delay", "BBD",
+     "Bucket-brigade delay: darker as it gets longer, bends when the time moves", kBbd, (int)(sizeof(kBbd) / sizeof(kBbd[0]))},
+    {SignalChain::Stage::Volume, "Volume", "VOL",
+     "Volume pedal with audio or linear taper, for swells and an expression pedal", kVol, (int)(sizeof(kVol) / sizeof(kVol[0]))},
+    {SignalChain::Stage::Utility, "Utility", "UTIL",
+     "Gain, pan, stereo width, polarity and mono", kUtil, (int)(sizeof(kUtil) / sizeof(kUtil[0]))},
+    {SignalChain::Stage::Metronome, "Metronome", "CLICK",
+     "Click on the tempo, accented on the first beat", kMet, (int)(sizeof(kMet) / sizeof(kMet[0]))},
+    {SignalChain::Stage::Looper, "Looper", "LOOP",
+     "One-minute stereo looper with overdub, undo, half speed and reverse", kLoop, (int)(sizeof(kLoop) / sizeof(kLoop[0]))},
     {SignalChain::Stage::Tuner, "Tuner", "TUNE",
      "YIN mono tuner from 25 Hz and strummed polyphonic tuner", kTun, (int)(sizeof(kTun) / sizeof(kTun[0]))}};
 }  // namespace

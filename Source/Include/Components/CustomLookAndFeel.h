@@ -105,7 +105,12 @@ class CustomLookAndFeel : public juce::LookAndFeel_V4 {
         Delay,
         Mod,
         Dynamics,
-        Tuner
+        Tuner,
+        Wah,
+        Volume,
+        Utility,
+        Metronome,
+        Looper
     };
 
     void drawRaisedPanel(juce::Graphics& g,

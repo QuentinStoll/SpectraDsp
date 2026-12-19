@@ -1,9 +1,12 @@
 #include "Components/FxVisualDisplay.h"
 
 #include <cmath>
+#include <complex>
+#include <functional>
 #include <vector>
 
 #include "Fx/FxDsp.h"
+#include "Fx/FxExtra.h"
 #include "Localisation.h"
 #include "Stylesheet.h"
 
@@ -52,13 +55,15 @@ juce::String milliseconds(float ms) {
 }
 
 bool isDelay(Stage stage) {
-    return stage == Stage::DelayTape || stage == Stage::DelayPingPong || stage == Stage::DelayDark || stage == Stage::DelayReverse;
+    return stage == Stage::DelayTape || stage == Stage::DelayPingPong || stage == Stage::DelayDark || stage == Stage::DelayReverse ||
+           stage == Stage::DelayAnalog;
 }
 bool isReverb(Stage stage) {
     return stage == Stage::ReverbPlate || stage == Stage::ReverbHall || stage == Stage::ReverbShimmer || stage == Stage::ReverbSpring || stage == Stage::ReverbGranular;
 }
 bool isModulation(Stage stage) {
-    return stage == Stage::ChorusEnsemble || stage == Stage::ChorusLead || stage == Stage::Phaser4 || stage == Stage::Phaser8 || stage == Stage::FlangerSubtle || stage == Stage::FlangerHard;
+    return stage == Stage::ChorusEnsemble || stage == Stage::ChorusLead || stage == Stage::Phaser4 || stage == Stage::Phaser8 ||
+           stage == Stage::FlangerSubtle || stage == Stage::FlangerHard || stage == Stage::Vibe;
 }
 bool isDynamics(Stage stage) {
     return stage == Stage::CompBlack || stage == Stage::CompBrutal || stage == Stage::CompClear || stage == Stage::NoiseGate;
@@ -100,8 +105,18 @@ FxVisualDisplay::FxVisualDisplay() {
     setInterceptsMouseClicks(false, false);
 }
 
+bool isOwnPicture(Stage stage) {
+    return stage == Stage::Tremolo || stage == Stage::Wah || stage == Stage::Volume || stage == Stage::Utility ||
+           stage == Stage::Metronome || stage == Stage::Looper;
+}
+
 bool FxVisualDisplay::hasVisual(SignalChain::Stage stage) noexcept {
-    return isDelay(stage) || isReverb(stage) || isModulation(stage) || isDynamics(stage) || isEq(stage) || isPitch(stage);
+    return isDelay(stage) || isReverb(stage) || isModulation(stage) || isDynamics(stage) || isEq(stage) || isPitch(stage) ||
+           isOwnPicture(stage);
+}
+
+void FxVisualDisplay::setLooper(const FxDsp::LooperSnapshot& snapshot) {
+    _looper = snapshot;
 }
 
 void FxVisualDisplay::setStage(SignalChain::Stage stage, Reader reader) {
@@ -135,8 +150,20 @@ juce::Colour FxVisualDisplay::colour() const {
     if (isReverb(_stage)) {
         return ProfilerStyle::Colors::rigReverb;
     }
-    if (_stage == Stage::Phaser4 || _stage == Stage::Phaser8) {
+    if (_stage == Stage::Phaser4 || _stage == Stage::Phaser8 || _stage == Stage::Vibe) {
         return ProfilerStyle::Colors::rigPhaser;
+    }
+    if (_stage == Stage::Tremolo) {
+        return ProfilerStyle::Colors::rigChorus;
+    }
+    if (_stage == Stage::Wah) {
+        return ProfilerStyle::Colors::rigWah;
+    }
+    if (_stage == Stage::Looper) {
+        return ProfilerStyle::Colors::rigLooper;
+    }
+    if (_stage == Stage::Volume || _stage == Stage::Utility || _stage == Stage::Metronome) {
+        return ProfilerStyle::Colors::rigUtility;
     }
     if (_stage == Stage::FlangerSubtle || _stage == Stage::FlangerHard) {
         return ProfilerStyle::Colors::rigFlanger;
@@ -175,6 +202,18 @@ void FxVisualDisplay::paint(juce::Graphics& g) {
         paintEq(g, area);
     } else if (isPitch(_stage)) {
         paintPitch(g, area);
+    } else if (_stage == Stage::Tremolo) {
+        paintTremolo(g, area);
+    } else if (_stage == Stage::Wah) {
+        paintWah(g, area);
+    } else if (_stage == Stage::Volume) {
+        paintVolume(g, area);
+    } else if (_stage == Stage::Utility) {
+        paintUtility(g, area);
+    } else if (_stage == Stage::Metronome) {
+        paintMetronome(g, area);
+    } else if (_stage == Stage::Looper) {
+        paintLooper(g, area);
     }
 }
 
@@ -203,8 +242,9 @@ void FxVisualDisplay::paintDelay(juce::Graphics& g, juce::Rectangle<float> area)
                 const float beats[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
                 const char* names[] = {"1/16", "1/8", "1/8.", "1/4", "1/4.", "1/2", "1/2.", "1"};
                 const int division = juce::jlimit(0, 7, (int)get("pingDiv", 3.0f));
-                timeMs = 60000.0f * beats[division] / 120.0f;
-                timeText = juce::String(names[division]) + " @ 120 BPM";
+                const float bpm = juce::jlimit(40.0f, 300.0f, get("tempo", 120.0f));
+                timeMs = 60000.0f * beats[division] / bpm;
+                timeText = juce::String(names[division]) + " @ " + juce::String(juce::roundToInt(bpm)) + " BPM";
             }
             feedback = juce::jlimit(0.0f, 0.9f, get("pingFb", 35.0f) * 0.01f);
             mix = get("pingMix", 28.0f);
@@ -224,6 +264,21 @@ void FxVisualDisplay::paintDelay(juce::Graphics& g, juce::Rectangle<float> area)
             const int mode = (int)get("revdMode", 1.0f);
             reverse = mode == 1;
             freeze = mode == 2;
+            break;
+        }
+        case Stage::DelayAnalog: {
+            FxDsp::AnalogDelaySettings analog;
+            analog.timeMs = get("bbdTime", 320.0f);
+            analog.sync = get("bbdSync", 0.0f) > 0.5f;
+            analog.division = (int)get("bbdDiv", 1.0f);
+            analog.bpm = juce::jlimit(40.0f, 300.0f, get("tempo", 120.0f));
+            timeMs = FxDsp::AnalogDelay::effectiveTimeMs(analog);
+            feedback = juce::jlimit(0.0f, 0.95f, get("bbdFb", 40.0f) * 0.01f);
+            mix = get("bbdMix", 30.0f);
+            wobble = get("bbdMod", 25.0f) * 0.01f;
+            // The buckets darken every repeat, more as the delay grows.
+            darkness = juce::jlimit(0.2f, 1.0f, 2600.0f / FxDsp::AnalogDelay::bandwidthHz(timeMs) * 0.35f);
+            timeText = milliseconds(timeMs) + "  /  " + juce::String(FxDsp::AnalogDelay::bandwidthHz(timeMs) / 1000.0f, 1) + " kHz";
             break;
         }
         default:
@@ -482,6 +537,14 @@ void FxVisualDisplay::paintModulation(juce::Graphics& g, juce::Rectangle<float> 
             shape = 2;
             voices = 2;
             break;
+        case Stage::Vibe:
+            rate = get("vibeRate", 2.0f);
+            if (get("vibeSync", 0.0f) > 0.5f) {
+                rate = juce::jlimit(40.0f, 300.0f, get("tempo", 120.0f)) / 60.0f / FxDsp::noteBeats((int)get("vibeDiv", 1.0f));
+            }
+            depth = 0.2f + 0.8f * get("vibeInt", 70.0f) * 0.01f;
+            shape = 3;
+            break;
         default:
             break;
     }
@@ -496,6 +559,10 @@ void FxVisualDisplay::paintModulation(juce::Graphics& g, juce::Rectangle<float> 
         }
         if (shape == 2) {
             return std::tanh(tri * 5.0f) / std::tanh(5.0f);
+        }
+        if (shape == 3) {
+            // The bulb: lit briefly, dark for longer.
+            return 2.0f * std::pow(0.5f + 0.5f * std::sin(juce::MathConstants<float>::twoPi * x), 1.8f) - 1.0f;
         }
         return std::sin(juce::MathConstants<float>::twoPi * x);
     };
@@ -818,5 +885,286 @@ void FxVisualDisplay::paintPitch(juce::Graphics& g, juce::Rectangle<float> area)
         juce::Path head;
         head.addTriangle(xFor(semis), y, xFor(semis) + dir * 7.0f, y - 4.0f, xFor(semis) + dir * 7.0f, y + 4.0f);
         g.fillPath(head);
+    }
+}
+
+namespace {
+juce::Path curveThrough(juce::Rectangle<float> area, int points, const std::function<float(float)>& yForT) {
+    juce::Path path;
+    for (int point = 0; point <= points; ++point) {
+        const float t = (float)point / (float)points;
+        const float x = area.getX() + area.getWidth() * t;
+        const float y = yForT(t);
+        if (point == 0) {
+            path.startNewSubPath(x, y);
+        } else {
+            path.lineTo(x, y);
+        }
+    }
+    return path;
+}
+}  // namespace
+
+// The volume envelope for the next two seconds; harmonic shows lows against highs, pan left against right.
+void FxVisualDisplay::paintTremolo(juce::Graphics& g, juce::Rectangle<float> area) const {
+    FxDsp::TremoloSettings settings;
+    settings.mode = (int)get("tremMode", 0.0f);
+    settings.rate = get("tremRate", 4.5f);
+    settings.depth = get("tremDepth", 60.0f);
+    settings.shape = get("tremShape", 30.0f);
+    settings.sync = get("tremSync", 0.0f) > 0.5f;
+    settings.division = (int)get("tremDiv", 2.0f);
+    settings.bpm = juce::jlimit(40.0f, 300.0f, get("tempo", 120.0f));
+    FxDsp::Tremolo maths;
+    const float rate = maths.rateHz(settings);
+    const char* modes[] = {"Classic", "Harmonic", "Opto", "Pan"};
+    caption(g, area.removeFromTop(12.0f), tr(modes[juce::jlimit(0, 3, settings.mode)]), juce::String(rate, rate < 10.0f ? 2 : 1) + " Hz");
+    area.removeFromTop(4.0f);
+    constexpr float window = 1.0f;
+    const float depth = juce::jlimit(0.0f, 1.0f, settings.depth * 0.01f);
+    const float hardness = 0.05f + juce::jlimit(0.0f, 100.0f, settings.shape) * 0.09f;
+    const float norm = 1.0f / std::tanh(hardness);
+    const float now = (float)std::fmod(_clock * rate, 1.0);
+    auto u = [&](float t) { return 0.5f + 0.5f * std::tanh(hardness * std::sin(juce::MathConstants<float>::twoPi * (now + t * window * rate))) * norm; };
+    // Opto: the light-dependent resistor lags behind the lamp, as in the audio.
+    std::vector<float> opto((size_t)kCurvePoints + 1, 0.0f);
+    if (settings.mode == 2) {
+        const float dt = window / (float)kCurvePoints;
+        float ldr = 0.5f;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int point = 0; point <= kCurvePoints; ++point) {
+                const float target = u((float)point / (float)kCurvePoints);
+                const float coef = 1.0f - std::exp(-dt / (target > ldr ? 0.004f : 0.045f));
+                ldr += coef * (target - ldr);
+                opto[(size_t)point] = ldr;
+            }
+        }
+    }
+    g.setColour(kGrid);
+    for (float level : {0.25f, 0.5f, 0.75f}) {
+        g.drawHorizontalLine(juce::roundToInt(area.getBottom() - area.getHeight() * level), area.getX(), area.getRight());
+    }
+    g.setColour(kAxis);
+    g.drawHorizontalLine(juce::roundToInt(area.getY() + 1.0f), area.getX(), area.getRight());
+    const auto base = colour();
+    auto yFor = [&](float gain) { return area.getBottom() - area.getHeight() * juce::jlimit(0.0f, 1.0f, gain); };
+    auto gainAt = [&](float t, bool second) {
+        const float value = settings.mode == 2 ? opto[(size_t)juce::jlimit(0, kCurvePoints, juce::roundToInt(t * (float)kCurvePoints))] : u(t);
+        return 1.0f - depth * (second ? 1.0f - value : value);
+    };
+    const bool twoCurves = settings.mode == 1 || settings.mode == 3;
+    if (twoCurves) {
+        auto other = curveThrough(area, kCurvePoints, [&](float t) { return yFor(gainAt(t, true)); });
+        strokeGlow(g, other, base.withRotatedHue(0.12f).withAlpha(0.8f), 1.1f, _bypassed);
+    }
+    auto main = curveThrough(area, kCurvePoints, [&](float t) { return yFor(gainAt(t, false)); });
+    fillUnder(g, main, area, base, _bypassed);
+    strokeGlow(g, main, base, 1.5f, _bypassed);
+    if (twoCurves) {
+        g.setFont(ProfilerStyle::Fonts::micro());
+        g.setColour(ProfilerStyle::Colors::textMuted);
+        const auto labels = area.removeFromBottom(12.0f);
+        g.drawText(settings.mode == 1 ? tr("Bass") + "  /  " + tr("Treble") : juce::String("L  /  R"), labels, juce::Justification::centredRight);
+    }
+}
+
+// The response of the filter where the pedal is now, inside the range it sweeps.
+void FxVisualDisplay::paintWah(juce::Graphics& g, juce::Rectangle<float> area) const {
+    struct Model {
+        float low, high, q;
+    };
+    const Model models[] = {{380.0f, 2300.0f, 5.0f}, {450.0f, 1650.0f, 6.5f}, {260.0f, 3300.0f, 3.6f}};
+    const int modelIndex = juce::jlimit(0, 2, (int)get("wahModel", 0.0f));
+    const auto& model = models[modelIndex];
+    const int mode = juce::jlimit(0, 2, (int)get("wahMode", 2.0f));
+    // Live position from the audio when there is one, else the knob.
+    const float position = _levelDb > -79.0f ? juce::jlimit(0.0f, 1.0f, _levelDb * 0.01f) : get("wahPos", 50.0f) * 0.01f;
+    const float q = juce::jlimit(1.2f, 14.0f, model.q * std::exp2((get("wahRes", 55.0f) - 50.0f) / 50.0f));
+    const float peakHz = model.low * std::exp2(std::log2(model.high / model.low) * position);
+    const char* modes[] = {"Pedal", "Auto", "Envelope"};
+    caption(g, area.removeFromTop(12.0f), tr(modes[mode]), juce::String(juce::roundToInt(peakHz)) + " Hz");
+    area.removeFromTop(4.0f);
+    auto axis = area.removeFromBottom(12.0f);
+    auto xFor = [&](float hz) { return area.getX() + area.getWidth() * std::log(hz / 100.0f) / std::log(100.0f); };
+    constexpr float topDb = 24.0f;
+    constexpr float bottomDb = -24.0f;
+    auto yFor = [&](float db) { return area.getY() + area.getHeight() * (topDb - juce::jlimit(bottomDb, topDb, db)) / (topDb - bottomDb); };
+    // The sweep range.
+    g.setColour(colour().withAlpha(0.07f));
+    g.fillRect(juce::Rectangle<float>::leftTopRightBottom(xFor(model.low), area.getY(), xFor(model.high), area.getBottom()));
+    g.setColour(kGrid);
+    for (float db : {-12.0f, 12.0f}) {
+        g.drawHorizontalLine(juce::roundToInt(yFor(db)), area.getX(), area.getRight());
+    }
+    g.setFont(ProfilerStyle::Fonts::micro());
+    const float markers[] = {200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f};
+    const char* names[] = {"200", "500", "1k", "2k", "5k"};
+    for (int index = 0; index < 5; ++index) {
+        g.setColour(kGrid);
+        g.drawVerticalLine(juce::roundToInt(xFor(markers[index])), area.getY(), area.getBottom());
+        g.setColour(ProfilerStyle::Colors::textMuted);
+        g.drawText(names[index], juce::Rectangle<float>(30.0f, axis.getHeight()).withCentre({xFor(markers[index]), axis.getCentreY()}),
+                   juce::Justification::centred);
+    }
+    g.setColour(kAxis);
+    g.drawHorizontalLine(juce::roundToInt(yFor(0.0f)), area.getX(), area.getRight());
+    // Analog prototype of what the audio runs: low-pass plus a little band-pass.
+    const float trim = 20.0f * std::log10(0.62f * std::sqrt(5.0f / q));
+    auto curve = curveThrough(area, kCurvePoints, [&](float t) {
+        const float hz = 100.0f * std::pow(100.0f, t);
+        const std::complex<float> s(0.0f, hz / peakHz);
+        const std::complex<float> denominator = s * s + s / q + 1.0f;
+        const std::complex<float> response = (1.0f + 0.35f * s) / denominator;
+        return yFor(20.0f * std::log10(std::abs(response) + 1.0e-6f) + trim);
+    });
+    fillUnder(g, curve, area, colour(), _bypassed);
+    strokeGlow(g, curve, colour(), 1.5f, _bypassed);
+    // The treadle: a bar under the graph from heel to toe.
+    auto treadle = area.removeFromBottom(5.0f).withTrimmedLeft(xFor(model.low) - area.getX()).withRight(xFor(model.high));
+    g.setColour(kAxis);
+    g.fillRoundedRectangle(treadle, 2.0f);
+    g.setColour(colour().withAlpha(_bypassed ? 0.4f : 1.0f));
+    g.fillEllipse(juce::Rectangle<float>(9.0f, 9.0f).withCentre({xFor(peakHz), treadle.getCentreY()}));
+}
+
+// Output against pedal travel: the taper, the floor and where the pedal is.
+void FxVisualDisplay::paintVolume(juce::Graphics& g, juce::Rectangle<float> area) const {
+    FxDsp::VolumeSettings settings;
+    settings.level = get("volLevel", 100.0f);
+    settings.taper = (int)get("volTaper", 0.0f);
+    settings.minimum = get("volMin", 0.0f);
+    const float gain = FxDsp::VolumePedal::gainFor(settings);
+    caption(g, area.removeFromTop(12.0f), tr("Volume"), gain <= 1.0e-5f ? juce::String("-inf dB") : juce::String(gainToDb(gain), 1) + " dB");
+    area.removeFromTop(4.0f);
+    constexpr float floorDb = -60.0f;
+    auto yFor = [&](float g2) { return area.getBottom() - area.getHeight() * juce::jlimit(0.0f, 1.0f, (gainToDb(g2) - floorDb) / -floorDb); };
+    g.setColour(kGrid);
+    for (float db : {-12.0f, -24.0f, -36.0f, -48.0f}) {
+        g.drawHorizontalLine(juce::roundToInt(area.getBottom() - area.getHeight() * (db - floorDb) / -floorDb), area.getX(), area.getRight());
+    }
+    for (float travel : {0.25f, 0.5f, 0.75f}) {
+        g.drawVerticalLine(juce::roundToInt(area.getX() + area.getWidth() * travel), area.getY(), area.getBottom());
+    }
+    auto curve = curveThrough(area, kCurvePoints, [&](float t) {
+        auto at = settings;
+        at.level = t * 100.0f;
+        return yFor(FxDsp::VolumePedal::gainFor(at));
+    });
+    fillUnder(g, curve, area, colour(), _bypassed);
+    strokeGlow(g, curve, colour(), 1.5f, _bypassed);
+    const auto dot = juce::Point<float>(area.getX() + area.getWidth() * juce::jlimit(0.0f, 1.0f, settings.level * 0.01f), yFor(gain));
+    g.setColour(ProfilerStyle::Colors::lightestGrey.withAlpha(_bypassed ? 0.4f : 1.0f));
+    g.fillEllipse(juce::Rectangle<float>(10.0f, 10.0f).withCentre(dot));
+}
+
+// Where the signal sits between the speakers, how wide, and at what gain.
+void FxVisualDisplay::paintUtility(juce::Graphics& g, juce::Rectangle<float> area) const {
+    const float gainDb = get("utlGain", 0.0f);
+    const float pan = juce::jlimit(-100.0f, 100.0f, get("utlPan", 0.0f)) * 0.01f;
+    const bool mono = get("utlMono", 0.0f) > 0.5f;
+    const float width = mono ? 0.0f : juce::jlimit(0.0f, 2.0f, get("utlWidth", 100.0f) * 0.01f);
+    const int invert = (int)get("utlInvert", 0.0f);
+    caption(g, area.removeFromTop(12.0f), mono ? tr("Mono") : tr("Width") + " " + juce::String(juce::roundToInt(width * 100.0f)) + " %",
+            (gainDb >= 0.0f ? "+" : "") + juce::String(gainDb, 1) + " dB");
+    area.removeFromTop(4.0f);
+    // A half circle seen from the listener: left speaker, centre, right speaker.
+    const auto centre = juce::Point<float>(area.getCentreX(), area.getBottom() - 4.0f);
+    const float radius = juce::jmin(area.getWidth() * 0.45f, area.getHeight() - 8.0f);
+    juce::Path arc;
+    arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+    g.setColour(kAxis);
+    g.strokePath(arc, juce::PathStrokeType(1.0f));
+    g.setFont(ProfilerStyle::Fonts::micro());
+    g.setColour(ProfilerStyle::Colors::textMuted);
+    g.drawText(invert == 1 || invert == 3 ? "L  -" : "L", juce::Rectangle<float>(30.0f, 12.0f).withCentre({centre.x - radius, centre.y - 8.0f}), juce::Justification::centred);
+    g.drawText(invert == 2 || invert == 3 ? "R  -" : "R", juce::Rectangle<float>(30.0f, 12.0f).withCentre({centre.x + radius, centre.y - 8.0f}), juce::Justification::centred);
+    // The image: centred on the pan, spread by the width.
+    const float spread = 0.5f * width;
+    const float from = juce::jlimit(-1.0f, 1.0f, pan - spread);
+    const float to = juce::jlimit(-1.0f, 1.0f, pan + spread);
+    const float level = juce::jlimit(0.15f, 1.0f, (gainDb + 24.0f) / 48.0f + 0.25f);
+    juce::Path image;
+    const float inner = radius * (1.0f - 0.55f * level);
+    image.addCentredArc(centre.x, centre.y, radius - 2.0f, radius - 2.0f, 0.0f, from * juce::MathConstants<float>::halfPi,
+                        juce::jmax(from + 0.02f, to) * juce::MathConstants<float>::halfPi, true);
+    image.addCentredArc(centre.x, centre.y, inner, inner, 0.0f, juce::jmax(from + 0.02f, to) * juce::MathConstants<float>::halfPi,
+                        from * juce::MathConstants<float>::halfPi, false);
+    image.closeSubPath();
+    g.setColour(colour().withAlpha(_bypassed ? 0.1f : 0.3f));
+    g.fillPath(image);
+    g.setColour(colour().withAlpha(_bypassed ? 0.35f : 0.95f));
+    g.strokePath(image, juce::PathStrokeType(1.3f));
+    const float angle = pan * juce::MathConstants<float>::halfPi;
+    g.drawLine(centre.x, centre.y, centre.x + std::sin(angle) * radius, centre.y - std::cos(angle) * radius, 1.0f);
+}
+
+// One dot per beat of the bar; the one sounding lights up, the first is the accent.
+void FxVisualDisplay::paintMetronome(juce::Graphics& g, juce::Rectangle<float> area) const {
+    const int beats = juce::jlimit(1, 12, juce::roundToInt(get("metBeats", 4.0f)));
+    const float bpm = juce::jlimit(40.0f, 300.0f, get("tempo", 120.0f));
+    caption(g, area.removeFromTop(12.0f), tr("Bar"), juce::String(beats) + " " + tr("Beats").toLowerCase());
+    const int beat = _levelDb > -79.0f ? juce::jlimit(0, beats - 1, juce::roundToInt(_levelDb)) : 0;
+    const float phase = juce::jlimit(0.0f, 1.0f, _reductionDb);
+    auto numbers = area.removeFromTop(area.getHeight() * 0.55f);
+    g.setFont(ProfilerStyle::Fonts::bold(juce::jmin(46.0f, numbers.getHeight() * 0.8f)));
+    g.setColour(ProfilerStyle::Colors::lightestGrey.withAlpha(_bypassed ? 0.4f : 1.0f));
+    g.drawText(juce::String(bpm, bpm < 100.0f ? 1 : 0) + " " + tr("BPM"), numbers, juce::Justification::centred);
+    const float size = juce::jmin(area.getHeight() * 0.6f, area.getWidth() / (float)(beats * 2));
+    const float gap = (area.getWidth() - size * (float)beats) / (float)(beats + 1);
+    const bool accent = get("metAccent", 1.0f) > 0.5f;
+    for (int index = 0; index < beats; ++index) {
+        auto dot = juce::Rectangle<float>(size, size).withPosition(area.getX() + gap + (float)index * (size + gap), area.getCentreY() - size * 0.5f);
+        const bool lit = index == beat && !_bypassed;
+        const auto tone = index == 0 && accent ? ProfilerStyle::Colors::rigLooper : colour();
+        if (lit) {
+            const float glow = 1.0f - phase;
+            g.setColour(tone.withAlpha(0.25f * glow));
+            g.fillEllipse(dot.expanded(size * 0.35f * glow));
+            g.setColour(tone.withAlpha(0.55f + 0.45f * glow));
+            g.fillEllipse(dot);
+        } else {
+            g.setColour(tone.withAlpha(0.35f));
+            g.drawEllipse(dot.reduced(1.0f), 1.4f);
+        }
+    }
+}
+
+// The loop as a waveform, the play head on it, the state and the time.
+void FxVisualDisplay::paintLooper(juce::Graphics& g, juce::Rectangle<float> area) const {
+    using State = FxDsp::LooperState;
+    const char* names[] = {"Empty", "Recording", "Playing", "Overdubbing", "Stopped"};
+    const auto state = _looper.state;
+    caption(g, area.removeFromTop(12.0f), tr(names[juce::jlimit(0, 4, (int)state)]),
+            tr("{0} s of {1} s", {juce::String(_looper.lengthSeconds, 1), juce::String(juce::roundToInt(_looper.maxSeconds))}));
+    area.removeFromTop(4.0f);
+    const auto recording = juce::Colour(0xffEF4444);
+    const auto tone = state == State::Recording || state == State::Overdubbing ? recording : colour();
+    if (state == State::Empty) {
+        g.setFont(ProfilerStyle::Fonts::control());
+        g.setColour(ProfilerStyle::Colors::textMuted);
+        g.drawText(tr("Press Record to start a loop"), area, juce::Justification::centred);
+        return;
+    }
+    g.setColour(kAxis);
+    g.drawHorizontalLine(juce::roundToInt(area.getCentreY()), area.getX(), area.getRight());
+    const auto& peaks = _looper.overview;
+    const float bins = (float)peaks.size();
+    float loudest = 0.05f;
+    for (auto peak : peaks) {
+        loudest = juce::jmax(loudest, peak);
+    }
+    const float barWidth = area.getWidth() / bins;
+    // While recording the picture grows against the time recorded so far.
+    for (size_t bin = 0; bin < peaks.size(); ++bin) {
+        const float h = area.getHeight() * 0.48f * juce::jlimit(0.0f, 1.0f, peaks[bin] / loudest);
+        const float x = area.getX() + barWidth * (float)bin;
+        const bool played = state != State::Recording && (float)bin / bins <= _looper.position;
+        g.setColour(tone.withAlpha(_bypassed ? 0.25f : (played ? 0.95f : 0.55f)));
+        g.fillRect(juce::Rectangle<float>(juce::jmax(1.0f, barWidth - 1.0f), juce::jmax(1.0f, 2.0f * h)).withCentre({x + barWidth * 0.5f, area.getCentreY()}));
+    }
+    if (state != State::Recording) {
+        const float x = area.getX() + area.getWidth() * _looper.position;
+        g.setColour(ProfilerStyle::Colors::lightestGrey.withAlpha(state == State::Stopped ? 0.4f : 1.0f));
+        g.drawLine(x, area.getY(), x, area.getBottom(), 1.5f);
     }
 }

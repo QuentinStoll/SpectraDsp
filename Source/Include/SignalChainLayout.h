@@ -102,19 +102,30 @@ enum class Stage : int {
     EqDynamic = 28,
     NoiseGate = 29,
     Tuner = 30,
-    PitchDrop = 31
+    PitchDrop = 31,
+    Tremolo = 32,
+    Wah = 33,
+    Vibe = 34,
+    DelayAnalog = 35,
+    Volume = 36,
+    Utility = 37,
+    Metronome = 38,
+    Looper = 39
 };
+
+// Highest stage value in use; new stages are appended so saved presets keep their meaning.
+constexpr Stage lastStage = Stage::Looper;
 
 constexpr int effectStageCount = static_cast<int>(Stage::Tuner);
 
 inline constexpr bool isKnownStage(Stage stage) noexcept {
     const auto value = static_cast<int>(stage);
-    return value >= static_cast<int>(Stage::Empty) && value <= static_cast<int>(Stage::PitchDrop);
+    return value >= static_cast<int>(Stage::Empty) && value <= static_cast<int>(lastStage);
 }
 
 inline constexpr bool isEffectStage(Stage stage) noexcept {
     const auto value = static_cast<int>(stage);
-    return value >= static_cast<int>(Stage::Amp) && value <= static_cast<int>(Stage::PitchDrop) &&
+    return value >= static_cast<int>(Stage::Amp) && value <= static_cast<int>(lastStage) &&
            value != static_cast<int>(Stage::DelayTapeExtreme);
 }
 
@@ -246,10 +257,12 @@ struct Layout {
     }
 
     // Five bits per slot (bits 0-59) plus a version nibble (bits 60-63).
-    // Version 0 is the legacy 4-bit layout used by older sessions.
+    // Version 0 is the legacy 4-bit layout used by older sessions. Version 2 adds
+    // a sixth bit per slot, kept in packedExtra(), for stages numbered 32 and up;
+    // older builds read version 2 as an unknown layout and fall back to the default.
     constexpr std::uint64_t packed() const noexcept {
         constexpr int bitsPerSlot = 5;
-        constexpr std::uint64_t version = 1;
+        const std::uint64_t version = packedExtra() != 0 ? 2 : 1;
         std::uint64_t value = version << 60;
         for (int index = 0; index < movableSlotCount; ++index) {
             value |= (static_cast<std::uint64_t>(slots[static_cast<size_t>(index)]) & 0x1F)
@@ -258,7 +271,18 @@ struct Layout {
         return value;
     }
 
-    static constexpr Layout fromPacked(std::uint64_t packed) noexcept {
+    // Bit i holds the sixth bit of slot i.
+    constexpr std::uint16_t packedExtra() const noexcept {
+        std::uint16_t value = 0;
+        for (int index = 0; index < movableSlotCount; ++index) {
+            if ((static_cast<int>(slots[static_cast<size_t>(index)]) & 0x20) != 0) {
+                value = static_cast<std::uint16_t>(value | (1u << index));
+            }
+        }
+        return value;
+    }
+
+    static constexpr Layout fromPacked(std::uint64_t packed, std::uint16_t extra = 0) noexcept {
         constexpr int bitsPerSlot = 5;
         Layout layout;
         const auto version = packed >> 60;
@@ -273,13 +297,17 @@ struct Layout {
             return layout.isValid() ? layout : Layout{};
         }
 
-        if (version != 1) {
+        if (version != 1 && version != 2) {
             return Layout{};
         }
 
         for (int index = 0; index < movableSlotCount; ++index) {
-            layout.slots[static_cast<size_t>(index)] =
-                static_cast<Stage>((packed >> (bitsPerSlot * index)) & 0x1F);
+            auto code = static_cast<int>((packed >> (bitsPerSlot * index)) & 0x1F);
+            if (version == 2 && (extra & (1u << index)) != 0) {
+                code |= 0x20;
+            }
+            const auto stage = static_cast<Stage>(code);
+            layout.slots[static_cast<size_t>(index)] = isKnownStage(stage) ? stage : Stage::Empty;
         }
         layout.retireRemovedStages();
         return layout.isValid() ? layout : Layout{};
@@ -341,6 +369,7 @@ struct ParallelRoute {
 
     void clearPathB() noexcept { pathB.fill(Stage::Empty); }
 
+    // Bits 0-7: split and merge. Bits 8-13: the sixth bit of each path B stage.
     constexpr std::uint32_t packedHeader() const noexcept {
         std::uint32_t value = 0;
         if (splitAfter >= 0) {
@@ -348,6 +377,11 @@ struct ParallelRoute {
         }
         if (mergeAfter >= 0) {
             value |= (static_cast<std::uint32_t>(mergeAfter + 1) & 0x0Fu) << 4;
+        }
+        for (int index = 0; index < pathBCount; ++index) {
+            if ((static_cast<std::uint32_t>(pathB[static_cast<size_t>(index)]) & 0x20u) != 0) {
+                value |= 1u << (8 + index);
+            }
         }
         return value;
     }
@@ -368,8 +402,11 @@ struct ParallelRoute {
         route.splitAfter = splitCode == 0 ? -1 : static_cast<int>(splitCode) - 1;
         route.mergeAfter = mergeCode == 0 ? -1 : static_cast<int>(mergeCode) - 1;
         for (int index = 0; index < pathBCount; ++index) {
-            route.pathB[static_cast<size_t>(index)] =
-                static_cast<Stage>((pathBPacked >> (5 * index)) & 0x1Fu);
+            auto code = (pathBPacked >> (5 * index)) & 0x1Fu;
+            if ((header & (1u << (8 + index))) != 0) {
+                code |= 0x20u;
+            }
+            route.pathB[static_cast<size_t>(index)] = static_cast<Stage>(code);
         }
         if (!route.active()) {
             route.splitAfter = -1;

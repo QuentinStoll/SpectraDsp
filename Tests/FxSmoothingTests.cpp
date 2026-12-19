@@ -182,7 +182,8 @@ class FxSmoothingUnitTests : public juce::UnitTest {
         juce::ScopedNoDenormals noDenormals;
         for (int moduleIndex = 0; moduleIndex < Fx::moduleCount(); ++moduleIndex) {
             const auto& module = Fx::moduleAt(moduleIndex);
-            if (module.stage == SignalChain::Stage::Tuner) {
+            // The metronome's clicks are its job; its own test checks them.
+            if (module.stage == SignalChain::Stage::Tuner || module.stage == SignalChain::Stage::Metronome) {
                 continue;
             }
             defaults(host, module);

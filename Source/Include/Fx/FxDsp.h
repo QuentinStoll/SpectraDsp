@@ -250,11 +250,14 @@ struct AllpassDelay {
     float gain = 0.6f;
 };
 
+// First-order all-pass: 0 deg at DC, -90 deg at the set frequency, -180 deg at Nyquist.
+// (The coefficient used to be (1 - t) / (1 + t), which mirrors the turn to
+// Nyquist minus the frequency: the phasers' notches sat near 23 kHz.)
 struct FirstAllpass {
     void setFrequency(float frequency, double sampleRate) noexcept {
-        const float hz = juce::jlimit(20.0f, (float)(sampleRate * 0.45), frequency);
+        const float hz = juce::jlimit(5.0f, (float)(sampleRate * 0.45), frequency);
         const float t = std::tan(juce::MathConstants<float>::pi * hz / (float)sampleRate);
-        coefficient = (1.0f - t) / (1.0f + t);
+        coefficient = (t - 1.0f) / (t + 1.0f);
     }
 
     float process(float x) noexcept {

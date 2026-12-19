@@ -78,6 +78,52 @@ FxEditPanel::FxEditPanel(ProfilerAudioProcessor& processor)
     _fullScreen.setColour(juce::TextButton::buttonColourId, juce::Colours::black);
     _fullScreen.onClick = [this] { openStageView(); };
     addChildComponent(_fullScreen);
+
+    _actions[0] = &_tap;
+    _actions[1] = &_loopMain;
+    _actions[2] = &_loopStop;
+    _actions[3] = &_loopUndo;
+    _actions[4] = &_loopClear;
+    for (auto* button : _actions) {
+        button->setColour(juce::TextButton::buttonColourId, juce::Colours::black);
+        addChildComponent(*button);
+    }
+    _tap.onClick = [this] {
+        _processor.tapTempo();
+        refreshActions();
+    };
+    _loopMain.onClick = [this] { _processor.looperCommand(FxDsp::LooperCommand::RecordPlayDub); };
+    _loopStop.setButtonText(tr("Stop"));
+    _loopStop.onClick = [this] { _processor.looperCommand(FxDsp::LooperCommand::Stop); };
+    _loopUndo.setButtonText(tr("Undo"));
+    _loopUndo.onClick = [this] { _processor.looperCommand(FxDsp::LooperCommand::Undo); };
+    _loopClear.setButtonText(tr("Clear"));
+    _loopClear.onClick = [this] { _processor.looperCommand(FxDsp::LooperCommand::Clear); };
+}
+
+bool FxEditPanel::usesTempo(SignalChain::Stage stage) noexcept {
+    return stage == SignalChain::Stage::DelayPingPong || stage == SignalChain::Stage::Tremolo || stage == SignalChain::Stage::Vibe ||
+           stage == SignalChain::Stage::DelayAnalog || stage == SignalChain::Stage::Metronome;
+}
+
+void FxEditPanel::refreshActions() {
+    _tap.setButtonText(tr("Tap") + "  " + juce::String(juce::roundToInt(_processor.currentTempo())) + " " + tr("BPM"));
+    if (_stage != SignalChain::Stage::Looper) {
+        return;
+    }
+    FxDsp::LooperSnapshot snapshot;
+    _processor.readLooper(snapshot);
+    using State = FxDsp::LooperState;
+    const char* next = snapshot.state == State::Empty     ? "Record"
+                       : snapshot.state == State::Playing ? "Overdub"
+                                                          : "Play";
+    _loopMain.setButtonText(tr(next));
+    const bool recording = snapshot.state == State::Recording || snapshot.state == State::Overdubbing;
+    _loopMain.setColour(juce::TextButton::buttonColourId, recording ? juce::Colour(0xff7F1D1D) : juce::Colours::black);
+    _loopUndo.setEnabled(snapshot.canUndo);
+    _loopStop.setEnabled(snapshot.state != State::Empty && snapshot.state != State::Stopped);
+    _loopClear.setEnabled(snapshot.state != State::Empty);
+    _visual.setLooper(snapshot);
 }
 
 FxEditPanel::~FxEditPanel() {
@@ -179,6 +225,12 @@ void FxEditPanel::rebuild() {
     if (!tuner) {
         closeStageView();
     }
+    const bool looper = _stage == SignalChain::Stage::Looper;
+    _tap.setVisible(usesTempo(_stage));
+    for (int index = 1; index < 5; ++index) {
+        _actions[index]->setVisible(looper);
+    }
+    refreshActions();
 
     for (int index = 1; index < module->paramCount; ++index) {
         const auto& spec = module->params[index];
@@ -217,6 +269,14 @@ void FxEditPanel::rebuild() {
             _order.push_back(toggle.get());
             _flags.push_back({std::move(toggle), std::move(attachment)});
         }
+    }
+    if (usesTempo(_stage)) {
+        // The shared tempo, next to the effect's own settings.
+        auto knob = std::make_unique<CustomKnob>(trText("Tempo"), 40.0f, 300.0f, 120.0f, "BPM", 0.1f);
+        auto attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(_processor._apvts, "tempo", knob->getSlider());
+        addAndMakeVisible(*knob);
+        _order.push_back(knob.get());
+        _knobs.push_back({std::move(knob), std::move(attachment)});
     }
     resized();
 }
@@ -270,10 +330,24 @@ void FxEditPanel::resized() {
         return;
     }
 
+    if (_loopMain.isVisible()) {
+        // Footswitch-sized transport along the whole width, easy to hit on stage.
+        auto strip = area.removeFromBottom(36);
+        area.removeFromBottom(8);
+        const int width = strip.getWidth() / 4;
+        _loopMain.setBounds(strip.removeFromLeft(width).reduced(3, 0));
+        _loopStop.setBounds(strip.removeFromLeft(width).reduced(3, 0));
+        _loopUndo.setBounds(strip.removeFromLeft(width).reduced(3, 0));
+        _loopClear.setBounds(strip.reduced(3, 0));
+    }
     if (_visual.isVisible()) {
         // The effect's picture on the left, its controls on the right.
         _visual.setBounds(area.removeFromLeft(juce::jlimit(220, 520, area.getWidth() * 2 / 5)));
         area.removeFromLeft(10);
+    }
+    if (_tap.isVisible()) {
+        _tap.setBounds(area.removeFromBottom(32).removeFromRight(juce::jmin(220, area.getWidth())));
+        area.removeFromBottom(6);
     }
     if (_order.empty() || area.isEmpty()) {
         return;
@@ -312,6 +386,9 @@ void FxEditPanel::timerCallback() {
         _processor.readFxMeter(_stage, level, reduction);
         _visual.setMeter(level, reduction);
         _visual.setClock(juce::Time::getMillisecondCounterHiRes() * 0.001);
+        if (_stage == SignalChain::Stage::Looper || (usesTempo(_stage) && ++_actionTick % 6 == 0)) {
+            refreshActions();
+        }
         const bool bypassed = _bypass.getToggleState() || !_processor._apvts.getRawParameterValue(Fx::moduleFor(_stage)->bypassId())->load();
         _visual.setBypassed(bypassed);
         _visual.repaint();

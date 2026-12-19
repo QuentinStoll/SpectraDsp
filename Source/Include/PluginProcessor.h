@@ -162,6 +162,12 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     float getRmsLevelOutput() const noexcept;
     bool readTuner(Fx::TunerSnapshot& snapshot) const;
     bool readFxMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const;
+    // Tempo of the synced effects: tap it, set it, read the one in use (host or own).
+    void tapTempo();
+    void setTempo(double bpm);
+    double currentTempo() const noexcept;
+    void looperCommand(FxDsp::LooperCommand command);
+    void readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept;
     SignalChain::Layout getChainLayout() const noexcept;
     void setChainLayout(const SignalChain::Layout& layout);
     void resetChainLayout();
@@ -273,12 +279,21 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     std::atomic<float>* _routeBPanParam{nullptr};
     std::atomic<float>* _routeBPolarityParam{nullptr};
     std::atomic<float>* _routeLevelParam{nullptr};
+    std::atomic<float>* _tempoParam{nullptr};
+    std::atomic<float>* _tempoHostParam{nullptr};
+    std::vector<double> _tapTimes;
 
     std::array<juce::SmoothedValue<float>, EqBands::count> _eqGainSmoothed{};
     std::array<juce::SmoothedValue<float>, EqBands::count> _eqFreqSmoothed{};
     juce::SmoothedValue<float> _cabLowCutSmoothed;
     bool _eqCoeffsDirty{true};
+    // The layout is two words (stages above 31 need a sixth bit); a sequence count
+    // lets the audio thread read both from the same edit.
     std::atomic<std::uint64_t> _chainLayoutPacked{SignalChain::defaultPacked};
+    std::atomic<std::uint16_t> _chainLayoutExtra{0};
+    std::atomic<std::uint32_t> _chainLayoutSequence{0};
+    void storeChainLayout(const SignalChain::Layout& layout);
+    void updateLooperNeed(const SignalChain::Layout& layout);
     std::atomic<std::uint16_t> _slotBypassMask{0};
     std::atomic<std::uint32_t> _routeHeader{0};
     std::atomic<std::uint32_t> _routePathB{0};

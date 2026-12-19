@@ -39,6 +39,9 @@ inline const juce::Colour rigPhaser = juce::Colour(0xffA3E635);
 inline const juce::Colour rigFlanger = juce::Colour(0xff2DD4BF);
 inline const juce::Colour rigDynamics = juce::Colour(0xffFB7185);
 inline const juce::Colour rigTuner = juce::Colour(0xffE4E4E7);
+inline const juce::Colour rigWah = juce::Colour(0xffFACC15);
+inline const juce::Colour rigUtility = juce::Colour(0xff94A3B8);
+inline const juce::Colour rigLooper = juce::Colour(0xff38BDF8);
 
 inline const juce::Colour white = text;
 inline const juce::Colour lightestGrey = juce::Colour(0xff5C5C64);
