@@ -48,15 +48,11 @@ struct RackHost : juce::AudioProcessor {
     juce::AudioProcessorValueTreeState apvts;
 };
 
-// Knobs still to rework in a later pass of the effects review. Each one is listed
-// here on purpose, so a new click anywhere else fails the suite.
+// Knobs allowed above the click limit. Each one is listed here on purpose, so a
+// new click anywhere else fails the suite.
 bool pendingKnob(const juce::String& id) {
-    return id == "harmLatency" || id == "dropLatency" || id == "ngtLook"  // latency changes behind a fade
-           || id == "pingTime" || id == "revdTime"                        // delay pass: crossfade on time change
-           || id == "hallPre"                                             // reverb pass
-           || id.startsWith("grain")                                      // reverb pass: random grains, cut grains
-           || id == "flhDepth"                                            // modulation pass
-           || id == "eqp4G" || id == "eqtHigh";                           // EQ pass: modulation-safe filters
+    // The flanger's hard LFO is close to a square: sweeping its depth is a fast chirp by design.
+    return id == "flhDepth";
 }
 
 void defaults(RackHost& host, const Fx::ModuleSpec& module) {
@@ -186,8 +182,7 @@ class FxSmoothingUnitTests : public juce::UnitTest {
         juce::ScopedNoDenormals noDenormals;
         for (int moduleIndex = 0; moduleIndex < Fx::moduleCount(); ++moduleIndex) {
             const auto& module = Fx::moduleAt(moduleIndex);
-            // The octaver retriggers on a held note; reworked in the pitch pass.
-            if (module.stage == SignalChain::Stage::Tuner || module.stage == SignalChain::Stage::PitchOctaver) {
+            if (module.stage == SignalChain::Stage::Tuner) {
                 continue;
             }
             defaults(host, module);

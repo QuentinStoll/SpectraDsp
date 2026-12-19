@@ -5,6 +5,12 @@
 
 namespace FxDsp {
 namespace {
+// Phasers: 0.5 (dry + all-pass) peaks at the dry level; feedback adds resonance.
+constexpr float kPhaserTrim = 0.8f;
+// Octaver: at 100 % each sub-octave plays about as loud as the note.
+constexpr float kSub1Gain = 6.8f;
+constexpr float kSub2Gain = 18.0f;
+
 float sine(float phase) noexcept {
     return std::sin(juce::MathConstants<float>::twoPi * phase);
 }
@@ -552,10 +558,10 @@ void Octaver::prepare(double newSampleRate, int) {
     sampleRate = juce::jmax(8000.0, newSampleRate);
     for (auto& voice : voices) {
         for (auto& stage : voice.detector) {
-            stage.setLowpass(210.0f, sampleRate);
+            stage.setLowpass(260.0f, sampleRate);
         }
-        voice.subLowpass[0].setLowpass(220.0f, sampleRate);
-        voice.subLowpass[1].setLowpass(110.0f, sampleRate);
+        voice.subLowpass[0].setLowpass(320.0f, sampleRate);
+        voice.subLowpass[1].setLowpass(140.0f, sampleRate);
     }
     reset();
 }
@@ -571,16 +577,21 @@ void Octaver::reset() {
         voice.highpass[1].clear();
         voice.envelope = 0.0f;
         voice.gate = 0.0f;
-        voice.period = 400.0f;
-        voice.sinceEdge = 0;
-        voice.schmitt = false;
-        voice.phase1 = 0.0f;
-        voice.phase2 = 0.0f;
+        voice.armed = false;
+        voice.previousLow = 0.0f;
+        voice.flip1 = 1.0f;
+        voice.flip2 = 1.0f;
+        voice.armed2 = false;
+        voice.previousSub = 0.0f;
+        voice.subEnvelope = 0.0f;
         voice.lastHighpass = -1.0f;
-        voice.lastCutoff = -1.0f;
     }
 }
 
+// The analog octave divider: a flip-flop changes state once per cycle of the
+// fundamental, and the filtered fundamental itself is multiplied by it. The flip
+// happens where that signal crosses zero, so the sub-octave never jumps: it keeps
+// the string's own waveform and envelope, at half the frequency (twice for -2).
 void Octaver::process(int voiceIndex, float* left, float* right, int numSamples, const OctaverSettings& settings) {
     const int index = checkedVoice(voiceIndex);
     if (index < 0 || left == nullptr || right == nullptr) {
@@ -595,12 +606,11 @@ void Octaver::process(int voiceIndex, float* left, float* right, int numSamples,
 
     const float threshold = juce::jmap(settings.trigger, 0.0f, 100.0f, 0.0008f, 0.18f);
     const float attack = ballistics(1.0f, sampleRate);
-    const float release = ballistics(32.0f, sampleRate);
+    const float release = ballistics(40.0f, sampleRate);
     const float openCoef = ballistics(3.0f, sampleRate);
-    const float closeCoef = ballistics(10.0f, sampleRate);
+    const float closeCoef = ballistics(25.0f, sampleRate);
     const float mix1 = settings.mode == 1 ? 0.0f : settings.mix1 * 0.01f;
     const float mix2 = settings.mode == 0 ? 0.0f : settings.mix2 * 0.01f;
-    const int maxPeriod = (int)(sampleRate / 35.0);
 
     for (int sample = 0; sample < numSamples; ++sample) {
         const float mid = 0.5f * (left[sample] + right[sample]);
@@ -608,49 +618,38 @@ void Octaver::process(int voiceIndex, float* left, float* right, int numSamples,
         for (auto& stage : voice.detector) {
             low = stage.process(low);
         }
+        voice.envelope += (std::abs(low) > voice.envelope ? attack : release) * (std::abs(low) - voice.envelope);
 
-        const float rectified = std::abs(mid);
-        const float previous = voice.envelope;
-        voice.envelope += (rectified > voice.envelope ? attack : release) * (rectified - voice.envelope);
-        const float edgeThreshold = juce::jmax(0.004f, voice.envelope * 0.22f);
-        if (!voice.schmitt && low > edgeThreshold) {
-            voice.schmitt = true;
-            if (voice.sinceEdge > 24 && voice.sinceEdge < maxPeriod) {
-                voice.period = voice.period * 0.45f + (float)voice.sinceEdge * 0.55f;
-            }
-            voice.sinceEdge = 0;
-        } else if (voice.schmitt && low < -edgeThreshold) {
-            voice.schmitt = false;
+        // Arm above a fraction of the envelope, flip at the next downward zero crossing.
+        const float arm = juce::jmax(0.0005f, voice.envelope * 0.3f);
+        if (low > arm) {
+            voice.armed = true;
         }
-        ++voice.sinceEdge;
+        if (voice.armed && voice.previousLow >= 0.0f && low < 0.0f) {
+            voice.armed = false;
+            voice.flip1 = -voice.flip1;
+        }
+        voice.previousLow = low;
 
-        if (voice.envelope > previous * 1.8f && voice.envelope > threshold) {
-            voice.phase1 = 0.0f;
-            voice.phase2 = 0.0f;
-        }
-
-        const float period = juce::jmax(32.0f, voice.period);
-        voice.phase1 += 1.0f / (period * 2.0f);
-        voice.phase2 += 1.0f / (period * 4.0f);
-        if (voice.phase1 >= 1.0f) {
-            voice.phase1 -= 1.0f;
-        }
-        if (voice.phase2 >= 1.0f) {
-            voice.phase2 -= 1.0f;
-        }
-
-        const float cutoff = juce::jlimit(50.0f, 500.0f, (float)sampleRate / (period * 2.0f) * 3.0f);
-        if (std::abs(cutoff - voice.lastCutoff) > 8.0f) {
-            voice.subLowpass[0].setLowpass(cutoff, sampleRate);
-            voice.subLowpass[1].setLowpass(cutoff * 0.5f, sampleRate);
-            voice.lastCutoff = cutoff;
-        }
-
-        float sub1 = voice.subLowpass[0].process(voice.phase1 < 0.5f ? 1.0f : -1.0f);
-        float sub2 = voice.subLowpass[1].process(voice.phase2 < 0.5f ? 1.0f : -1.0f);
-        const float target = voice.envelope > threshold ? 1.0f : 0.0f;
+        const float target = voice.envelope > threshold * 0.5f ? 1.0f : 0.0f;
         voice.gate += (target > voice.gate ? openCoef : closeCoef) * (target - voice.gate);
-        float added = (sub1 * mix1 + sub2 * mix2) * voice.gate * juce::jlimit(0.0f, 1.5f, voice.envelope * 2.2f);
+        // The divided signal is a rectified-looking wave; the low-pass makes it round.
+        const float sub1 = voice.subLowpass[0].process(low * voice.flip1);
+        // The second divider works on the first one's output, a clean wave at half the
+        // pitch, so the -2 octave is as pure as the -1 octave.
+        voice.subEnvelope += (std::abs(sub1) > voice.subEnvelope ? attack : release) * (std::abs(sub1) - voice.subEnvelope);
+        if (sub1 > juce::jmax(0.0002f, voice.subEnvelope * 0.3f)) {
+            voice.armed2 = true;
+        }
+        if (voice.armed2 && voice.previousSub >= 0.0f && sub1 < 0.0f) {
+            voice.armed2 = false;
+            voice.flip2 = -voice.flip2;
+        }
+        voice.previousSub = sub1;
+        const float sub2 = voice.subLowpass[1].process(sub1 * voice.flip2);
+        // At 100 % each sub-octave plays about as loud as the note; the -2 octave is a
+        // much smaller part of the divided wave, so it gets more gain.
+        float added = (sub1 * mix1 * kSub1Gain + sub2 * mix2 * kSub2Gain) * voice.gate;
         added = 0.5f * (voice.highpass[0].process(added) + voice.highpass[1].process(added));
         left[sample] = safeSample(left[sample] + added);
         right[sample] = safeSample(right[sample] + added);
@@ -676,6 +675,7 @@ void PlateReverb::reset() {
             delay.clear();
         }
         voice.predelay.clear();
+        voice.pre = 0.0f;
         for (auto& filter : voice.damp) {
             filter.clear();
         }
@@ -709,6 +709,9 @@ void PlateReverb::process(int voiceIndex, float* left, float* right, int numSamp
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 6.6069f;  // +16.4 dB
     const float phaseInc = 0.35f / (float)sampleRate;
     const float hadamard[8][8] = {
         {1, 1, 1, 1, 1, 1, 1, 1},
@@ -726,7 +729,8 @@ void PlateReverb::process(int voiceIndex, float* left, float* right, int numSamp
         const float inRight = right[sample];
         const float mono = 0.5f * (inLeft + inRight);
         voice.predelay.push(mono);
-        const float excited = voice.predelay.read(pre);
+        voice.pre = voice.pre < 1.0f ? pre : voice.pre + 0.0005f * (pre - voice.pre);
+        const float excited = voice.predelay.read(voice.pre);
         voice.phase = wrapPhase(voice.phase + phaseInc);
         const float mod = sine(voice.phase) * millisToSamples(0.8f, sampleRate);
         float taps[8];
@@ -746,7 +750,9 @@ void PlateReverb::process(int voiceIndex, float* left, float* right, int numSamp
             for (int column = 0; column < 8; ++column) {
                 sum += hadamard[row][column] * taps[column];
             }
-            mixed[row] = sum * 0.25f;
+            // 1/sqrt(8) keeps the 8x8 Hadamard lossless; 0.25 lost 3 dB a pass and cut the
+            // decay to a fraction of its setting.
+            mixed[row] = sum * 0.35355339f;
         }
         for (int line = 0; line < 8; ++line) {
             const float damped = dampPole * voice.damp[line].state + (1.0f - dampPole) * mixed[line];
@@ -805,6 +811,7 @@ void HallReverb::reset() {
         }
         voice.predelayL.clear();
         voice.predelayR.clear();
+        voice.pre = 0.0f;
         for (auto& filter : voice.diffuseL) {
             filter.clear();
         }
@@ -844,14 +851,19 @@ void HallReverb::process(int voiceIndex, float* left, float* right, int numSampl
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.2630f;  // -11.6 dB
 
     for (int sample = 0; sample < numSamples; ++sample) {
         const float inLeft = left[sample];
         const float inRight = right[sample];
         voice.predelayL.push(inLeft);
         voice.predelayR.push(inRight);
-        float diffL = voice.predelayL.read(pre);
-        float diffR = voice.predelayR.read(pre);
+        // The pre-delay glides: a jump in the read position clicked when the knob moved.
+        voice.pre = voice.pre < 1.0f ? pre : voice.pre + 0.0005f * (pre - voice.pre);
+        float diffL = voice.predelayL.read(voice.pre);
+        float diffR = voice.predelayR.read(voice.pre);
         for (auto& stage : voice.diffuseL) {
             diffL = stage.process(diffL);
         }
@@ -949,6 +961,9 @@ void ShimmerReverb::process(int voiceIndex, float* left, float* right, int numSa
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.5070f;  // -5.9 dB
 
     for (int sample = 0; sample < numSamples; ++sample) {
         const float inLeft = left[sample];
@@ -1032,10 +1047,15 @@ void SpringReverb::process(int voiceIndex, float* left, float* right, int numSam
     voice.split.setLowpass(900.0f, sampleRate);
     const float taps[] = {19.0f, 27.0f, 36.0f, 48.0f};
     const float tapGain[] = {0.42f, 0.26f, 0.15f, 0.08f};
+    // The four taps are heard; only the last one, at 48 ms, loops back. Feeding all four
+    // back mixed their phases and cut the decay to a third of its setting.
     const float feedback = feedbackForDecay(millisToSamples(48.0f, sampleRate), settings.decay, sampleRate);
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.8318f;  // -1.6 dB
 
     for (int sample = 0; sample < numSamples; ++sample) {
         const float inLeft = left[sample];
@@ -1053,7 +1073,8 @@ void SpringReverb::process(int voiceIndex, float* left, float* right, int numSam
         for (int tap = 0; tap < 4; ++tap) {
             echo += voice.taps.read(millisToSamples(taps[tap], sampleRate)) * tapGain[tap];
         }
-        const float damped = echo * (1.0f - damp) + voice.damp.state * damp;
+        const float loop = voice.taps.read(millisToSamples(48.0f, sampleRate));
+        const float damped = loop * (1.0f - damp) + voice.damp.state * damp;
         voice.damp.state = damped;
         const float ring = (voice.boing[0].process(mono) + voice.boing[1].process(mono)) * (0.04f + boing * 0.12f);
         voice.taps.push(voice.dc.process(dispersed * 0.45f + damped * feedback));
@@ -1105,6 +1126,9 @@ void GranularReverb::process(int voiceIndex, float* left, float* right, int numS
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 1.5849f;  // +4.0 dB
     // Kept in the voice: a local copy reset the feedback path at every block edge.
     float previousLeft = voice.previous[0];
     float previousRight = voice.previous[1];
@@ -1148,8 +1172,9 @@ void GranularReverb::process(int voiceIndex, float* left, float* right, int numS
             const float angle = (grain.pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi;
             wetLeft += sampleL * window * std::cos(angle);
             wetRight += sampleR * window * std::sin(angle);
-            grain.position -= 1.0f;
-            if (++grain.age >= grain.length || grain.position < 2.0f) {
+            // The read delay stays fixed, so the grain plays at the speed it was recorded.
+            // It used to shrink by one sample a sample, which played every grain an octave up.
+            if (++grain.age >= grain.length) {
                 grain.active = false;
             }
         }
@@ -1209,6 +1234,9 @@ void TapeDelay::process(int voiceIndex, float* left, float* right, int numSample
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.3199f;  // -9.9 dB
     const float norm = 1.0f / std::tanh(drive);
 
     for (int sample = 0; sample < numSamples; ++sample) {
@@ -1254,7 +1282,9 @@ void PingPongDelay::reset() {
         for (auto& filter : voice.lp) {
             filter.clear();
         }
-        voice.time = 1000.0f;
+        voice.time = -1.0f;
+        voice.nextTime = -1.0f;
+        voice.fade = 1.0f;
         voice.lastHp = -1.0f;
         voice.lastLp = -1.0f;
     }
@@ -1286,12 +1316,37 @@ void PingPongDelay::process(int voiceIndex, float* left, float* right, int numSa
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.8318f;  // -1.6 dB
 
+    // A clean digital delay does not bend pitch when its time changes: it crossfades
+    // from the old read position to the new one in 40 ms.
+    const float fadeStep = 1.0f / (0.04f * (float)sampleRate);
+    if (voice.time < 0.0f) {
+        voice.time = target;
+        voice.nextTime = target;
+        voice.fade = 1.0f;
+    }
     for (int sample = 0; sample < numSamples; ++sample) {
-        voice.time += (target - voice.time) * 0.002f;
-        const float delay = juce::jmax(2.0f, voice.time);
-        const float echoL = voice.lp[0].process(voice.hp[0].process(voice.left.read(delay)));
-        const float echoR = voice.lp[1].process(voice.hp[1].process(voice.right.read(delay)));
+        if (voice.fade >= 1.0f && std::abs(target - voice.time) > 0.5f) {
+            voice.nextTime = target;
+            voice.fade = 0.0f;
+        }
+        float readL = voice.left.read(juce::jmax(2.0f, voice.time));
+        float readR = voice.right.read(juce::jmax(2.0f, voice.time));
+        if (voice.fade < 1.0f) {
+            voice.fade = juce::jmin(1.0f, voice.fade + fadeStep);
+            const float in = std::sin(voice.fade * juce::MathConstants<float>::halfPi);
+            const float out = std::cos(voice.fade * juce::MathConstants<float>::halfPi);
+            readL = readL * out + voice.left.read(juce::jmax(2.0f, voice.nextTime)) * in;
+            readR = readR * out + voice.right.read(juce::jmax(2.0f, voice.nextTime)) * in;
+            if (voice.fade >= 1.0f) {
+                voice.time = voice.nextTime;
+            }
+        }
+        const float echoL = voice.lp[0].process(voice.hp[0].process(readL));
+        const float echoR = voice.lp[1].process(voice.hp[1].process(readR));
         const float dry = 0.5f * (left[sample] + right[sample]);
         const float pingL = dry + echoR * feedback;
         const float pingR = echoL;
@@ -1350,6 +1405,9 @@ void DarkDelay::process(int voiceIndex, float* left, float* right, int numSample
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.8710f;  // -1.2 dB
 
     for (int sample = 0; sample < numSamples; ++sample) {
         voice.time += (target - voice.time) * 0.0012f;
@@ -1435,10 +1493,12 @@ void ReverseDelay::prepare(double newSampleRate, int) {
     sampleRate = juce::jmax(8000.0, newSampleRate);
     const int length = (int)millisToSamples(2100.0f, sampleRate) + 8;
     for (auto& voice : voices) {
-        for (int bank = 0; bank < 2; ++bank) {
-            voice.loopL[(size_t)bank].assign((size_t)length, 0.0f);
-            voice.loopR[(size_t)bank].assign((size_t)length, 0.0f);
-        }
+        // Reverse play reaches back twice the loop length: the head plays the last loop
+        // backwards while the next one records.
+        voice.loopL[0].assign((size_t)length * 2 + 8, 0.0f);
+        voice.loopR[0].assign((size_t)length * 2 + 8, 0.0f);
+        voice.loopL[1].clear();
+        voice.loopR[1].clear();
         voice.forwardL.prepare(length);
         voice.forwardR.prepare(length);
     }
@@ -1447,10 +1507,8 @@ void ReverseDelay::prepare(double newSampleRate, int) {
 
 void ReverseDelay::reset() {
     for (auto& voice : voices) {
-        for (int bank = 0; bank < 2; ++bank) {
-            std::fill(voice.loopL[(size_t)bank].begin(), voice.loopL[(size_t)bank].end(), 0.0f);
-            std::fill(voice.loopR[(size_t)bank].begin(), voice.loopR[(size_t)bank].end(), 0.0f);
-        }
+        std::fill(voice.loopL[0].begin(), voice.loopL[0].end(), 0.0f);
+        std::fill(voice.loopR[0].begin(), voice.loopR[0].end(), 0.0f);
         voice.forwardL.clear();
         voice.forwardR.clear();
         voice.tone[0].clear();
@@ -1476,11 +1534,15 @@ void ReverseDelay::process(int voiceIndex, float* left, float* right, int numSam
         voice.fade = 0.0f;
         voice.lastMode = settings.mode;
     }
-    const int maxLength = (int)voice.loopL[0].size() - 4;
+    const int loopSize = (int)voice.loopL[0].size();
+    const int maxLength = (loopSize - 8) / 2;
     const int length = juce::jlimit(32, maxLength, (int)millisToSamples(juce::jlimit(100.0f, 2000.0f, settings.timeMs), sampleRate));
     voice.length = length;
-    if (voice.record >= length) {
+    if (voice.record >= loopSize) {
         voice.record = 0;
+    }
+    if (voice.bank >= length) {
+        voice.bank %= length;
     }
     const float feedback = juce::jlimit(0.0f, 1.0f, settings.feedback * 0.01f);
     const float lpHz = juce::jmap(settings.tone, 0.0f, 100.0f, 1000.0f, 12000.0f);
@@ -1489,6 +1551,9 @@ void ReverseDelay::process(int voiceIndex, float* left, float* right, int numSam
     float dryGain = 1.0f;
     float wetGain = 0.0f;
     pedalMix(settings.mix, dryGain, wetGain);
+    dryGain *= settings.dryScale;
+    // Wet alone at mix 100 % sits about 2 dB under the dry guitar, like every delay and reverb here.
+    wetGain *= 0.9772f;  // -0.2 dB
 
     for (int sample = 0; sample < numSamples; ++sample) {
         float wetLeft = 0.0f;
@@ -1496,31 +1561,31 @@ void ReverseDelay::process(int voiceIndex, float* left, float* right, int numSam
         if (settings.mode == 1) {
             auto& bufferL = voice.loopL[0];
             auto& bufferR = voice.loopR[0];
-            auto at = [&](const std::vector<float>& buffer, int position) {
-                int index = position % length;
-                if (index < 0) {
-                    index += length;
+            bufferL[(size_t)voice.record] = left[sample];
+            bufferR[(size_t)voice.record] = right[sample];
+            // At age a into its cycle, a head plays the sample recorded a samples before the
+            // cycle began: 2a + 1 samples back. Two heads half a cycle apart, sin² windows.
+            auto back = [&](const std::vector<float>& buffer, int delay) {
+                int index = voice.record - delay;
+                while (index < 0) {
+                    index += loopSize;
                 }
                 return buffer[(size_t)index];
             };
-            bufferL[(size_t)voice.record] = left[sample];
-            bufferR[(size_t)voice.record] = right[sample];
-            if (voice.bank < 0 || voice.bank >= length) {
-                voice.bank = 0;
-            }
-            const float phaseA = (float)voice.bank / (float)length;
-            const float phaseB = phaseA < 0.5f ? phaseA + 0.5f : phaseA - 0.5f;
-            const float windowA = std::pow(std::sin(juce::MathConstants<float>::pi * phaseA), 2.0f);
-            const float windowB = std::pow(std::sin(juce::MathConstants<float>::pi * phaseB), 2.0f);
-            const int ageB = (int)std::lround(phaseB * (float)length);
-            const float revL = at(bufferL, voice.record - 1 - voice.bank) * windowA + at(bufferL, voice.record - 1 - ageB) * windowB;
-            const float revR = at(bufferR, voice.record - 1 - voice.bank) * windowA + at(bufferR, voice.record - 1 - ageB) * windowB;
+            const int ageA = voice.bank;
+            const int ageB = (voice.bank + length / 2) % length;
+            const float sineA = std::sin(juce::MathConstants<float>::pi * (float)ageA / (float)length);
+            const float sineB = std::sin(juce::MathConstants<float>::pi * (float)ageB / (float)length);
+            const float windowA = sineA * sineA;
+            const float windowB = sineB * sineB;
+            const float revL = back(bufferL, 2 * ageA + 1) * windowA + back(bufferL, 2 * ageB + 1) * windowB;
+            const float revR = back(bufferR, 2 * ageA + 1) * windowA + back(bufferR, 2 * ageB + 1) * windowB;
             wetLeft = voice.tone[0].process(revL);
             wetRight = voice.tone[1].process(revR);
             if (++voice.bank >= length) {
                 voice.bank = 0;
             }
-            if (++voice.record >= length) {
+            if (++voice.record >= loopSize) {
                 voice.record = 0;
             }
         } else if (settings.mode == 2) {
@@ -1677,7 +1742,10 @@ void Phaser4::process(int voiceIndex, float* left, float* right, int numSamples,
     const float center = juce::jlimit(80.0f, 6000.0f, settings.centerHz);
     float dryGain = 1.0f;
     float wetGain = 0.0f;
-    equalPower(settings.mix, dryGain, wetGain);
+    // Linear mix: at 100 % the notches are full depth and the level stays the dry level.
+    const float mix = juce::jlimit(0.0f, 1.0f, settings.mix * 0.01f);
+    dryGain = 1.0f - mix;
+    wetGain = mix * kPhaserTrim;
 
     for (int sample = 0; sample < numSamples; ++sample) {
         voice.phase = wrapPhase(voice.phase + rate);
@@ -1727,7 +1795,10 @@ void Phaser8::process(int voiceIndex, float* left, float* right, int numSamples,
     const float feedback = juce::jmap(settings.q, 2.0f, 4.0f, 0.35f, 0.72f);
     float dryGain = 1.0f;
     float wetGain = 0.0f;
-    equalPower(settings.mix, dryGain, wetGain);
+    // Linear mix: at 100 % the notches are full depth and the level stays the dry level.
+    const float mix = juce::jlimit(0.0f, 1.0f, settings.mix * 0.01f);
+    dryGain = 1.0f - mix;
+    wetGain = mix * kPhaserTrim;
 
     for (int sample = 0; sample < numSamples; ++sample) {
         voice.phase = wrapPhase(voice.phase + rate);
@@ -1793,6 +1864,7 @@ void Flanger::process(int voiceIndex, float* left, float* right, int numSamples,
     float wetGain = 0.0f;
     equalPower(settings.mix, dryGain, wetGain);
 
+    float ringBoost = 1.0f;
     for (int sample = 0; sample < numSamples; ++sample) {
         voice.phase = wrapPhase(voice.phase + rate);
         const float lfoSine = sine(voice.phase);
@@ -1810,6 +1882,7 @@ void Flanger::process(int voiceIndex, float* left, float* right, int numSamples,
             const float gain = juce::jmap(settings.ring, 0.0f, 100.0f, 0.0f, 8.0f);
             voice.ring[0].setPeak(sampleRate, voice.lastRingHz, 2.2f, gain);
             voice.ring[1].setPeak(sampleRate, voice.lastRingHz * 0.97f, 2.2f, gain);
+            ringBoost = std::pow(10.0f, gain / 20.0f);
         }
         float echoL = voice.left.read(delayL);
         float echoR = voice.right.read(delayR);
@@ -1819,8 +1892,11 @@ void Flanger::process(int voiceIndex, float* left, float* right, int numSamples,
         }
         echoL = voice.dc[0].process(echoL);
         echoR = voice.dc[1].process(echoR);
-        voice.left.push(left[sample] - echoL * feedback);
-        voice.right.push(right[sample] - echoR * feedback);
+        // The ring peak sits inside the loop: its boost counts against the feedback,
+        // and a soft limit keeps a resonant setting from running away.
+        const float loop = juce::jmin(feedback, 0.92f / ringBoost);
+        voice.left.push(left[sample] - std::tanh(echoL * loop));
+        voice.right.push(right[sample] - std::tanh(echoR * loop));
         left[sample] = safeSample(left[sample] * dryGain + echoL * wetGain);
         right[sample] = safeSample(right[sample] * dryGain + echoR * wetGain);
     }

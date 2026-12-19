@@ -130,111 +130,90 @@ struct OnePole {
     float coefficient = 0.0f;
 };
 
+// Second-order filter as a topology-preserving state-variable filter (Simper's
+// trapezoidal SVF). Same responses as the RBJ cookbook, but its state stays valid
+// when the cutoff or gain moves every few samples, so a turning EQ knob does not
+// crackle the way a direct-form biquad does.
 struct Biquad {
-    void clear() noexcept { z1 = z2 = 0.0f; }
+    void clear() noexcept { ic1 = ic2 = 0.0f; }
 
     float process(float x) noexcept {
-        const float y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
+        const float v3 = x - ic2;
+        const float v1 = a1 * ic1 + a2 * v3;
+        const float v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+        return m0 * x + m1 * v1 + m2 * v2;
     }
 
-    void setLowpass(double sampleRate, float frequency, float q) noexcept { setCommon(sampleRate, frequency, q, Kind::Lowpass); }
-    void setHighpass(double sampleRate, float frequency, float q) noexcept { setCommon(sampleRate, frequency, q, Kind::Highpass); }
-    void setBandpass(double sampleRate, float frequency, float q) noexcept { setCommon(sampleRate, frequency, q, Kind::Bandpass); }
+    void setLowpass(double sampleRate, float frequency, float q) noexcept { set(sampleRate, frequency, q, 1.0f, 0.0f, 0.0f, 1.0f); }
+    void setHighpass(double sampleRate, float frequency, float q) noexcept {
+        setRaw(sampleRate, frequency, q, 1.0f);
+        m0 = 1.0f;
+        m1 = -k;
+        m2 = -1.0f;
+    }
+    // Constant 0 dB peak gain, like the RBJ band-pass it replaces.
+    void setBandpass(double sampleRate, float frequency, float q) noexcept {
+        setRaw(sampleRate, frequency, q, 1.0f);
+        m0 = 0.0f;
+        m1 = k;
+        m2 = 0.0f;
+    }
     void setPeak(double sampleRate, float frequency, float q, float gainDb) noexcept {
-        setShelfOrPeak(sampleRate, frequency, q, gainDb, Kind::Peak);
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        setRaw(sampleRate, frequency, q * A, 1.0f);
+        k = 1.0f / juce::jlimit(0.05f, 40.0f, q * A);
+        recompute();
+        m0 = 1.0f;
+        m1 = k * (A * A - 1.0f);
+        m2 = 0.0f;
     }
     void setLowShelf(double sampleRate, float frequency, float q, float gainDb) noexcept {
-        setShelfOrPeak(sampleRate, frequency, q, gainDb, Kind::LowShelf);
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        setRaw(sampleRate, frequency, q, 1.0f / std::sqrt(A));
+        m0 = 1.0f;
+        m1 = k * (A - 1.0f);
+        m2 = A * A - 1.0f;
     }
     void setHighShelf(double sampleRate, float frequency, float q, float gainDb) noexcept {
-        setShelfOrPeak(sampleRate, frequency, q, gainDb, Kind::HighShelf);
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        setRaw(sampleRate, frequency, q, std::sqrt(A));
+        m0 = A * A;
+        m1 = k * (1.0f - A) * A;
+        m2 = 1.0f - A * A;
     }
-    void setAllpass(double sampleRate, float frequency, float q) noexcept { setCommon(sampleRate, frequency, q, Kind::Allpass); }
-
-    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    void setAllpass(double sampleRate, float frequency, float q) noexcept {
+        setRaw(sampleRate, frequency, q, 1.0f);
+        m0 = 1.0f;
+        m1 = -2.0f * k;
+        m2 = 0.0f;
+    }
 
    private:
-    enum class Kind { Lowpass,
-                      Highpass,
-                      Bandpass,
-                      Peak,
-                      LowShelf,
-                      HighShelf,
-                      Allpass };
-
-    void setCommon(double sampleRate, float frequency, float q, Kind kind) noexcept {
-        const float hz = juce::jlimit(20.0f, (float)(sampleRate * 0.45), frequency);
-        const float quality = juce::jlimit(0.05f, 20.0f, q);
-        const float w0 = juce::MathConstants<float>::twoPi * hz / (float)sampleRate;
-        const float cosine = std::cos(w0);
-        const float sine = std::sin(w0);
-        const float alpha = sine / (2.0f * quality);
-        const float a0 = 1.0f + alpha;
-        if (kind == Kind::Lowpass) {
-            b0 = ((1.0f - cosine) * 0.5f) / a0;
-            b1 = (1.0f - cosine) / a0;
-            b2 = b0;
-        } else if (kind == Kind::Highpass) {
-            b0 = ((1.0f + cosine) * 0.5f) / a0;
-            b1 = -(1.0f + cosine) / a0;
-            b2 = b0;
-        } else if (kind == Kind::Bandpass) {
-            b0 = alpha / a0;
-            b1 = 0.0f;
-            b2 = -alpha / a0;
-        } else {
-            b0 = (1.0f - alpha) / a0;
-            b1 = (-2.0f * cosine) / a0;
-            b2 = (1.0f + alpha) / a0;
-            a1 = b1;
-            a2 = b0;
-            return;
-        }
-        a1 = (-2.0f * cosine) / a0;
-        a2 = (1.0f - alpha) / a0;
+    void set(double sampleRate, float frequency, float q, float scale, float x0, float x1, float x2) noexcept {
+        setRaw(sampleRate, frequency, q, scale);
+        m0 = x0;
+        m1 = x1;
+        m2 = x2;
     }
 
-    void setShelfOrPeak(double sampleRate, float frequency, float q, float gainDb, Kind kind) noexcept {
-        const float hz = juce::jlimit(20.0f, (float)(sampleRate * 0.45), frequency);
-        const float quality = juce::jlimit(0.05f, 20.0f, q);
-        const float A = std::pow(10.0f, gainDb / 40.0f);
-        const float w0 = juce::MathConstants<float>::twoPi * hz / (float)sampleRate;
-        const float cosine = std::cos(w0);
-        const float sine = std::sin(w0);
-        const float alpha = sine / (2.0f * quality);
-        float a0 = 1.0f;
-        if (kind == Kind::Peak) {
-            a0 = 1.0f + alpha / A;
-            b0 = (1.0f + alpha * A) / a0;
-            b1 = (-2.0f * cosine) / a0;
-            b2 = (1.0f - alpha * A) / a0;
-            a1 = b1;
-            a2 = (1.0f - alpha / A) / a0;
-            return;
-        }
-        const float twoSqrtAAlpha = 2.0f * std::sqrt(A) * alpha;
-        if (kind == Kind::LowShelf) {
-            a0 = (A + 1.0f) + (A - 1.0f) * cosine + twoSqrtAAlpha;
-            b0 = A * ((A + 1.0f) - (A - 1.0f) * cosine + twoSqrtAAlpha) / a0;
-            b1 = 2.0f * A * ((A - 1.0f) - (A + 1.0f) * cosine) / a0;
-            b2 = A * ((A + 1.0f) - (A - 1.0f) * cosine - twoSqrtAAlpha) / a0;
-            a1 = -2.0f * ((A - 1.0f) + (A + 1.0f) * cosine) / a0;
-            a2 = ((A + 1.0f) + (A - 1.0f) * cosine - twoSqrtAAlpha) / a0;
-            return;
-        }
-        a0 = (A + 1.0f) - (A - 1.0f) * cosine + twoSqrtAAlpha;
-        b0 = A * ((A + 1.0f) + (A - 1.0f) * cosine + twoSqrtAAlpha) / a0;
-        b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cosine) / a0;
-        b2 = A * ((A + 1.0f) + (A - 1.0f) * cosine - twoSqrtAAlpha) / a0;
-        a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cosine) / a0;
-        a2 = ((A + 1.0f) - (A - 1.0f) * cosine - twoSqrtAAlpha) / a0;
+    void setRaw(double sampleRate, float frequency, float q, float shelfScale) noexcept {
+        const float hz = juce::jlimit(10.0f, (float)(sampleRate * 0.45), frequency);
+        g = std::tan(juce::MathConstants<float>::pi * hz / (float)sampleRate) * shelfScale;
+        k = 1.0f / juce::jlimit(0.05f, 40.0f, q);
+        recompute();
     }
 
-    float z1 = 0.0f;
-    float z2 = 0.0f;
+    void recompute() noexcept {
+        a1 = 1.0f / (1.0f + g * (g + k));
+        a2 = g * a1;
+        a3 = g * a2;
+    }
+
+    float g = 0.0f, k = 1.0f, a1 = 1.0f, a2 = 0.0f, a3 = 0.0f;
+    float m0 = 1.0f, m1 = 0.0f, m2 = 0.0f;
+    float ic1 = 0.0f, ic2 = 0.0f;
 };
 
 struct AllpassDelay {
@@ -409,13 +388,14 @@ class Octaver {
         Biquad highpass[2];
         float envelope = 0.0f;
         float gate = 0.0f;
-        float period = 400.0f;
-        int sinceEdge = 0;
-        bool schmitt = false;
-        float phase1 = 0.0f;
-        float phase2 = 0.0f;
+        bool armed = false;
+        float previousLow = 0.0f;
+        float flip1 = 1.0f;
+        float flip2 = 1.0f;
+        bool armed2 = false;
+        float previousSub = 0.0f;
+        float subEnvelope = 0.0f;
         float lastHighpass = -1.0f;
-        float lastCutoff = -1.0f;
     };
     double sampleRate = 48000.0;
     std::array<Voice, kVoices> voices;
@@ -427,6 +407,8 @@ struct PlateSettings {
     float mix = 22.0f;
     float damping = 35.0f;
     float tone = 62.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class PlateReverb {
@@ -445,6 +427,7 @@ class PlateReverb {
         DcBlock dc[2];
         float lengths[8]{};
         float phase = 0.0f;
+        float pre = 0.0f;
     };
     double sampleRate = 48000.0;
     std::array<Voice, kVoices> voices;
@@ -457,6 +440,8 @@ struct HallSettings {
     float size = 55.0f;
     float tone = 48.0f;
     float mix = 24.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class HallReverb {
@@ -481,6 +466,7 @@ class HallReverb {
         OnePole toneHp[2];
         DcBlock dc[2];
         float phase = 0.0f;
+        float pre = 0.0f;
     };
     double sampleRate = 48000.0;
     std::array<Voice, kVoices> voices;
@@ -492,6 +478,8 @@ struct ShimmerSettings {
     int pitchMode = 0;
     float shimmer = 45.0f;
     float damping = 40.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class ShimmerReverb {
@@ -525,6 +513,8 @@ struct SpringSettings {
     float mix = 28.0f;
     float boing = 45.0f;
     float damping = 55.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class SpringReverb {
@@ -556,6 +546,8 @@ struct GranularSettings {
     float diffusion = 70.0f;
     float tone = 40.0f;
     float mix = 30.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class GranularReverb {
@@ -593,6 +585,8 @@ struct TapeDelaySettings {
     float wow = 30.0f;
     float saturation = 28.0f;
     float tone = 45.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class TapeDelay {
@@ -625,6 +619,8 @@ struct PingPongSettings {
     float highpassHz = 80.0f;
     float lowpassHz = 9000.0f;
     double bpm = 120.0;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class PingPongDelay {
@@ -639,7 +635,9 @@ class PingPongDelay {
         DelayLine right;
         Biquad hp[2];
         Biquad lp[2];
-        float time = 1000.0f;
+        float time = -1.0f;
+        float nextTime = -1.0f;
+        float fade = 1.0f;
         float lastHp = -1.0f;
         float lastLp = -1.0f;
     };
@@ -653,6 +651,8 @@ struct DarkDelaySettings {
     float darkness = 65.0f;
     float mix = 30.0f;
     float tone = 35.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class DarkDelay {
@@ -710,6 +710,8 @@ struct ReverseDelaySettings {
     float feedback = 45.0f;
     float mix = 40.0f;
     float tone = 50.0f;
+    // 0 returns the effect alone: the rack then mixes the dry itself, for trails.
+    float dryScale = 1.0f;
 };
 
 class ReverseDelay {

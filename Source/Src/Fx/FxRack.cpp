@@ -68,7 +68,8 @@ struct FxRack::Impl {
                 slot.type = spec.type;
                 slot.span = juce::jmax(1.0e-6f, spec.maximum - spec.minimum);
                 const juce::String id(spec.id);
-                slot.latency = id == "harmLatency" || id == "dropLatency" || id == "ngtLook";
+                // Latencies, and the reverse delay's loop length, change behind a short fade.
+                slot.latency = id == "harmLatency" || id == "dropLatency" || id == "ngtLook" || id == "revdTime";
                 slot.bypass = param == 0;
                 lookup[spec.id] = (int)slots.size();
                 indices.push_back((int)slots.size());
@@ -80,6 +81,12 @@ struct FxRack::Impl {
             set.assign(slots.size(), 0.0f);
         }
         for (auto& set : primed) {
+            set.assign(slots.size(), 0);
+        }
+        for (auto& set : switchSeen) {
+            set.assign(slots.size(), 0.0f);
+        }
+        for (auto& set : switchStable) {
             set.assign(slots.size(), 0);
         }
     }
@@ -145,13 +152,34 @@ struct FxRack::Impl {
         }
     }
 
+    // A latency or loop length moves only once the knob has rested for 60 ms, so
+    // turning it gives one fade, not a fade per block.
+    void trackSwitches(SignalChain::Stage stage, int instance, int samples) {
+        auto& seen = switchSeen[(size_t)instance];
+        auto& stable = switchStable[(size_t)instance];
+        for (const int index : moduleSlots[(size_t)stage]) {
+            const auto& slot = slots[(size_t)index];
+            if (!slot.latency || slot.raw == nullptr) {
+                continue;
+            }
+            const float now = raw(index);
+            if (now != seen[(size_t)index]) {
+                seen[(size_t)index] = now;
+                stable[(size_t)index] = 0;
+            } else {
+                stable[(size_t)index] = juce::jmin(stable[(size_t)index] + samples, 1 << 28);
+            }
+        }
+    }
+
     // A switch parameter waits for the output to fade to dry, then takes its new value.
     bool switchPending(SignalChain::Stage stage, int instance) const {
         const auto& set = live[(size_t)instance];
         const auto& ready = primed[(size_t)instance];
+        const int rest = (int)(0.06 * sampleRate);
         for (const int index : moduleSlots[(size_t)stage]) {
             const auto& slot = slots[(size_t)index];
-            if (!slot.bypass && switched(slot) && slot.raw != nullptr && ready[(size_t)index] != 0 && set[(size_t)index] != raw(index)) {
+            if (!slot.bypass && switched(slot) && slot.raw != nullptr && ready[(size_t)index] != 0 && set[(size_t)index] != raw(index) && (!slot.latency || switchStable[(size_t)instance][(size_t)index] >= rest)) {
                 return true;
             }
         }
@@ -186,8 +214,39 @@ struct FxRack::Impl {
     std::array<std::vector<int>, kStages> moduleSlots;
     std::array<std::vector<float>, FxDsp::kVoices> live;
     std::array<std::vector<char>, FxDsp::kVoices> primed;
+    std::array<std::vector<float>, FxDsp::kVoices> switchSeen;
+    std::array<std::vector<int>, FxDsp::kVoices> switchStable;
     std::array<bool, kStages * FxDsp::kVoices> switching{};
     std::array<float, FxDsp::kVoices> tunerGain{1.0f, 1.0f, 1.0f, 1.0f};
+    // Delays and reverbs keep ringing when switched off: their input fades, their tail plays out.
+    std::array<float, kStages * FxDsp::kVoices> trailFeed{};
+    std::array<float, kStages * FxDsp::kVoices> trailDry{};
+    std::array<int, kStages * FxDsp::kVoices> trailQuiet{};
+
+    static const char* trailMixId(SignalChain::Stage stage) noexcept {
+        switch (stage) {
+            case SignalChain::Stage::ReverbPlate:
+                return "plateMix";
+            case SignalChain::Stage::ReverbHall:
+                return "hallMix";
+            case SignalChain::Stage::ReverbShimmer:
+                return "shimMix";
+            case SignalChain::Stage::ReverbSpring:
+                return "springMix";
+            case SignalChain::Stage::ReverbGranular:
+                return "grainMix";
+            case SignalChain::Stage::DelayTape:
+                return "tapeMix";
+            case SignalChain::Stage::DelayPingPong:
+                return "pingMix";
+            case SignalChain::Stage::DelayDark:
+                return "darkMix";
+            case SignalChain::Stage::DelayReverse:
+                return "revdMix";
+            default:
+                return nullptr;
+        }
+    }
     int activeInstance = 0;
     FxDsp::Harmonizer harmonizer;
     FxDsp::Octaver octaver;
@@ -220,6 +279,7 @@ struct FxRack::Impl {
         std::vector<float> dryLeft;
         std::vector<float> dryRight;
         std::vector<float> scratch;
+        std::vector<float> feed;
     };
 
     std::array<float, 32 * FxDsp::kVoices> wetMix{};
@@ -228,13 +288,16 @@ struct FxRack::Impl {
     double bpm = 120.0;
     int capacity = 0;
     float bypassCoef = 0.1f;
+    float switchCoef = 0.02f;
 
     void blend(size_t slot, float* left, float* right, int numSamples, bool enabledNow, Lane& lane) {
         float mix = slot < wetMix.size() ? wetMix[slot] : (enabledNow ? 1.0f : 0.0f);
         const bool fading = slot < switching.size() && switching[slot];
         const float target = enabledNow && !fading ? 1.0f : 0.0f;
+        // Switching off is quick; a setting change fades out and back in over 10 ms.
+        const float coef = enabledNow ? switchCoef : bypassCoef;
         for (int sample = 0; sample < numSamples; ++sample) {
-            mix += bypassCoef * (target - mix);
+            mix += coef * (target - mix);
             left[sample] = lane.dryLeft[(size_t)sample] + (left[sample] - lane.dryLeft[(size_t)sample]) * mix;
             right[sample] = lane.dryRight[(size_t)sample] + (right[sample] - lane.dryRight[(size_t)sample]) * mix;
         }
@@ -256,8 +319,10 @@ void FxRack::prepare(double sampleRate, int maxBlock) {
         lane.dryLeft.assign((size_t)_impl->capacity, 0.0f);
         lane.dryRight.assign((size_t)_impl->capacity, 0.0f);
         lane.scratch.assign((size_t)_impl->capacity, 0.0f);
+        lane.feed.assign((size_t)_impl->capacity, 0.0f);
     }
     _impl->bypassCoef = 1.0f - std::exp(-1.0f / (0.002f * (float)_impl->sampleRate));
+    _impl->switchCoef = 1.0f - std::exp(-1.0f / (0.01f * (float)_impl->sampleRate));
     _impl->harmonizer.prepare(_impl->sampleRate, maxBlock);
     _impl->octaver.prepare(_impl->sampleRate, maxBlock);
     _impl->plate.prepare(_impl->sampleRate, maxBlock);
@@ -289,6 +354,9 @@ void FxRack::prepare(double sampleRate, int maxBlock) {
 
 void FxRack::reset() {
     _impl->wetMix.fill(1.0f);
+    _impl->trailFeed.fill(1.0f);
+    _impl->trailQuiet.fill(0);
+    _impl->trailDry.fill(0.0f);
     _impl->switching.fill(false);
     for (auto& set : _impl->primed) {
         std::fill(set.begin(), set.end(), 0);
@@ -377,7 +445,12 @@ void FxRack::process(SignalChain::Stage stage,
         const bool active = enabled && _impl->enabled(moduleFor(stage)->bypassId());
         const auto mixIndex = (size_t)stage * (size_t)FxDsp::kVoices + (size_t)instance;
         const float mix = mixIndex < _impl->wetMix.size() ? _impl->wetMix[mixIndex] : (active ? 1.0f : 0.0f);
-        if (!active && mix <= 0.0008f) {
+        const char* trailMix = Impl::trailMixId(stage);
+        const bool trail = trailMix != nullptr && mixIndex < _impl->trailFeed.size();
+        // A switched-off delay or reverb is skipped once its input has faded and its tail is silent.
+        const bool idle = trail ? (!active && _impl->trailFeed[mixIndex] <= 0.0008f && _impl->trailQuiet[mixIndex] > (int)(_impl->sampleRate * 0.25))
+                                : (!active && mix <= 0.0008f);
+        if (idle) {
             if (mono) {
                 std::copy(sliceR, sliceR + count, sliceL);
             }
@@ -389,6 +462,7 @@ void FxRack::process(SignalChain::Stage stage,
         std::copy(sliceR, sliceR + count, lane.dryRight.begin());
         auto& fx = *_impl;
         fx.activeInstance = instance;
+        fx.trackSwitches(stage, instance, count);
         if (stage == SignalChain::Stage::Tuner) {
             fx.applySwitches(stage, instance);
         } else if (mixIndex < fx.switching.size()) {
@@ -403,6 +477,18 @@ void FxRack::process(SignalChain::Stage stage,
                 }
             }
         }
+        if (trail) {
+            float feed = fx.trailFeed[mixIndex];
+            const float target = active ? 1.0f : 0.0f;
+            for (int sample = 0; sample < count; ++sample) {
+                feed += fx.bypassCoef * (target - feed);
+                lane.feed[(size_t)sample] = feed;
+                sliceL[sample] *= feed;
+                sliceR[sample] *= feed;
+            }
+            fx.trailFeed[mixIndex] = feed;
+        }
+        const float dryScale = trail ? 0.0f : 1.0f;
         int done = 0;
         while (done < count) {
             const int step = fx.gliding(stage, instance) ? juce::jmin(Impl::kFineStep, count - done) : count - done;
@@ -427,48 +513,48 @@ void FxRack::process(SignalChain::Stage stage,
                 case SignalChain::Stage::ReverbPlate:
                     fx.plate.process(instance, stepL, stepR, step,
                                      {fx.val("plateDecay", 1.4f), fx.val("platePre", 8.0f), fx.val("plateMix", 22.0f),
-                                      fx.val("plateDamp", 35.0f), fx.val("plateTone", 62.0f)});
+                                      fx.val("plateDamp", 35.0f), fx.val("plateTone", 62.0f), dryScale});
                     break;
                 case SignalChain::Stage::ReverbHall:
                     fx.hall.process(instance, stepL, stepR, step,
                                     {fx.val("hallDecay", 3.6f), fx.val("hallPre", 18.0f), fx.val("hallWidth", 70.0f),
-                                     fx.val("hallSize", 55.0f), fx.val("hallTone", 48.0f), fx.val("hallMix", 24.0f)});
+                                     fx.val("hallSize", 55.0f), fx.val("hallTone", 48.0f), fx.val("hallMix", 24.0f), dryScale});
                     break;
                 case SignalChain::Stage::ReverbShimmer:
                     fx.shimmer.process(instance, stepL, stepR, step,
                                        {fx.val("shimDecay", 4.5f), fx.val("shimMix", 28.0f), (int)fx.val("shimPitch", 0.0f),
-                                        fx.val("shimAmount", 45.0f), fx.val("shimDamp", 40.0f)});
+                                        fx.val("shimAmount", 45.0f), fx.val("shimDamp", 40.0f), dryScale});
                     break;
                 case SignalChain::Stage::ReverbSpring:
                     fx.spring.process(instance, stepL, stepR, step,
                                       {fx.val("springDecay", 1.1f), fx.val("springMix", 28.0f), fx.val("springBoing", 45.0f),
-                                       fx.val("springDamp", 55.0f)});
+                                       fx.val("springDamp", 55.0f), dryScale});
                     break;
                 case SignalChain::Stage::ReverbGranular:
                     fx.granular.process(instance, stepL, stepR, step,
                                         {fx.val("grainSize", 140.0f), fx.val("grainDensity", 12.0f), fx.val("grainFeedback", 62.0f),
-                                         fx.val("grainDiffuse", 70.0f), fx.val("grainTone", 40.0f), fx.val("grainMix", 30.0f)});
+                                         fx.val("grainDiffuse", 70.0f), fx.val("grainTone", 40.0f), fx.val("grainMix", 30.0f), dryScale});
                     break;
                 case SignalChain::Stage::DelayTape:
                     fx.tape.process(instance, stepL, stepR, step,
                                     {fx.val("tapeTime", 120.0f), fx.val("tapeFb", 35.0f), fx.val("tapeMix", 28.0f),
-                                     fx.val("tapeWow", 30.0f), fx.val("tapeSat", 28.0f), fx.val("tapeTone", 45.0f)});
+                                     fx.val("tapeWow", 30.0f), fx.val("tapeSat", 28.0f), fx.val("tapeTone", 45.0f), dryScale});
                     break;
                 case SignalChain::Stage::DelayPingPong:
                     fx.ping.process(instance, stepL, stepR, step,
                                     {fx.val("pingTime", 375.0f), fx.flag("pingSync"), (int)fx.val("pingDiv", 3.0f),
                                      fx.val("pingFb", 35.0f), fx.val("pingMix", 28.0f), fx.val("pingDepth", 100.0f),
-                                     fx.val("pingHp", 80.0f), fx.val("pingLp", 9000.0f), fx.bpm});
+                                     fx.val("pingHp", 80.0f), fx.val("pingLp", 9000.0f), fx.bpm, dryScale});
                     break;
                 case SignalChain::Stage::DelayDark:
                     fx.dark.process(instance, stepL, stepR, step,
                                     {fx.val("darkTime", 480.0f), fx.val("darkFb", 72.0f), fx.val("darkAmount", 65.0f),
-                                     fx.val("darkMix", 30.0f), fx.val("darkTone", 35.0f)});
+                                     fx.val("darkMix", 30.0f), fx.val("darkTone", 35.0f), dryScale});
                     break;
                 case SignalChain::Stage::DelayReverse:
                     fx.reverse.process(instance, stepL, stepR, step,
                                        {fx.val("revdTime", 600.0f), (int)fx.val("revdMode", 1.0f), fx.val("revdFb", 45.0f),
-                                        fx.val("revdMix", 40.0f), fx.val("revdTone", 50.0f)});
+                                        fx.val("revdMix", 40.0f), fx.val("revdTone", 50.0f), dryScale});
                     break;
                 case SignalChain::Stage::ChorusEnsemble:
                     fx.ensemble.process(instance, stepL, stepR, step,
@@ -578,7 +664,34 @@ void FxRack::process(SignalChain::Stage stage,
             }
             done += step;
         }
-        if (stage != SignalChain::Stage::Tuner) {
+        if (trail) {
+            // Wet alone is in the slice. A mode change fades the wet out and back in.
+            float peak = 0.0f;
+            float wet = fx.wetMix[mixIndex];
+            const float wetTarget = fx.switching[mixIndex] ? 0.0f : 1.0f;
+            float dryWet = 0.0f;
+            float dryMix = 1.0f;
+            FxDsp::pedalMix(fx.val(trailMix, 30.0f), dryMix, dryWet);
+            // The mix glides in steps; the dry level ramps across the block between them.
+            float& dryFrom = fx.trailDry[mixIndex];
+            if (dryFrom <= 0.0f) {
+                dryFrom = dryMix;
+            }
+            const float dryStep = (dryMix - dryFrom) / (float)juce::jmax(1, count);
+            for (int sample = 0; sample < count; ++sample) {
+                wet += fx.switchCoef * (wetTarget - wet);
+                peak = juce::jmax(peak, std::abs(sliceL[sample]), std::abs(sliceR[sample]));
+                const float feed = lane.feed[(size_t)sample];
+                const float dryNow = dryFrom + dryStep * (float)(sample + 1);
+                const float dryLevel = feed * dryNow + (1.0f - feed);
+                sliceL[sample] = sliceL[sample] * wet + lane.dryLeft[(size_t)sample] * dryLevel;
+                sliceR[sample] = sliceR[sample] * wet + lane.dryRight[(size_t)sample] * dryLevel;
+            }
+            fx.wetMix[mixIndex] = wet;
+            dryFrom = juce::jmax(1.0e-6f, dryMix);
+            int& quiet = fx.trailQuiet[mixIndex];
+            quiet = peak < 1.0e-5f ? juce::jmin(quiet + count, 1 << 28) : 0;
+        } else if (stage != SignalChain::Stage::Tuner) {
             fx.blend(mixIndex, sliceL, sliceR, count, active, lane);
         }
         if (mono) {
