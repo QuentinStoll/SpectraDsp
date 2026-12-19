@@ -4,6 +4,7 @@
 
 #include <memory>
 
+#include "Fx/LooperTypes.h"
 #include "Fx/TunerSnapshot.h"
 #include "SignalChainLayout.h"
 
@@ -16,6 +17,8 @@ class FxRack {
     void prepare(double sampleRate, int maxBlock);
     void reset();
     void setTempo(double bpm) noexcept;
+    // Host transport position in quarter notes, when the host is playing; the metronome follows it.
+    void setBeatPosition(bool valid, double beat) noexcept;
     // lane selects a private scratch set so two branches can run at once.
     // Calls that share a lane, or the same instance, must stay on one thread.
     void process(SignalChain::Stage stage,
@@ -31,7 +34,14 @@ class FxRack {
     double tailSecondsFor(SignalChain::Stage stage) const;
     bool readTuner(TunerSnapshot& snapshot) const;
     // Compressors and the gate: detector level and gain reduction in dB, for the meters.
+    // The wah gives its position (0..100) as the level, the metronome its beat and the phase in it.
     bool readMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const;
+    // Looper: allocate its memory once placed (message thread), send it commands, read it.
+    void setLooperWanted(bool wanted);
+    void looperCommand(FxDsp::LooperCommand command) noexcept;
+    void looperCommandNow(FxDsp::LooperCommand command) noexcept;
+    void readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept;
+    double tempo() const noexcept;
 
    private:
     struct Impl;

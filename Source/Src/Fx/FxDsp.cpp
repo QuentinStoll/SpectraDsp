@@ -5,8 +5,9 @@
 
 namespace FxDsp {
 namespace {
-// Phasers: 0.5 (dry + all-pass) peaks at the dry level; feedback adds resonance.
-constexpr float kPhaserTrim = 0.8f;
+// Phasers: 0.5 (dry + all-pass) peaks at the dry level and notches below it;
+// the trim brings a played chord back to the level it had without the phaser.
+constexpr float kPhaserTrim = 1.1f;
 // Octaver: at 100 % each sub-octave plays about as loud as the note.
 constexpr float kSub1Gain = 6.8f;
 constexpr float kSub2Gain = 18.0f;

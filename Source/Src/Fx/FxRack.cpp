@@ -7,6 +7,7 @@
 
 #include "Fx/FxCatalog.h"
 #include "Fx/FxDsp.h"
+#include "Fx/FxExtra.h"
 
 namespace Fx {
 namespace {
@@ -46,7 +47,7 @@ struct FxRack::Impl {
     // while it does. A mode, a switch or a latency changes behind a short fade.
     static constexpr int kFineStep = 4;
     static constexpr float kGlideSeconds = 0.03f;
-    static constexpr int kStages = 32;
+    static constexpr int kStages = 48;
 
     struct Slot {
         std::atomic<float>* raw = nullptr;
@@ -245,6 +246,8 @@ struct FxRack::Impl {
                 return "darkMix";
             case SignalChain::Stage::DelayReverse:
                 return "revdMix";
+            case SignalChain::Stage::DelayAnalog:
+                return "bbdMix";
             default:
                 return nullptr;
         }
@@ -276,6 +279,16 @@ struct FxRack::Impl {
     FxDsp::DynamicEq dynamic;
     FxDsp::NoiseGate gate;
     FxDsp::Tuner tuner;
+    FxDsp::Tremolo tremolo;
+    FxDsp::Wah wah;
+    FxDsp::Vibe vibe;
+    FxDsp::AnalogDelay analog;
+    FxDsp::VolumePedal volume;
+    FxDsp::Utility utility;
+    FxDsp::Metronome metronome;
+    FxDsp::Looper looper;
+    bool beatValid = false;
+    double beat = 0.0;
     Seqlock tunerLock;
     struct Lane {
         std::vector<float> dryLeft;
@@ -284,7 +297,7 @@ struct FxRack::Impl {
         std::vector<float> feed;
     };
 
-    std::array<float, 32 * FxDsp::kVoices> wetMix{};
+    std::array<float, kStages * FxDsp::kVoices> wetMix{};
     std::array<Lane, 2> lanes{};
     double sampleRate = 48000.0;
     double bpm = 120.0;
@@ -351,6 +364,14 @@ void FxRack::prepare(double sampleRate, int maxBlock) {
     _impl->dynamic.prepare(_impl->sampleRate, maxBlock);
     _impl->gate.prepare(_impl->sampleRate, maxBlock);
     _impl->tuner.prepare(_impl->sampleRate, maxBlock);
+    _impl->tremolo.prepare(_impl->sampleRate, maxBlock);
+    _impl->wah.prepare(_impl->sampleRate, maxBlock);
+    _impl->vibe.prepare(_impl->sampleRate, maxBlock);
+    _impl->analog.prepare(_impl->sampleRate, maxBlock);
+    _impl->volume.prepare(_impl->sampleRate, maxBlock);
+    _impl->utility.prepare(_impl->sampleRate, maxBlock);
+    _impl->metronome.prepare(_impl->sampleRate, maxBlock);
+    _impl->looper.prepare(_impl->sampleRate, maxBlock);
     reset();
 }
 
@@ -372,6 +393,31 @@ void FxRack::setTempo(double bpm) noexcept {
     if (bpm > 1.0) {
         _impl->bpm = bpm;
     }
+}
+
+void FxRack::setBeatPosition(bool valid, double beat) noexcept {
+    _impl->beatValid = valid;
+    _impl->beat = beat;
+}
+
+double FxRack::tempo() const noexcept {
+    return _impl->bpm;
+}
+
+void FxRack::setLooperWanted(bool wanted) {
+    _impl->looper.setWanted(wanted);
+}
+
+void FxRack::looperCommand(FxDsp::LooperCommand command) noexcept {
+    _impl->looper.command(command);
+}
+
+void FxRack::looperCommandNow(FxDsp::LooperCommand command) noexcept {
+    _impl->looper.commandNow(command);
+}
+
+void FxRack::readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept {
+    _impl->looper.snapshot(snapshot);
 }
 
 int FxRack::latencySamplesFor(SignalChain::Stage stage) const {
@@ -412,6 +458,8 @@ double FxRack::tailSecondsFor(SignalChain::Stage stage) const {
             return 4.0;
         case SignalChain::Stage::DelayReverse:
             return 2.5;
+        case SignalChain::Stage::DelayAnalog:
+            return 2.0 + 4.0 * juce::jlimit(0.0, 1.0, (double)_impl->get("bbdFb", 40.0f) / 110.0);
         default:
             return 0.0;
     }
@@ -653,6 +701,49 @@ void FxRack::process(SignalChain::Stage stage,
                                      fx.val("ngtRange", -60.0f), fx.val("ngtHold", 25.0f), fx.val("ngtLook", 8.0f),
                                      fx.flag("ngtScOn"), fx.val("ngtSc", 100.0f)});
                     break;
+                case SignalChain::Stage::Tremolo:
+                    fx.tremolo.process(instance, stepL, stepR, step,
+                                       {(int)fx.val("tremMode", 0.0f), fx.val("tremRate", 4.5f), fx.val("tremDepth", 60.0f),
+                                        fx.val("tremShape", 30.0f), fx.flag("tremSync"), (int)fx.val("tremDiv", 2.0f), fx.bpm});
+                    break;
+                case SignalChain::Stage::Wah:
+                    fx.wah.process(instance, stepL, stepR, step,
+                                   {(int)fx.val("wahMode", 2.0f), fx.val("wahPos", 50.0f), fx.val("wahRate", 1.5f),
+                                    fx.val("wahSens", 55.0f), fx.val("wahRes", 55.0f), (int)fx.val("wahModel", 0.0f)});
+                    break;
+                case SignalChain::Stage::Vibe:
+                    fx.vibe.process(instance, stepL, stepR, step,
+                                    {(int)fx.val("vibeMode", 0.0f), fx.val("vibeRate", 2.0f), fx.val("vibeInt", 70.0f),
+                                     fx.flag("vibeSync"), (int)fx.val("vibeDiv", 1.0f), fx.bpm});
+                    break;
+                case SignalChain::Stage::DelayAnalog:
+                    fx.analog.process(instance, stepL, stepR, step,
+                                      {fx.val("bbdTime", 320.0f), fx.flag("bbdSync"), (int)fx.val("bbdDiv", 1.0f),
+                                       fx.val("bbdFb", 40.0f), fx.val("bbdMix", 30.0f), fx.val("bbdMod", 25.0f), fx.bpm, dryScale});
+                    break;
+                case SignalChain::Stage::Volume:
+                    fx.volume.process(instance, stepL, stepR, step,
+                                      {fx.val("volLevel", 100.0f), (int)fx.val("volTaper", 0.0f), fx.val("volMin", 0.0f)});
+                    break;
+                case SignalChain::Stage::Utility:
+                    fx.utility.process(instance, stepL, stepR, step,
+                                       {fx.val("utlGain", 0.0f), fx.val("utlPan", 0.0f), fx.val("utlWidth", 100.0f),
+                                        (int)fx.val("utlInvert", 0.0f), fx.flag("utlMono")});
+                    break;
+                case SignalChain::Stage::Metronome:
+                    // One click, however many metronomes are placed.
+                    if (instance == 0) {
+                        fx.metronome.process(stepL, stepR, step,
+                                             {fx.val("metLevel", -12.0f), (int)std::lround(fx.val("metBeats", 4.0f)), fx.flag("metAccent"),
+                                              (int)fx.val("metSound", 0.0f), fx.bpm, fx.beatValid && offset + done == 0, fx.beat});
+                    }
+                    break;
+                case SignalChain::Stage::Looper:
+                    if (instance == 0) {
+                        fx.looper.process(stepL, stepR, step,
+                                          {fx.val("loopLevel", 100.0f), fx.val("loopFb", 100.0f), fx.flag("loopHalf"), fx.flag("loopRev")});
+                    }
+                    break;
                 case SignalChain::Stage::Tuner: {
                     TunerSnapshot snapshot;
                     const float* tuneLeft = monitorLeft != nullptr ? monitorLeft + offset + done : stepL;
@@ -692,6 +783,13 @@ void FxRack::process(SignalChain::Stage stage,
                     break;
                 case SignalChain::Stage::NoiseGate:
                     fx.gate.meter(instance, level, reduction);
+                    break;
+                case SignalChain::Stage::Wah:
+                    level = fx.wah.position(instance) * 100.0f;
+                    break;
+                case SignalChain::Stage::Metronome:
+                    level = (float)fx.metronome.beat();
+                    reduction = fx.metronome.beatPhase();
                     break;
                 default:
                     metered = false;

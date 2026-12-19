@@ -918,6 +918,70 @@ void CustomLookAndFeel::drawRigIcon(juce::Graphics& g, juce::Rectangle<float> bo
                        dial.getCentreX() + dial.getWidth() * 0.08f, dial.getY() + dial.getHeight() * 0.22f, strokeW);
             break;
         }
+        case RigIcon::Wah:
+        case RigIcon::Volume: {
+            // A rocker pedal seen from the side: the treadle tilted on its base.
+            auto box = bounds.reduced(bounds.getWidth() * 0.1f, bounds.getHeight() * 0.18f);
+            const auto base = box.getBottom();
+            g.drawLine(box.getX(), base, box.getRight(), base, strokeW);
+            juce::Path treadle;
+            treadle.startNewSubPath(box.getX() + box.getWidth() * 0.06f, base - box.getHeight() * 0.22f);
+            treadle.lineTo(box.getRight() - box.getWidth() * 0.04f, box.getY() + box.getHeight() * 0.12f);
+            g.strokePath(treadle, stroke);
+            g.drawLine(box.getCentreX(), base, box.getCentreX(), base - box.getHeight() * 0.48f, strokeW);
+            if (icon == RigIcon::Wah) {
+                // The sweep: a little resonant bump above the treadle.
+                juce::Path bump;
+                const auto y = box.getY() + box.getHeight() * 0.05f;
+                bump.startNewSubPath(box.getX(), y + box.getHeight() * 0.28f);
+                bump.quadraticTo(box.getX() + box.getWidth() * 0.22f, y - box.getHeight() * 0.1f,
+                                 box.getX() + box.getWidth() * 0.38f, y + box.getHeight() * 0.3f);
+                g.strokePath(bump, juce::PathStrokeType(strokeW * 0.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            break;
+        }
+        case RigIcon::Utility: {
+            auto knob = bounds.withSizeKeepingCentre(bounds.getWidth() * 0.6f, bounds.getHeight() * 0.6f);
+            g.drawEllipse(knob, strokeW);
+            const auto centre = knob.getCentre();
+            g.drawLine(centre.x, centre.y, centre.x + knob.getWidth() * 0.32f, centre.y - knob.getHeight() * 0.32f, strokeW);
+            for (int tick = 0; tick < 5; ++tick) {
+                const float angle = -2.4f + 1.2f * (float)tick;
+                const auto inner = knob.getWidth() * 0.62f;
+                const auto outer = knob.getWidth() * 0.78f;
+                g.drawLine(centre.x + std::sin(angle) * inner, centre.y - std::cos(angle) * inner,
+                           centre.x + std::sin(angle) * outer, centre.y - std::cos(angle) * outer, juce::jmax(1.0f, strokeW * 0.7f));
+            }
+            break;
+        }
+        case RigIcon::Metronome: {
+            auto box = bounds.reduced(bounds.getWidth() * 0.2f, bounds.getHeight() * 0.12f);
+            juce::Path body;
+            body.startNewSubPath(box.getCentreX() - box.getWidth() * 0.18f, box.getY());
+            body.lineTo(box.getCentreX() + box.getWidth() * 0.18f, box.getY());
+            body.lineTo(box.getRight(), box.getBottom());
+            body.lineTo(box.getX(), box.getBottom());
+            body.closeSubPath();
+            g.strokePath(body, stroke);
+            g.drawLine(box.getCentreX(), box.getBottom() - box.getHeight() * 0.18f,
+                       box.getCentreX() + box.getWidth() * 0.36f, box.getY() + box.getHeight() * 0.08f, strokeW);
+            break;
+        }
+        case RigIcon::Looper: {
+            auto ring = bounds.withSizeKeepingCentre(bounds.getWidth() * 0.62f, bounds.getHeight() * 0.62f);
+            juce::Path arc;
+            arc.addCentredArc(ring.getCentreX(), ring.getCentreY(), ring.getWidth() * 0.5f, ring.getHeight() * 0.5f,
+                              0.0f, 0.5f, juce::MathConstants<float>::twoPi - 0.2f, true);
+            g.strokePath(arc, stroke);
+            // Arrow head at the end of the loop.
+            const auto tip = juce::Point<float>(ring.getCentreX() + std::sin(-0.2f) * ring.getWidth() * 0.5f,
+                                                ring.getCentreY() - std::cos(-0.2f) * ring.getHeight() * 0.5f);
+            juce::Path head;
+            const auto size = ring.getWidth() * 0.22f;
+            head.addTriangle(tip.x + size * 0.6f, tip.y, tip.x - size * 0.4f, tip.y - size * 0.6f, tip.x - size * 0.4f, tip.y + size * 0.6f);
+            g.fillPath(head);
+            break;
+        }
     }
 }
 

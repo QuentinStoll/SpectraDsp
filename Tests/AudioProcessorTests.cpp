@@ -272,7 +272,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
     void testParameterDefaults() {
         ProfilerAudioProcessor processor;
 
-        expect(processor.getParameters().size() == 42 + Fx::parameterCount(),
+        expect(processor.getParameters().size() == 44 + Fx::parameterCount(),
                "Unexpected processor parameter count.");
         expectClose(getParameterValue(processor, "master"), 50.0f, "master default");
         expectClose(getParameterValue(processor, "gain"), 0.0f, "gain default");
@@ -751,7 +751,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         constexpr double sampleRate = 44100.0;
         constexpr int blockSize = 256;
         for (int stageValue = static_cast<int>(SignalChain::Stage::PitchHarmonizer);
-             stageValue <= static_cast<int>(SignalChain::Stage::PitchDrop);
+             stageValue <= static_cast<int>(SignalChain::lastStage);
              ++stageValue) {
             const auto stage = static_cast<SignalChain::Stage>(stageValue);
             ProfilerAudioProcessor processor;

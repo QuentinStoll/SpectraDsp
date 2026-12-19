@@ -55,6 +55,14 @@ class FxEditPanel : public juce::Component,
     TunerDisplay _tunerDisplay;
     FxVisualDisplay _visual;
     juce::TextButton _fullScreen;
+    // Tempo for the synced effects, looper transport: footswitch-sized buttons.
+    juce::TextButton _tap;
+    juce::TextButton _loopMain;
+    juce::TextButton _loopStop;
+    juce::TextButton _loopUndo;
+    juce::TextButton _loopClear;
+    juce::TextButton* _actions[5]{};
+    int _actionTick = 0;
     std::unique_ptr<juce::Component> _stageView;
     Fx::TunerSnapshot _tuner;
 
@@ -62,6 +70,8 @@ class FxEditPanel : public juce::Component,
     void rebuild();
     void openStageView();
     void closeStageView();
+    void refreshActions();
+    static bool usesTempo(SignalChain::Stage stage) noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FxEditPanel)
 };

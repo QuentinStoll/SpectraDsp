@@ -16,6 +16,7 @@ const juce::Identifier updatedAtId{"updatedAt"};
 const juce::Identifier parametersId{"parameters"};
 const juce::Identifier chainLayoutLowId{"chainLayoutLow"};
 const juce::Identifier chainLayoutHighId{"chainLayoutHigh"};
+const juce::Identifier chainLayoutExtraId{"chainLayoutExtra"};
 const juce::Identifier chainBypassId{"chainBypass"};
 const juce::Identifier routeHeaderId{"routeHeader"};
 const juce::Identifier routePathBId{"routePathB"};
@@ -263,6 +264,9 @@ bool PresetManager::writePreset(const Preset& preset, juce::String* errorMessage
     root->setProperty(updatedAtId, preset.updatedAt);
     root->setProperty(chainLayoutLowId, static_cast<int>(preset.chainLayout & 0xFFFFFFFFu));
     root->setProperty(chainLayoutHighId, static_cast<int>((preset.chainLayout >> 32) & 0xFFFFFFFFu));
+    if (preset.chainLayoutExtra != 0) {
+        root->setProperty(chainLayoutExtraId, static_cast<int>(preset.chainLayoutExtra));
+    }
     root->setProperty(chainBypassId, static_cast<int>(preset.chainBypass));
     root->setProperty(routeHeaderId, static_cast<int>(preset.routeHeader));
     root->setProperty(routePathBId, static_cast<int>(preset.routePathB));
@@ -316,6 +320,7 @@ std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::St
     const auto low = static_cast<std::uint32_t>(static_cast<int>(root->getProperty(chainLayoutLowId)));
     const auto high = static_cast<std::uint32_t>(static_cast<int>(root->getProperty(chainLayoutHighId)));
     preset.chainLayout = (static_cast<std::uint64_t>(high) << 32) | static_cast<std::uint64_t>(low);
+    preset.chainLayoutExtra = static_cast<std::uint16_t>(static_cast<int>(root->hasProperty(chainLayoutExtraId) ? root->getProperty(chainLayoutExtraId) : juce::var(0)) & 0x0FFF);
     preset.chainBypass = static_cast<std::uint16_t>(static_cast<int>(root->getProperty(chainBypassId)) & 0x0FFF);
     preset.routeHeader = static_cast<std::uint32_t>(static_cast<int>(root->getProperty(routeHeaderId)));
     preset.routePathB = static_cast<std::uint32_t>(static_cast<int>(root->getProperty(routePathBId)));

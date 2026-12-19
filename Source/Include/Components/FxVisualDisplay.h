@@ -5,6 +5,7 @@
 #include <array>
 #include <functional>
 
+#include "Fx/LooperTypes.h"
 #include "SignalChainLayout.h"
 
 // One picture per effect, drawn from its settings and, for dynamics, from live
@@ -25,6 +26,7 @@ class FxVisualDisplay : public juce::Component {
     // Seconds since an arbitrary start, to animate modulation without the audio clock.
     void setClock(double seconds);
     void setBypassed(bool bypassed);
+    void setLooper(const FxDsp::LooperSnapshot& snapshot);
     void paint(juce::Graphics& g) override;
 
     static constexpr int kCurvePoints = 200;
@@ -36,6 +38,12 @@ class FxVisualDisplay : public juce::Component {
     void paintDynamics(juce::Graphics& g, juce::Rectangle<float> area) const;
     void paintEq(juce::Graphics& g, juce::Rectangle<float> area) const;
     void paintPitch(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintTremolo(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintWah(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintVolume(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintUtility(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintMetronome(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintLooper(juce::Graphics& g, juce::Rectangle<float> area) const;
     void computeEqCurve() const;
     float get(const char* id, float fallback) const;
     juce::Colour colour() const;
@@ -46,6 +54,7 @@ class FxVisualDisplay : public juce::Component {
     float _reductionDb = 0.0f;
     double _clock = 0.0;
     bool _bypassed = false;
+    FxDsp::LooperSnapshot _looper;
     mutable std::array<float, kCurvePoints> _eqDb{};
     mutable std::array<float, 16> _eqKey{};
 

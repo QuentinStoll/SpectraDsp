@@ -16,6 +16,7 @@ set(PROFILER_TEST_SOURCES
     FxTunerTests.cpp
     FxPedalTests.cpp
     FxEffectsTests.cpp
+    FxNewEffectsTests.cpp
     AmpConditionTests.cpp
     AudioContractTests.cpp
     LocalisationTests.cpp
@@ -32,6 +33,7 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/Fx/PedalDrive.cpp
     ../Source/Src/Fx/FxDsp.cpp
     ../Source/Src/Fx/FxRack.cpp
+    ../Source/Src/Fx/FxExtra.cpp
     ../Source/Src/ProfileManager.cpp
     ../Source/Src/PresetManager.cpp
     ../Source/Src/ProfileCatalog.cpp

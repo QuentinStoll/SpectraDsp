@@ -16,6 +16,7 @@ struct Preset {
     juce::String updatedAt;
     juce::NamedValueSet parameters;
     std::uint64_t chainLayout = 0;
+    std::uint16_t chainLayoutExtra = 0;
     std::uint16_t chainBypass = 0;
     std::uint32_t routeHeader = 0;
     std::uint32_t routePathB = 0;

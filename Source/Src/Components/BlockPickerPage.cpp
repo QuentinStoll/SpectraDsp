@@ -56,7 +56,9 @@ const Catalog& blockCatalog() {
         add("Pedals",
             Icon::Pedal,
             ProfilerStyle::Colors::rigPedal,
-            {{"Overdrive", Icon::Pedal, ProfilerStyle::Colors::rigPedal, SignalChain::Stage::Pedal}});
+            {{"Drive & Fuzz", Icon::Pedal, ProfilerStyle::Colors::rigPedal, SignalChain::Stage::Pedal},
+             {"Wah", Icon::Wah, ProfilerStyle::Colors::rigWah, SignalChain::Stage::Wah},
+             {"Volume", Icon::Volume, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::Volume}});
         add("Pitch",
             Icon::Pitch,
             ProfilerStyle::Colors::rigPitch,
@@ -77,11 +79,14 @@ const Catalog& blockCatalog() {
             {{"Tape", Icon::Delay, ProfilerStyle::Colors::rigDelay, SignalChain::Stage::DelayTape},
              {"Ping-Pong", Icon::Delay, ProfilerStyle::Colors::rigDelay, SignalChain::Stage::DelayPingPong},
              {"Dark", Icon::Delay, ProfilerStyle::Colors::rigDelay, SignalChain::Stage::DelayDark},
-             {"Reverse", Icon::Delay, ProfilerStyle::Colors::rigDelay, SignalChain::Stage::DelayReverse}});
+             {"Reverse", Icon::Delay, ProfilerStyle::Colors::rigDelay, SignalChain::Stage::DelayReverse},
+             {"Analog", Icon::Delay, ProfilerStyle::Colors::rigDelay, SignalChain::Stage::DelayAnalog}});
         add("Modulation",
             Icon::Mod,
             ProfilerStyle::Colors::rigChorus,
-            {{"Ensemble", Icon::Mod, ProfilerStyle::Colors::rigChorus, SignalChain::Stage::ChorusEnsemble},
+            {{"Tremolo", Icon::Mod, ProfilerStyle::Colors::rigChorus, SignalChain::Stage::Tremolo},
+             {"Vibe", Icon::Mod, ProfilerStyle::Colors::rigPhaser, SignalChain::Stage::Vibe},
+             {"Ensemble", Icon::Mod, ProfilerStyle::Colors::rigChorus, SignalChain::Stage::ChorusEnsemble},
              {"Mod Lead", Icon::Mod, ProfilerStyle::Colors::rigChorus, SignalChain::Stage::ChorusLead},
              {"Phaser 4", Icon::Mod, ProfilerStyle::Colors::rigPhaser, SignalChain::Stage::Phaser4},
              {"Phaser 8", Icon::Mod, ProfilerStyle::Colors::rigPhaser, SignalChain::Stage::Phaser8},
@@ -97,7 +102,10 @@ const Catalog& blockCatalog() {
         add("Tools",
             Icon::Tuner,
             ProfilerStyle::Colors::rigTuner,
-            {{"Tuner", Icon::Tuner, ProfilerStyle::Colors::rigTuner, SignalChain::Stage::Tuner}});
+            {{"Tuner", Icon::Tuner, ProfilerStyle::Colors::rigTuner, SignalChain::Stage::Tuner},
+             {"Looper", Icon::Looper, ProfilerStyle::Colors::rigLooper, SignalChain::Stage::Looper},
+             {"Metronome", Icon::Metronome, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::Metronome},
+             {"Utility", Icon::Utility, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::Utility}});
         return built;
     }();
     return catalog;
