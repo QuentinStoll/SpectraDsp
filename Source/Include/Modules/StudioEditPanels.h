@@ -10,6 +10,7 @@
 #include "Components/CustomKnob.h"
 #include "Components/CustomLevelMeter.h"
 #include "Components/CustomToggleButton.h"
+#include "Components/PedalResponseDisplay.h"
 #include "Components/SoundPickerView.h"
 #include "Localisation.h"
 #include "Modules/BasicEqModule.h"
@@ -190,7 +191,8 @@ class EqPostFxPanel : public juce::Component {
 };
 
 class PedalDrivePanel : public juce::Component,
-                        private juce::ChangeListener {
+                        private juce::ChangeListener,
+                        private juce::Timer {
    public:
     explicit PedalDrivePanel(ProfilerAudioProcessor& processor);
     ~PedalDrivePanel() override;
@@ -226,8 +228,13 @@ class PedalDrivePanel : public juce::Component,
 
     void showProfiles();
     void refreshNetworkSize();
+    void refreshCircuit();
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+    void timerCallback() override;
     juce::TextButton _networkSize{tr("Auto")};
+    juce::Label _character;
+    PedalResponseDisplay _response;
+    int _shownModel = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PedalDrivePanel)
 };

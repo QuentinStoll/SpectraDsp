@@ -76,3 +76,7 @@ void CustomKnob::resized() {
     contentArea.removeFromTop(labelToKnobGap);
     _label.setBounds(contentArea.removeFromTop(labelHeight));
 }
+
+void CustomKnob::setLabelText(const juce::String& name) {
+    _label.setText(upperText(name), juce::dontSendNotification);
+}

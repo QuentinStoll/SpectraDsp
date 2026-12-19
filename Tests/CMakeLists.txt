@@ -14,6 +14,7 @@ set(PROFILER_TEST_SOURCES
     FxQualityTests.cpp
     FxSmoothingTests.cpp
     FxTunerTests.cpp
+    FxPedalTests.cpp
     AmpConditionTests.cpp
     AudioContractTests.cpp
     LocalisationTests.cpp
