@@ -182,9 +182,13 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     bool loadProgram(int program);
     StageControl::MidiMap& getMidiMap() noexcept { return _midiMap; }
     void saveMidiMap() const;
-    // 0: stereo; 1: processed mono on the left, the dry guitar (DI) on the right.
+    // 0: stereo; 1: processed mono on the left, the dry guitar (DI) on the right;
+    // 2: mono on the left, the FX send on the right, the return on input 2;
+    // 3: stereo, the FX send on outputs 3-4, the return on input 2.
     int getOutputRouting() const noexcept { return _outputRouting.load(); }
     void setOutputRouting(int routing);
+    // The buses a routing needs (the standalone app applies it to the audio device).
+    BusesLayout layoutForRouting(int routing) const;
     // Told when a scene, the setlist or a MIDI program change changed the sound.
     juce::ChangeBroadcaster& getStageBroadcaster() noexcept { return _stageBroadcaster; }
     // Message thread: acts on what the foot controller posted (the timer calls it).
@@ -311,7 +315,12 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     std::atomic<float> _pendingTempo{0.0f};
     juce::ChangeBroadcaster _stageBroadcaster;
     std::vector<float> _dryLeft;
+    std::vector<float> _returnLeft;
+    std::vector<float> _returnRight;
+    std::vector<float> _sendLeft;
+    std::vector<float> _sendRight;
     double _stageSampleRate = 48000.0;
+    bool _captureRendering = false;
     void stageLooper(StageControl::Action action) override;
     void stageTap(double seconds) override;
     void timerCallback() override;

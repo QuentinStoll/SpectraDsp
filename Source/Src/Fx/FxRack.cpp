@@ -289,6 +289,13 @@ struct FxRack::Impl {
     FxDsp::Looper looper;
     bool beatValid = false;
     double beat = 0.0;
+    float* sendLeft = nullptr;
+    float* sendRight = nullptr;
+    const float* returnLeft = nullptr;
+    const float* returnRight = nullptr;
+    int ioSamples = 0;
+    float sendPeak = 0.0f;
+    float returnPeak = 0.0f;
     Seqlock tunerLock;
     struct Lane {
         std::vector<float> dryLeft;
@@ -393,6 +400,14 @@ void FxRack::setTempo(double bpm) noexcept {
     if (bpm > 1.0) {
         _impl->bpm = bpm;
     }
+}
+
+void FxRack::setFxLoopIo(float* sendLeft, float* sendRight, const float* returnLeft, const float* returnRight, int numSamples) noexcept {
+    _impl->sendLeft = sendLeft;
+    _impl->sendRight = sendRight;
+    _impl->returnLeft = returnLeft;
+    _impl->returnRight = returnRight != nullptr ? returnRight : returnLeft;
+    _impl->ioSamples = numSamples;
 }
 
 void FxRack::setBeatPosition(bool valid, double beat) noexcept {
@@ -738,6 +753,33 @@ void FxRack::process(SignalChain::Stage stage,
                                               (int)fx.val("metSound", 0.0f), fx.bpm, fx.beatValid && offset + done == 0, fx.beat});
                     }
                     break;
+                case SignalChain::Stage::FxLoop:
+                    // One pair of jacks: only the first loop block reaches them.
+                    if (instance == 0) {
+                        const int at = offset + done;
+                        const float sendGain = juce::Decibels::decibelsToGain(fx.val("fxlSend", 0.0f));
+                        const float returnGain = juce::Decibels::decibelsToGain(fx.val("fxlReturn", 0.0f));
+                        const float wet = juce::jlimit(0.0f, 1.0f, fx.val("fxlMix", 100.0f) * 0.01f);
+                        for (int sample = 0; sample < step && at + sample < fx.ioSamples; ++sample) {
+                            const float l = stepL[sample];
+                            const float r = stepR[sample];
+                            if (fx.sendLeft != nullptr) {
+                                fx.sendLeft[at + sample] = l * sendGain;
+                            }
+                            if (fx.sendRight != nullptr) {
+                                fx.sendRight[at + sample] = r * sendGain;
+                            }
+                            fx.sendPeak = juce::jmax(fx.sendPeak * 0.9999f, std::abs(l * sendGain));
+                            if (fx.returnLeft != nullptr) {
+                                const float backL = fx.returnLeft[at + sample] * returnGain;
+                                const float backR = fx.returnRight[at + sample] * returnGain;
+                                fx.returnPeak = juce::jmax(fx.returnPeak * 0.9999f, std::abs(backL));
+                                stepL[sample] = l + wet * (backL - l);
+                                stepR[sample] = r + wet * (backR - r);
+                            }
+                        }
+                    }
+                    break;
                 case SignalChain::Stage::Looper:
                     if (instance == 0) {
                         fx.looper.process(stepL, stepR, step,
@@ -786,6 +828,11 @@ void FxRack::process(SignalChain::Stage stage,
                     break;
                 case SignalChain::Stage::Wah:
                     level = fx.wah.position(instance) * 100.0f;
+                    break;
+                case SignalChain::Stage::FxLoop:
+                    // Send peak as the level; return peak in the second slot, -80 when nothing comes back.
+                    level = juce::Decibels::gainToDecibels(fx.sendPeak, -80.0f);
+                    reduction = fx.returnLeft != nullptr ? juce::Decibels::gainToDecibels(fx.returnPeak, -79.0f) : -80.0f;
                     break;
                 case SignalChain::Stage::Metronome:
                     level = (float)fx.metronome.beat();

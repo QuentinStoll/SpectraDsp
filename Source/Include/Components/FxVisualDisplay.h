@@ -44,6 +44,7 @@ class FxVisualDisplay : public juce::Component {
     void paintUtility(juce::Graphics& g, juce::Rectangle<float> area) const;
     void paintMetronome(juce::Graphics& g, juce::Rectangle<float> area) const;
     void paintLooper(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void paintFxLoop(juce::Graphics& g, juce::Rectangle<float> area) const;
     void computeEqCurve() const;
     float get(const char* id, float fallback) const;
     juce::Colour colour() const;

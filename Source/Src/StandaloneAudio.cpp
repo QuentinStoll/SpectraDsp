@@ -1,6 +1,6 @@
 #include "StandaloneAudio.h"
 
-#if JUCE_WINDOWS && JucePlugin_Build_Standalone
+#if JucePlugin_Build_Standalone
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
 
@@ -87,6 +87,22 @@ void moveOffExclusiveMode() {}
 int xRunCount() {
     return -1;
 }
+#endif
+
+#if JucePlugin_Build_Standalone
+void applyBuses(juce::AudioProcessor& processor, const juce::AudioProcessor::BusesLayout& layout) {
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    if (holder == nullptr || holder->processor.get() != &processor || processor.getBusesLayout() == layout ||
+        !processor.checkBusesLayoutSupported(layout)) {
+        return;
+    }
+    // The player maps the device's channels to the processor's when it is attached again.
+    holder->stopPlaying();
+    processor.setBusesLayout(layout);
+    holder->startPlaying();
+}
+#else
+void applyBuses(juce::AudioProcessor&, const juce::AudioProcessor::BusesLayout&) {}
 #endif
 
 }  // namespace StandaloneAudio

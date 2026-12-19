@@ -198,6 +198,10 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
     if (_audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone) {
         // A saved WASAPI exclusive setup would lock the output device away from every other application.
         juce::MessageManager::callAsync([]() { StandaloneAudio::moveOffExclusiveMode(); });
+        // The FX loop jacks chosen last time.
+        juce::MessageManager::callAsync([&processor = _audioProcessor]() {
+            StandaloneAudio::applyBuses(processor, processor.layoutForRouting(processor.getOutputRouting()));
+        });
     }
 
     juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<ProfilerAudioProcessorEditor>(this)]() {

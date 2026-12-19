@@ -42,6 +42,9 @@ class FxRack {
     void looperCommandNow(FxDsp::LooperCommand command) noexcept;
     void readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept;
     double tempo() const noexcept;
+    // FX loop: where this block's send goes and its return comes from, block-relative.
+    // A null return means nothing is plugged in: the loop block then passes the dry signal.
+    void setFxLoopIo(float* sendLeft, float* sendRight, const float* returnLeft, const float* returnRight, int numSamples) noexcept;
 
    private:
     struct Impl;

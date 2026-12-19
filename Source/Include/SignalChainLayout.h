@@ -110,11 +110,12 @@ enum class Stage : int {
     Volume = 36,
     Utility = 37,
     Metronome = 38,
-    Looper = 39
+    Looper = 39,
+    FxLoop = 40
 };
 
 // Highest stage value in use; new stages are appended so saved presets keep their meaning.
-constexpr Stage lastStage = Stage::Looper;
+constexpr Stage lastStage = Stage::FxLoop;
 
 constexpr int effectStageCount = static_cast<int>(Stage::Tuner);
 

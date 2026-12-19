@@ -26,4 +26,9 @@ void moveOffExclusiveMode();
 // is not available (a plugin host, or no device open).
 int xRunCount();
 
+// Standalone only: reopens the processor on the audio device with these buses
+// (the FX send and return), so their channels reach the interface's jacks. A
+// plugin host decides its buses itself: nothing happens there.
+void applyBuses(juce::AudioProcessor& processor, const juce::AudioProcessor::BusesLayout& layout);
+
 }  // namespace StandaloneAudio

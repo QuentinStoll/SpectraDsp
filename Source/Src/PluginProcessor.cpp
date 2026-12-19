@@ -268,8 +268,11 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
 #if !JucePlugin_IsMidiEffect
 #if !JucePlugin_IsSynth
               .withInput("Input", juce::AudioChannelSet::mono(), true)
+              // The FX loop: what comes back from the player's own pedals. Off until used.
+              .withInput("FX Return", juce::AudioChannelSet::mono(), false)
 #endif
               .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+              .withOutput("FX Send", juce::AudioChannelSet::stereo(), false)
               // The guitar as it came in, for a DI to the desk or a re-amp; off unless the host enables it.
               .withOutput("Direct", juce::AudioChannelSet::stereo(), false)
 #endif
@@ -401,7 +404,9 @@ void ProfilerAudioProcessor::changeProgramName(int /*index*/, const juce::String
 
 //==============================================================================
 void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
-    _dryLeft.assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0f);
+    for (auto* scratch : {&_dryLeft, &_returnLeft, &_returnRight, &_sendLeft, &_sendRight}) {
+        scratch->assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0f);
+    }
     _stageSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     // A device restart breaks the timeline between send and return.
     stopAmpCapture();
@@ -602,10 +607,17 @@ bool ProfilerAudioProcessor::isBusesLayoutSupported(
         return false;
 #endif
 
-    // The direct output is optional: off, mono or stereo.
-    if (layouts.outputBuses.size() > 1) {
-        const auto direct = layouts.outputBuses[1];
-        if (!direct.isDisabled() && direct != juce::AudioChannelSet::mono() && direct != juce::AudioChannelSet::stereo()) {
+    // The FX send and return and the direct output are optional: off, mono or stereo.
+    auto optional = [](const juce::AudioChannelSet& set) {
+        return set.isDisabled() || set == juce::AudioChannelSet::mono() || set == juce::AudioChannelSet::stereo();
+    };
+    for (int bus = 1; bus < layouts.inputBuses.size(); ++bus) {
+        if (!optional(layouts.inputBuses[bus])) {
+            return false;
+        }
+    }
+    for (int bus = 1; bus < layouts.outputBuses.size(); ++bus) {
+        if (!optional(layouts.outputBuses[bus])) {
             return false;
         }
     }
@@ -626,30 +638,67 @@ void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     _midiMap.process(midiMessages, numSamples, _stageSampleRate, *this);
     midiMessages.clear();
 
-    const bool directBus = getBusCount(false) > 1 && getBus(false, 1) != nullptr && getBus(false, 1)->isEnabled();
+    auto enabledBus = [this](bool input, int index) {
+        auto* bus = getBus(input, index);
+        return bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() > 0;
+    };
+    const bool returnBus = enabledBus(true, 1);
+    const bool sendBus = enabledBus(false, 1);
+    const bool directBus = enabledBus(false, 2);
     const int routing = _outputRouting.load(std::memory_order_relaxed);
-    const bool keepDry = (directBus || routing == 1) && buffer.getNumChannels() > 0 && numSamples > 0 &&
-                         (int)_dryLeft.size() >= numSamples;
+    const bool fits = numSamples > 0 && (int)_dryLeft.size() >= numSamples && buffer.getNumChannels() > 0;
+    const bool keepDry = fits && (directBus || routing == 1);
     if (keepDry) {
         std::copy(buffer.getReadPointer(0), buffer.getReadPointer(0) + numSamples, _dryLeft.begin());
+    }
+    // The return shares its channels with the outputs: read it before anything is written.
+    const bool haveReturn = fits && returnBus;
+    if (haveReturn) {
+        auto back = getBusBuffer(buffer, true, 1);
+        std::copy(back.getReadPointer(0), back.getReadPointer(0) + numSamples, _returnLeft.begin());
+        const auto* right = back.getReadPointer(back.getNumChannels() > 1 ? 1 : 0);
+        std::copy(right, right + numSamples, _returnRight.begin());
+    }
+    const bool wantSend = fits && (sendBus || routing == 2);
+    if (wantSend) {
+        std::fill(_sendLeft.begin(), _sendLeft.begin() + numSamples, 0.0f);
+        std::fill(_sendRight.begin(), _sendRight.begin() + numSamples, 0.0f);
+    }
+    _fx.setFxLoopIo(wantSend ? _sendLeft.data() : nullptr,
+                    wantSend ? _sendRight.data() : nullptr,
+                    haveReturn ? _returnLeft.data() : nullptr,
+                    haveReturn ? _returnRight.data() : nullptr,
+                    fits ? numSamples : 0);
+    // Only the guitar goes into the chain; the other inputs have been read.
+    for (int channel = 1; channel < buffer.getNumChannels(); ++channel) {
+        buffer.clear(channel, 0, numSamples);
     }
 
     processMain(buffer);
 
-    if (!keepDry) {
+    // A capture plays its test signal as it is: no routing on top of it.
+    if (!fits || _captureRendering) {
         return;
     }
-    if (routing == 1 && getMainBusNumOutputChannels() >= 2 && buffer.getNumChannels() >= 2) {
-        // Left: the processed sound summed to mono. Right: the guitar as it came in, for a DI or a re-amp.
+    if ((routing == 1 || routing == 2) && getMainBusNumOutputChannels() >= 2 && buffer.getNumChannels() >= 2) {
+        // Left: the processed sound summed to mono. Right: the dry guitar (DI) or the FX send.
         auto* left = buffer.getWritePointer(0);
         auto* right = buffer.getWritePointer(1);
+        const float* source = routing == 1 ? _dryLeft.data() : _sendLeft.data();
         for (int sample = 0; sample < numSamples; ++sample) {
             left[sample] = 0.5f * (left[sample] + right[sample]);
-            right[sample] = _dryLeft[(size_t)sample];
+            right[sample] = keepDry || routing == 2 ? source[sample] : 0.0f;
+        }
+    }
+    if (sendBus) {
+        auto send = getBusBuffer(buffer, false, 1);
+        send.copyFrom(0, 0, _sendLeft.data(), numSamples);
+        if (send.getNumChannels() > 1) {
+            send.copyFrom(1, 0, _sendRight.data(), numSamples);
         }
     }
     if (directBus) {
-        auto direct = getBusBuffer(buffer, false, 1);
+        auto direct = getBusBuffer(buffer, false, 2);
         for (int channel = 0; channel < direct.getNumChannels(); ++channel) {
             direct.copyFrom(channel, 0, _dryLeft.data(), numSamples);
         }
@@ -667,7 +716,8 @@ void ProfilerAudioProcessor::processMain(juce::AudioBuffer<float>& buffer) {
         return;
     }
 
-    if (renderIrCapture(buffer) || renderAmpCapture(buffer)) {
+    _captureRendering = renderIrCapture(buffer) || renderAmpCapture(buffer);
+    if (_captureRendering) {
         return;
     }
 
@@ -959,6 +1009,19 @@ bool ProfilerAudioProcessor::recallScene(int index) {
     return true;
 }
 
+juce::AudioProcessor::BusesLayout ProfilerAudioProcessor::layoutForRouting(int routing) const {
+    auto layout = getBusesLayout();
+    // 2: the send on output 2 and the return on input 2 (a two-in, two-out interface).
+    // 3: the send on outputs 3-4 and the return on input 2.
+    if (layout.inputBuses.size() > 1) {
+        layout.inputBuses.getReference(1) = routing >= 2 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::disabled();
+    }
+    if (layout.outputBuses.size() > 1) {
+        layout.outputBuses.getReference(1) = routing == 3 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled();
+    }
+    return layout;
+}
+
 bool ProfilerAudioProcessor::stepSetlist(int delta) {
     auto ids = _presetManager.getSetlist();
     if (ids.isEmpty()) {
@@ -1004,7 +1067,7 @@ void ProfilerAudioProcessor::saveMidiMap() const {
 }
 
 void ProfilerAudioProcessor::setOutputRouting(int routing) {
-    const int value = juce::jlimit(0, 1, routing);
+    const int value = juce::jlimit(0, 3, routing);
     _outputRouting.store(value);
     _apvts.state.setProperty("outputRouting", value, nullptr);
 }
@@ -2367,7 +2430,7 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
             _routePathB.store(readRoutePathB(tree), std::memory_order_relaxed);
             _routeBypass.store(readRouteBypass(tree), std::memory_order_relaxed);
             syncAmpCopies();
-            _outputRouting.store(juce::jlimit(0, 1, (int)tree.getProperty("outputRouting", 0)));
+            _outputRouting.store(juce::jlimit(0, 3, (int)tree.getProperty("outputRouting", 0)));
             _apvts.replaceState(std::move(tree));
             readBlockPrograms(blockPrograms);
             _currentScene.store(-1);
