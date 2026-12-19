@@ -128,6 +128,7 @@ class FxEffectsUnitTests : public juce::UnitTest {
         runCase("the octaver adds both octaves at any sample rate", [this] { testOctaver(); });
         runCase("the hard flanger stays bounded at full resonance", [this] { testFlanger(); });
         runCase("reverbs last as long as their Decay setting", [this] { testDecay(); });
+        runCase("compressor and gate meters follow the signal", [this] { testMeters(); });
     }
 
    private:
@@ -335,6 +336,35 @@ class FxEffectsUnitTests : public juce::UnitTest {
         hallSettings.predelayMs = 0.0f;
         const double hallTime = decayTime(hall, hallSettings);
         expect(hallTime > 2.1 && hallTime < 3.45, "Hall set to 3 s lasts " + juce::String(hallTime, 2) + " s");
+    }
+
+    void testMeters() {
+        EffectsHost host;
+        const auto* compressor = Fx::moduleFor(SignalChain::Stage::CompBlack);
+        defaults(host, *compressor);
+        Fx::FxRack rack(host.apvts);
+        rack.prepare(kRate, 512);
+        auto loud = sine(220.0, 0.5, 0.5);
+        auto right = loud;
+        for (int offset = 0; offset < (int)loud.size(); offset += 256) {
+            rack.process(compressor->stage, 0, loud.data() + offset, right.data() + offset, std::min(256, (int)loud.size() - offset), true);
+        }
+        float level = 0.0f;
+        float reduction = 0.0f;
+        expect(rack.readMeter(compressor->stage, level, reduction), "The compressor meter should be live.");
+        // -6 dBFS into a -18 dB threshold at 6:1: about 10 dB of reduction.
+        expect(level > -9.0f && level < -3.0f, "Detector level " + juce::String(level, 1) + " dB");
+        expect(reduction > 7.0f && reduction < 13.0f, "Gain reduction " + juce::String(reduction, 1) + " dB");
+
+        const auto* gate = Fx::moduleFor(SignalChain::Stage::NoiseGate);
+        defaults(host, *gate);
+        auto quiet = sine(220.0, 0.5, 0.001);
+        auto quietRight = quiet;
+        for (int offset = 0; offset < (int)quiet.size(); offset += 256) {
+            rack.process(gate->stage, 0, quiet.data() + offset, quietRight.data() + offset, std::min(256, (int)quiet.size() - offset), true);
+        }
+        expect(rack.readMeter(gate->stage, level, reduction) || level <= -79.0f);
+        expect(reduction > 30.0f, "A signal under the threshold should be gated. reduction " + juce::String(reduction, 1) + " dB");
     }
 };
 

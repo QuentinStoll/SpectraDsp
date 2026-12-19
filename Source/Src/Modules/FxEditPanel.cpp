@@ -73,6 +73,7 @@ FxEditPanel::FxEditPanel(ProfilerAudioProcessor& processor)
     };
     addChildComponent(_bypass);
     addChildComponent(_tunerDisplay);
+    addChildComponent(_visual);
     _fullScreen.setButtonText(tr("Full screen"));
     _fullScreen.setColour(juce::TextButton::buttonColourId, juce::Colours::black);
     _fullScreen.onClick = [this] { openStageView(); };
@@ -109,7 +110,7 @@ void FxEditPanel::closeStageView() {
 }
 
 void FxEditPanel::visibilityChanged() {
-    if (isVisible() && _stage == SignalChain::Stage::Tuner) {
+    if (isVisible() && (_stage == SignalChain::Stage::Tuner || FxVisualDisplay::hasVisual(_stage))) {
         startTimerHz(30);
     } else if (!isVisible()) {
         stopTimer();
@@ -134,7 +135,7 @@ void FxEditPanel::setStage(SignalChain::Stage stage, int chainSlot) {
     }
     _stage = stage;
     rebuild();
-    if (stage == SignalChain::Stage::Tuner && isVisible()) {
+    if ((stage == SignalChain::Stage::Tuner || FxVisualDisplay::hasVisual(stage)) && isVisible()) {
         startTimerHz(30);
     } else {
         stopTimer();
@@ -153,6 +154,7 @@ void FxEditPanel::rebuild() {
         _algorithm.setText({}, juce::dontSendNotification);
         _bypass.setVisible(false);
         _tunerDisplay.setVisible(false);
+        _visual.setVisible(false);
         _fullScreen.setVisible(false);
         closeStageView();
         return;
@@ -164,6 +166,15 @@ void FxEditPanel::rebuild() {
     refreshBypass();
     const bool tuner = _stage == SignalChain::Stage::Tuner;
     _tunerDisplay.setVisible(tuner);
+    const bool visual = FxVisualDisplay::hasVisual(_stage);
+    _visual.setVisible(visual);
+    if (visual) {
+        auto& apvts = _processor._apvts;
+        _visual.setStage(_stage, [&apvts](const char* id, float fallback) {
+            auto* value = apvts.getRawParameterValue(id);
+            return value != nullptr ? value->load(std::memory_order_relaxed) : fallback;
+        });
+    }
     _fullScreen.setVisible(tuner);
     if (!tuner) {
         closeStageView();
@@ -259,6 +270,11 @@ void FxEditPanel::resized() {
         return;
     }
 
+    if (_visual.isVisible()) {
+        // The effect's picture on the left, its controls on the right.
+        _visual.setBounds(area.removeFromLeft(juce::jlimit(220, 520, area.getWidth() * 2 / 5)));
+        area.removeFromLeft(10);
+    }
     if (_order.empty() || area.isEmpty()) {
         return;
     }
@@ -287,7 +303,18 @@ void FxEditPanel::resized() {
 
 void FxEditPanel::timerCallback() {
     if (_stage != SignalChain::Stage::Tuner) {
-        stopTimer();
+        if (!FxVisualDisplay::hasVisual(_stage)) {
+            stopTimer();
+            return;
+        }
+        float level = -80.0f;
+        float reduction = 0.0f;
+        _processor.readFxMeter(_stage, level, reduction);
+        _visual.setMeter(level, reduction);
+        _visual.setClock(juce::Time::getMillisecondCounterHiRes() * 0.001);
+        const bool bypassed = _bypass.getToggleState() || !_processor._apvts.getRawParameterValue(Fx::moduleFor(_stage)->bypassId())->load();
+        _visual.setBypassed(bypassed);
+        _visual.repaint();
         return;
     }
     Fx::TunerSnapshot snapshot;

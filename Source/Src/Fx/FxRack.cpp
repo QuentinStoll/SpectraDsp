@@ -218,6 +218,8 @@ struct FxRack::Impl {
     std::array<std::vector<int>, FxDsp::kVoices> switchStable;
     std::array<bool, kStages * FxDsp::kVoices> switching{};
     std::array<float, FxDsp::kVoices> tunerGain{1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<std::atomic<float>, kStages> meterLevel{};
+    std::array<std::atomic<float>, kStages> meterReduction{};
     // Delays and reverbs keep ringing when switched off: their input fades, their tail plays out.
     std::array<float, kStages * FxDsp::kVoices> trailFeed{};
     std::array<float, kStages * FxDsp::kVoices> trailDry{};
@@ -353,6 +355,9 @@ void FxRack::prepare(double sampleRate, int maxBlock) {
 }
 
 void FxRack::reset() {
+    for (auto& value : _impl->meterLevel) {
+        value.store(-80.0f, std::memory_order_relaxed);
+    }
     _impl->wetMix.fill(1.0f);
     _impl->trailFeed.fill(1.0f);
     _impl->trailQuiet.fill(0);
@@ -414,6 +419,13 @@ double FxRack::tailSecondsFor(SignalChain::Stage stage) const {
 
 bool FxRack::readTuner(TunerSnapshot& snapshot) const {
     return _impl->tunerLock.read(snapshot);
+}
+
+bool FxRack::readMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const {
+    const auto index = (size_t)juce::jlimit(0, Impl::kStages - 1, (int)stage);
+    levelDb = _impl->meterLevel[index].load(std::memory_order_relaxed);
+    reductionDb = _impl->meterReduction[index].load(std::memory_order_relaxed);
+    return levelDb > -79.0f;
 }
 
 void FxRack::process(SignalChain::Stage stage,
@@ -663,6 +675,32 @@ void FxRack::process(SignalChain::Stage stage,
                     break;
             }
             done += step;
+        }
+        {
+            float level = -80.0f;
+            float reduction = 0.0f;
+            bool metered = true;
+            switch (stage) {
+                case SignalChain::Stage::CompBlack:
+                    fx.compBlack.meter(instance, level, reduction);
+                    break;
+                case SignalChain::Stage::CompBrutal:
+                    fx.compBrutal.meter(instance, level, reduction);
+                    break;
+                case SignalChain::Stage::CompClear:
+                    fx.compClear.meter(instance, level, reduction);
+                    break;
+                case SignalChain::Stage::NoiseGate:
+                    fx.gate.meter(instance, level, reduction);
+                    break;
+                default:
+                    metered = false;
+                    break;
+            }
+            if (metered) {
+                fx.meterLevel[(size_t)stage].store(level, std::memory_order_relaxed);
+                fx.meterReduction[(size_t)stage].store(reduction, std::memory_order_relaxed);
+            }
         }
         if (trail) {
             // Wet alone is in the slice. A mode change fades the wet out and back in.

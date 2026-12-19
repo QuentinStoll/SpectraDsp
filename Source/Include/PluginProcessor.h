@@ -161,6 +161,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     float getRmsLevelInput() const noexcept;
     float getRmsLevelOutput() const noexcept;
     bool readTuner(Fx::TunerSnapshot& snapshot) const;
+    bool readFxMeter(SignalChain::Stage stage, float& levelDb, float& reductionDb) const;
     SignalChain::Layout getChainLayout() const noexcept;
     void setChainLayout(const SignalChain::Layout& layout);
     void resetChainLayout();

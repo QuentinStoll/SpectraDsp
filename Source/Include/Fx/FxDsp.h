@@ -877,6 +877,8 @@ class Compressor {
     void prepare(double sampleRate, int maxBlock);
     void reset();
     void process(int voice, float* left, float* right, int numSamples, const CompressorSettings& settings);
+    // Detector level and gain reduction at the end of the last block, for the meter.
+    void meter(int voice, float& levelDb, float& reductionDb) const noexcept;
 
    private:
     struct Voice {
@@ -884,6 +886,8 @@ class Compressor {
         float envelope = 0.0f;
         float rms = 0.0f;
         float lastSidechain = -1.0f;
+        float meterLevel = -80.0f;
+        float meterReduction = 0.0f;
     };
     double sampleRate = 48000.0;
     std::array<Voice, kVoices> voices;
@@ -977,6 +981,8 @@ class NoiseGate {
     void prepare(double sampleRate, int maxBlock);
     void reset();
     void process(int voice, float* left, float* right, int numSamples, const GateSettings& settings);
+    // Detector level and how far the gate is pulling down, for the meter.
+    void meter(int voice, float& levelDb, float& reductionDb) const noexcept;
     int latencySamples(float lookaheadMs) const;
 
    private:

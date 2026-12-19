@@ -1951,10 +1951,19 @@ void Compressor::process(int voiceIndex, float* left, float* right, int numSampl
         const float coef = detect > voice.envelope ? attack : release;
         voice.envelope += coef * (detect - voice.envelope);
         const float levelDb = juce::Decibels::gainToDecibels(voice.envelope, -80.0f);
-        const float gain = juce::Decibels::decibelsToGain(-reductionDb(levelDb, settings.thresholdDb, settings.ratio, settings.kneeDb)) * makeup;
+        const float reduction = reductionDb(levelDb, settings.thresholdDb, settings.ratio, settings.kneeDb);
+        const float gain = juce::Decibels::decibelsToGain(-reduction) * makeup;
         left[sample] = safeSample(left[sample] * gain);
         right[sample] = safeSample(right[sample] * gain);
+        voice.meterLevel = levelDb;
+        voice.meterReduction = reduction;
     }
+}
+
+void Compressor::meter(int voiceIndex, float& levelDb, float& reductionDb) const noexcept {
+    const int index = checkedVoice(voiceIndex);
+    levelDb = index < 0 ? -80.0f : voices[(size_t)index].meterLevel;
+    reductionDb = index < 0 ? 0.0f : voices[(size_t)index].meterReduction;
 }
 
 void ParametricEq::prepare(double newSampleRate, int) {
@@ -2202,6 +2211,18 @@ void NoiseGate::process(int voiceIndex, float* left, float* right, int numSample
         left[sample] = safeSample(voice.left.read(lookahead) * voice.gain);
         right[sample] = safeSample(voice.right.read(lookahead) * voice.gain);
     }
+}
+
+void NoiseGate::meter(int voiceIndex, float& levelDb, float& reductionDb) const noexcept {
+    const int index = checkedVoice(voiceIndex);
+    if (index < 0) {
+        levelDb = -80.0f;
+        reductionDb = 0.0f;
+        return;
+    }
+    const auto& voice = voices[(size_t)index];
+    levelDb = juce::Decibels::gainToDecibels(voice.envelope, -80.0f);
+    reductionDb = -juce::Decibels::gainToDecibels(voice.gain, -80.0f);
 }
 
 namespace {
