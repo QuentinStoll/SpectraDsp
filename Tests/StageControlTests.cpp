@@ -68,6 +68,7 @@ class StageControlUnitTests : public juce::UnitTest {
         runCase("the processor obeys the foot controller", [this] { testProcessorMidi(); });
         runCase("the direct output carries the dry guitar", [this] { testDirectBus(); });
         runCase("editing the MIDI map", [this] { testEditing(); });
+        runCase("the tap button and the tempo", [this] { testTapButton(); });
     }
 
    private:
@@ -418,6 +419,30 @@ class StageControlUnitTests : public juce::UnitTest {
         auto wrong = layout;
         wrong.outputBuses.getReference(1) = juce::AudioChannelSet::create5point1();
         expect(!processor->checkBusesLayoutSupported(wrong), "Only mono or stereo direct outputs.");
+    }
+
+    void testTapButton() {
+        LiveFolder folder;
+        auto processor = folder.makeProcessor();
+        processor->setTempo(97.0);
+        expect(std::abs(plain(processor->_apvts, "tempo") - 97.0f) < 0.2f, "The tempo can be set.");
+        processor->setTempo(1000.0);
+        expect(std::abs(plain(processor->_apvts, "tempo") - 300.0f) < 0.2f, "And is kept within 40-300 BPM.");
+        processor->tapTempo();
+        juce::Thread::sleep(400);
+        processor->tapTempo();
+        const float tapped = plain(processor->_apvts, "tempo");
+        expect(tapped > 120.0f && tapped < 160.0f, "Two taps 400 ms apart: about 150 BPM, got " + juce::String(tapped, 1));
+        processor->prepareToPlay(48000.0, 256);
+        juce::AudioBuffer<float> buffer(2, 256);
+        juce::MidiBuffer midi;
+        buffer.clear();
+        processor->processBlock(buffer, midi);
+        expect(std::abs(processor->currentTempo() - tapped) < 0.5, "The effects use the tapped tempo without a host.");
+        FxDsp::LooperSnapshot snapshot;
+        processor->looperCommand(FxDsp::LooperCommand::Clear);
+        processor->readLooper(snapshot);
+        expect(snapshot.state == FxDsp::LooperState::Empty, "No looper placed: nothing to read.");
     }
 
     void testEditing() {
