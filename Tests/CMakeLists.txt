@@ -330,3 +330,38 @@ endfunction()
 
 add_profiler_localisation_test(FrenchCoverage "every interface text has a French version")
 add_profiler_localisation_test(Switch "language switch keeps accents and values")
+
+function(add_profiler_live_test test_name case_name)
+    add_test(NAME ProfilerTests.Live.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_live_test(Expression "an expression pedal drives a knob across its calibrated travel")
+add_profiler_live_test(Footswitch "footswitches toggle on press or follow a latching switch")
+add_profiler_live_test(Learn "learning maps the next control moved")
+add_profiler_live_test(Actions "looper, tap tempo, scenes and setlist from the controller")
+add_profiler_live_test(MapSaved "the MIDI map survives a restart")
+add_profiler_live_test(Scenes "scenes recall values and on/off states and travel with the preset")
+add_profiler_live_test(Setlist "the setlist and program changes step through presets")
+add_profiler_live_test(MonoDi "mono plus DI puts the dry guitar on the right")
+add_profiler_live_test(TapAverage "tap tempo averages the last taps")
+add_profiler_live_test(ProcessorMidi "the processor obeys the foot controller")
+add_profiler_live_test(DirectBus "the direct output carries the dry guitar")
+add_profiler_live_test(MapEditing "editing the MIDI map")
+add_profiler_live_test(TapButton "the tap button and the tempo")
+
+function(add_profiler_new_fx_test test_name case_name)
+    add_test(NAME ProfilerTests.NewEffects.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_new_fx_test(Tremolo "tremolo modes keep the level and modulate by the depth")
+add_profiler_new_fx_test(Wah "wah sweeps its peak and keeps its level at any sample rate")
+add_profiler_new_fx_test(Vibe "vibe notches move with the lamp")
+add_profiler_new_fx_test(PhaserNotches "phaser notches sit around the centre frequency")
+add_profiler_new_fx_test(AnalogDelay "analog delay echoes on time and darkens with length")
+add_profiler_new_fx_test(VolumeUtility "volume pedal and utility gains")
+add_profiler_new_fx_test(Metronome "metronome clicks on the tempo with an accent")
+add_profiler_new_fx_test(Looper "looper records, plays without a seam, overdubs and undoes")
+add_profiler_new_fx_test(Layout "layouts with the new blocks survive a save")
+add_profiler_new_fx_test(EveryMode "every mode of the new blocks plays clean")

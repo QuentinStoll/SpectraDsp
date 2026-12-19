@@ -428,11 +428,17 @@ class StageControlUnitTests : public juce::UnitTest {
         expect(std::abs(plain(processor->_apvts, "tempo") - 97.0f) < 0.2f, "The tempo can be set.");
         processor->setTempo(1000.0);
         expect(std::abs(plain(processor->_apvts, "tempo") - 300.0f) < 0.2f, "And is kept within 40-300 BPM.");
+        // Timed around the taps themselves: a busy machine may sleep longer than asked.
+        const double first = juce::Time::getMillisecondCounterHiRes();
         processor->tapTempo();
         juce::Thread::sleep(400);
+        const double second = juce::Time::getMillisecondCounterHiRes();
         processor->tapTempo();
         const float tapped = plain(processor->_apvts, "tempo");
-        expect(tapped > 120.0f && tapped < 160.0f, "Two taps 400 ms apart: about 150 BPM, got " + juce::String(tapped, 1));
+        const double fastest = 60000.0 / juce::jmax(1.0, second - first - 5.0);
+        const double slowest = 60000.0 / (second - first + 20.0);
+        expect(tapped >= slowest - 1.0 && tapped <= fastest + 1.0,
+               "Two taps " + juce::String(second - first, 0) + " ms apart give " + juce::String(tapped, 1) + " BPM");
         processor->prepareToPlay(48000.0, 256);
         juce::AudioBuffer<float> buffer(2, 256);
         juce::MidiBuffer midi;
