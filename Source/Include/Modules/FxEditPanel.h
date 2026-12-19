@@ -8,6 +8,7 @@
 #include "Components/CustomComboBox.h"
 #include "Components/CustomKnob.h"
 #include "Components/CustomToggleButton.h"
+#include "Components/TunerDisplay.h"
 #include "Fx/FxCatalog.h"
 #include "Fx/TunerSnapshot.h"
 
@@ -17,7 +18,7 @@ class FxEditPanel : public juce::Component,
                     private juce::Timer {
    public:
     explicit FxEditPanel(ProfilerAudioProcessor& processor);
-    ~FxEditPanel() override = default;
+    ~FxEditPanel() override;
 
     void setStage(SignalChain::Stage stage, int chainSlot);
     void refreshBypass();
@@ -50,14 +51,15 @@ class FxEditPanel : public juce::Component,
     std::vector<ChoiceControl> _choices;
     std::vector<BoolControl> _flags;
     std::vector<juce::Component*> _order;
-    juce::Label _note;
-    juce::Label _cents;
-    juce::Label _poly;
+    TunerDisplay _tunerDisplay;
+    juce::TextButton _fullScreen;
+    std::unique_ptr<juce::Component> _stageView;
     Fx::TunerSnapshot _tuner;
 
     void timerCallback() override;
     void rebuild();
-    void paintStrobe(juce::Graphics& g, juce::Rectangle<int> area) const;
+    void openStageView();
+    void closeStageView();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FxEditPanel)
 };

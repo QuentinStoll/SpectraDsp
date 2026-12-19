@@ -5,14 +5,51 @@
 #include "Stylesheet.h"
 
 namespace {
-juce::String noteLabel(int midi, float cents) {
-    if (midi < 0) {
-        return "--";
+// The tuner filling the whole window, for tuning on stage from a distance.
+// Escape, a click or the close button returns to the studio.
+class TunerStageView : public juce::Component {
+   public:
+    explicit TunerStageView(std::function<void()> close)
+        : _close(std::move(close)) {
+        addAndMakeVisible(display);
+        _closeButton.setButtonText(tr("Close"));
+        _closeButton.onClick = [this] {
+            if (_close) {
+                _close();
+            }
+        };
+        addAndMakeVisible(_closeButton);
+        setWantsKeyboardFocus(true);
     }
-    static const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    const int octave = midi / 12 - 1;
-    return juce::String(names[midi % 12]) + juce::String(octave) + "  " + juce::String(cents, 1) + " ct";
-}
+
+    void resized() override {
+        auto area = getLocalBounds();
+        display.setBounds(area.reduced(24));
+        _closeButton.setBounds(area.removeFromTop(48).removeFromRight(120).reduced(12, 10));
+    }
+
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colours::black); }
+
+    bool keyPressed(const juce::KeyPress& key) override {
+        if (key == juce::KeyPress::escapeKey && _close) {
+            _close();
+            return true;
+        }
+        return false;
+    }
+
+    void mouseUp(const juce::MouseEvent&) override {
+        if (_close) {
+            _close();
+        }
+    }
+
+    TunerDisplay display;
+
+   private:
+    std::function<void()> _close;
+    juce::TextButton _closeButton;
+};
 }  // namespace
 
 FxEditPanel::FxEditPanel(ProfilerAudioProcessor& processor)
@@ -23,13 +60,6 @@ FxEditPanel::FxEditPanel(ProfilerAudioProcessor& processor)
     _algorithm.setFont(ProfilerStyle::Fonts::regular(11.0f));
     _algorithm.setColour(juce::Label::textColourId, ProfilerStyle::Colors::caption);
     _algorithm.setJustificationType(juce::Justification::centredLeft);
-    _note.setFont(ProfilerStyle::Fonts::bold(28.0f));
-    _note.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
-    _note.setJustificationType(juce::Justification::centredLeft);
-    _cents.setFont(ProfilerStyle::Fonts::medium(13.0f));
-    _cents.setColour(juce::Label::textColourId, ProfilerStyle::Colors::rigTuner);
-    _poly.setFont(ProfilerStyle::Fonts::regular(12.0f));
-    _poly.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
     addAndMakeVisible(_title);
     addAndMakeVisible(_algorithm);
     _bypass.setButtonText(tr("Bypass"));
@@ -42,9 +72,40 @@ FxEditPanel::FxEditPanel(ProfilerAudioProcessor& processor)
         _processor.setChainSlotBypassed(_chainSlot, _bypass.getToggleState());
     };
     addChildComponent(_bypass);
-    addChildComponent(_note);
-    addChildComponent(_cents);
-    addChildComponent(_poly);
+    addChildComponent(_tunerDisplay);
+    _fullScreen.setButtonText(tr("Full screen"));
+    _fullScreen.setColour(juce::TextButton::buttonColourId, juce::Colours::black);
+    _fullScreen.onClick = [this] { openStageView(); };
+    addChildComponent(_fullScreen);
+}
+
+FxEditPanel::~FxEditPanel() {
+    closeStageView();
+}
+
+void FxEditPanel::openStageView() {
+    auto* top = getTopLevelComponent();
+    if (top == nullptr || _stageView != nullptr) {
+        return;
+    }
+    auto view = std::make_unique<TunerStageView>([this] { closeStageView(); });
+    view->setBounds(top->getLocalBounds());
+    top->addAndMakeVisible(*view);
+    view->toFront(true);
+    view->grabKeyboardFocus();
+    _stageView = std::move(view);
+}
+
+void FxEditPanel::closeStageView() {
+    if (_stageView == nullptr) {
+        return;
+    }
+    // Deferred: the view may be closing from inside its own click handler.
+    auto* view = _stageView.release();
+    juce::MessageManager::callAsync([view] { delete view; });
+    if (view->getParentComponent() != nullptr) {
+        view->getParentComponent()->removeChildComponent(view);
+    }
 }
 
 void FxEditPanel::visibilityChanged() {
@@ -91,9 +152,9 @@ void FxEditPanel::rebuild() {
         _title.setText({}, juce::dontSendNotification);
         _algorithm.setText({}, juce::dontSendNotification);
         _bypass.setVisible(false);
-        _note.setVisible(false);
-        _cents.setVisible(false);
-        _poly.setVisible(false);
+        _tunerDisplay.setVisible(false);
+        _fullScreen.setVisible(false);
+        closeStageView();
         return;
     }
 
@@ -102,9 +163,11 @@ void FxEditPanel::rebuild() {
     _bypass.setVisible(true);
     refreshBypass();
     const bool tuner = _stage == SignalChain::Stage::Tuner;
-    _note.setVisible(tuner);
-    _cents.setVisible(tuner);
-    _poly.setVisible(tuner);
+    _tunerDisplay.setVisible(tuner);
+    _fullScreen.setVisible(tuner);
+    if (!tuner) {
+        closeStageView();
+    }
 
     for (int index = 1; index < module->paramCount; ++index) {
         const auto& spec = module->params[index];
@@ -149,19 +212,6 @@ void FxEditPanel::rebuild() {
 
 void FxEditPanel::paint(juce::Graphics& g) {
     g.fillAll(juce::Colours::black);
-    if (_stage == SignalChain::Stage::Tuner) {
-        paintStrobe(g, getLocalBounds().reduced(16, 8).removeFromRight(220).withTrimmedTop(36));
-    }
-}
-
-void FxEditPanel::paintStrobe(juce::Graphics& g, juce::Rectangle<int> area) const {
-    auto bar = area.removeFromTop(28).toFloat();
-    g.setColour(ProfilerStyle::Colors::border);
-    g.fillRoundedRectangle(bar, 4.0f);
-    const float x = bar.getCentreX() + std::sin(_tuner.strobe) * bar.getWidth() * 0.42f;
-    const bool locked = _tuner.count > 0 && std::abs(_tuner.cents[0]) < 1.2f;
-    g.setColour(locked ? juce::Colour(0xff34D399) : ProfilerStyle::Colors::accent);
-    g.fillRoundedRectangle(juce::Rectangle<float>(4.0f, bar.getHeight() - 8.0f).withCentre({x, bar.getCentreY()}), 2.0f);
 }
 
 void FxEditPanel::resized() {
@@ -176,10 +226,37 @@ void FxEditPanel::resized() {
     area.removeFromTop(4);
 
     if (_stage == SignalChain::Stage::Tuner) {
-        auto readout = area.removeFromLeft(juce::jmax(180, area.getWidth() - 240));
-        _note.setBounds(readout.removeFromTop(36));
-        _cents.setBounds(readout.removeFromTop(18));
-        _poly.setBounds(readout.removeFromTop(36));
+        // The readout takes the space; settings sit in a narrow column on the right.
+        auto controls = area.removeFromRight(juce::jmin(220, area.getWidth() / 3));
+        area.removeFromRight(8);
+        _tunerDisplay.setBounds(area);
+        _fullScreen.setBounds(controls.removeFromBottom(26));
+        controls.removeFromBottom(6);
+        // A knob needs two rows of a menu's height.
+        auto isKnob = [this](juce::Component* control) {
+            for (auto& knob : _knobs) {
+                if (knob.knob.get() == control) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        int units = 0;
+        for (auto* control : _order) {
+            units += isKnob(control) ? 2 : 1;
+        }
+        const int unitH = juce::jmax(24, controls.getHeight() / juce::jmax(1, units));
+        for (auto* control : _order) {
+            auto row = controls.removeFromTop(unitH * (isKnob(control) ? 2 : 1));
+            control->setBounds(row);
+            for (auto& choice : _choices) {
+                if (choice.combo.get() == control) {
+                    choice.label->setBounds(row.removeFromLeft(row.getWidth() / 2));
+                    choice.combo->setBounds(row.withSizeKeepingCentre(row.getWidth(), juce::jmin(22, row.getHeight())));
+                }
+            }
+        }
+        return;
     }
 
     if (_order.empty() || area.isEmpty()) {
@@ -217,22 +294,8 @@ void FxEditPanel::timerCallback() {
     if (_processor.readTuner(snapshot)) {
         _tuner = snapshot;
     }
-    if (_tuner.count <= 0) {
-        _note.setText("--", juce::dontSendNotification);
-        _cents.setText(tr("No note"), juce::dontSendNotification);
-        _poly.setText({}, juce::dontSendNotification);
-    } else {
-        _note.setText(noteLabel(_tuner.midi[0], _tuner.cents[0]), juce::dontSendNotification);
-        const bool locked = std::abs(_tuner.cents[0]) < 1.2f;
-        _cents.setText(locked ? tr("In tune") : (_tuner.cents[0] > 0.0f ? tr("Sharp") : tr("Flat")), juce::dontSendNotification);
-        juce::String others;
-        for (int index = 1; index < _tuner.count; ++index) {
-            if (others.isNotEmpty()) {
-                others << "   ";
-            }
-            others << noteLabel(_tuner.midi[index], _tuner.cents[index]);
-        }
-        _poly.setText(others, juce::dontSendNotification);
+    _tunerDisplay.setSnapshot(_tuner);
+    if (auto* view = dynamic_cast<TunerStageView*>(_stageView.get())) {
+        view->display.setSnapshot(_tuner);
     }
-    repaint();
 }

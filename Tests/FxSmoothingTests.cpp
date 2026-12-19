@@ -115,6 +115,7 @@ class FxSmoothingUnitTests : public juce::UnitTest {
         runCase("turning a knob while playing does not click", [this] { testKnobs(); });
         runCase("untouched effects do not click on their own", [this] { testSteady(); });
         runCase("a mode switch fades instead of clicking", [this] { testModeSwitch(); });
+        runCase("the tuner can mute the output for silent tuning", [this] { testTunerMute(); });
     }
 
    private:
@@ -228,6 +229,34 @@ class FxSmoothingUnitTests : public juce::UnitTest {
         const double switching = std::max(peakBetween(envelope, 1.15, 1.4), peakBetween(envelope, 2.15, 2.4));
         expect(decibels(switching) - decibels(resting) <= 6.0 || decibels(switching) <= -75.0,
                "Octaver mode switch clicks: " + juce::String(decibels(switching), 1) + " dBFS");
+    }
+
+    void testTunerMute() {
+        RackHost host;
+        const auto* module = Fx::moduleFor(SignalChain::Stage::Tuner);
+        expect(module != nullptr);
+        if (module == nullptr) {
+            return;
+        }
+        defaults(host, *module);
+        auto* output = host.apvts.getParameter("tunOut");
+        Fx::FxRack rack(host.apvts);
+        rack.prepare(kRate, 512);
+        auto left = tone(1.0);
+        auto right = left;
+        render(rack, module->stage, left, right, [&](int offset) { output->setValueNotifyingHost(offset >= (int)(0.5 * kRate) ? 1.0f : 0.0f); });
+        float before = 0.0f;
+        float after = 0.0f;
+        for (size_t index = (size_t)(0.3 * kRate); index < (size_t)(0.5 * kRate); ++index) {
+            before = std::max(before, std::abs(left[index]));
+        }
+        for (size_t index = (size_t)(0.55 * kRate); index < left.size(); ++index) {
+            after = std::max(after, std::abs(left[index]));
+        }
+        expect(before > 0.2f, "The tuner passes the signal through by default.");
+        expect(after < 1.0e-4f, "Mute should silence the output within 50 ms. peak " + juce::String(after, 6));
+        const auto envelope = highBand(left, right);
+        expect(decibels(peakBetween(envelope, 0.45, 0.6)) < -75.0, "Muting should fade, not click.");
     }
 };
 
