@@ -1,12 +1,16 @@
 #include "Views/PresetListPanel.h"
 
 #include "Localisation.h"
+#include "MarketplaceClient.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 
 namespace {
 constexpr int kRowHeight = 32;
 constexpr int kRowGap = 8;
+constexpr int kHeaderHeight = 22;
+constexpr int kSharedMenuBase = 1000;
+const juce::String presetsPage{"https://spectradsp.com/presets"};
 
 #if JUCE_WINDOWS
 constexpr int kContextMenuKeyCode = 0x5D;
@@ -17,7 +21,15 @@ enum MenuItem {
     saveItem,
     duplicateItem,
     resetItem,
-    newPresetItem
+    newPresetItem,
+    deleteItem,
+    exportItem,
+    shareItem,
+    importItem,
+    browseItem,
+    copyFactoryItem,
+    viewOnSiteItem,
+    openPageItem
 };
 }  // namespace
 
@@ -103,6 +115,28 @@ class PresetListPanel::Row : public juce::Component {
     bool _focused = false;
 };
 
+class PresetListPanel::SectionHeader : public juce::Component {
+   public:
+    explicit SectionHeader(juce::String text)
+        : _text(std::move(text)) {
+        setInterceptsMouseClicks(false, false);
+    }
+
+    void paint(juce::Graphics& g) override {
+        auto area = getLocalBounds();
+        g.setColour(ProfilerStyle::Colors::caption);
+        g.setFont(ProfilerStyle::Fonts::medium(10.0f));
+        const auto width = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), _text);
+        g.drawText(_text, area, juce::Justification::centredLeft, false);
+        g.setColour(ProfilerStyle::Colors::border);
+        const auto lineX = static_cast<float>(width + 10);
+        g.drawLine(lineX, area.getCentreY() + 0.5f, static_cast<float>(area.getRight()), area.getCentreY() + 0.5f, 1.0f);
+    }
+
+   private:
+    juce::String _text;
+};
+
 PresetListPanel::PresetListPanel(ProfilerAudioProcessor& processor)
     : _processor(processor) {
     setWantsKeyboardFocus(true);
@@ -119,7 +153,7 @@ PresetListPanel::PresetListPanel(ProfilerAudioProcessor& processor)
     _countLabel.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(_countLabel);
 
-    _helpLabel.setText(tr("Click: load preset and return to the rig.\nRight-click: rename, save, duplicate, reset."),
+    _helpLabel.setText(tr("Click: load preset and return to the rig.\nRight-click: save, share, import, get presets from the site."),
                        juce::dontSendNotification);
     _helpLabel.setFont(ProfilerStyle::Fonts::regular(10.0f));
     _helpLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
@@ -148,6 +182,7 @@ PresetListPanel::PresetListPanel(ProfilerAudioProcessor& processor)
 }
 
 PresetListPanel::~PresetListPanel() {
+    _jobs.removeAllJobs(true, 10000);
     _processor.getPresetManager().removeChangeListener(this);
     _rowHost.removeMouseListener(this);
 }
@@ -158,7 +193,7 @@ void PresetListPanel::paint(juce::Graphics& g) {
     }
     g.setColour(ProfilerStyle::Colors::textMuted);
     g.setFont(ProfilerStyle::Fonts::regular(12.0f));
-    g.drawFittedText(tr("No saved presets yet.\nRight-click here to save the current chain."),
+    g.drawFittedText(tr("No saved presets yet.\nRight-click here to save the current chain or get presets from the site."),
                      _viewport.getBounds().removeFromTop(64).reduced(4),
                      juce::Justification::centredLeft,
                      3);
@@ -240,9 +275,29 @@ void PresetListPanel::rebuildRows() {
         _rowHost.removeChildComponent(row.get());
     }
     _rows.clear();
+    for (auto& header : _headers) {
+        _rowHost.removeChildComponent(header.get());
+    }
+    _headers.clear();
 
+    const auto hasFactory = presets.getUserCount() < presets.getCount();
+    bool userHeader = false;
+    bool factoryHeader = false;
     for (int index = 0; index < presets.getCount(); ++index) {
         const auto* preset = presets.getPreset(index);
+        // Headers only when both kinds are there: a list of the user's own presets stays as before.
+        if (hasFactory && !preset->readOnly && !userHeader) {
+            userHeader = true;
+            _headers.push_back(std::make_unique<SectionHeader>(tr("MY PRESETS")));
+            _headers.back()->getProperties().set("before", static_cast<int>(_rows.size()));
+            _rowHost.addAndMakeVisible(*_headers.back());
+        }
+        if (preset->readOnly && !factoryHeader) {
+            factoryHeader = true;
+            _headers.push_back(std::make_unique<SectionHeader>(tr("FACTORY")));
+            _headers.back()->getProperties().set("before", static_cast<int>(_rows.size()));
+            _rowHost.addAndMakeVisible(*_headers.back());
+        }
         auto row = std::make_unique<Row>(*this, preset->id, preset->name, preset->id == activeId);
         _rowHost.addAndMakeVisible(*row);
         _rows.push_back(std::move(row));
@@ -271,8 +326,17 @@ void PresetListPanel::layoutRows() {
     const auto scrollbar = _viewport.getScrollBarThickness() + 2;
     const auto width = juce::jmax(0, _viewport.getWidth() - scrollbar);
     int y = 0;
-    for (auto& row : _rows) {
-        row->setBounds(0, y, width, kRowHeight);
+    for (size_t index = 0; index < _rows.size(); ++index) {
+        for (auto& header : _headers) {
+            if (static_cast<int>(header->getProperties()["before"]) == static_cast<int>(index)) {
+                if (y > 0) {
+                    y += 4;
+                }
+                header->setBounds(2, y, width - 2, kHeaderHeight);
+                y += kHeaderHeight + 4;
+            }
+        }
+        _rows[index]->setBounds(0, y, width, kRowHeight);
         y += kRowHeight + kRowGap;
     }
     _rowHost.setSize(width, juce::jmax(_viewport.getHeight(), y));
@@ -348,16 +412,37 @@ void PresetListPanel::loadPreset(const juce::String& presetId) {
 
 void PresetListPanel::showContextMenu(const juce::String& presetId, juce::Rectangle<int> screenTarget) {
     cancelRename();
+    const auto& presets = _processor.getPresetManager();
+    const auto* preset = presets.getPreset(presets.indexOfId(presetId));
+    if (preset == nullptr) {
+        return;
+    }
+    const auto readOnly = preset->readOnly;
+    const auto fromSite = preset->sourceKind == "marketplace" && preset->sourceId.isNotEmpty();
+
     juce::PopupMenu menu;
-    menu.addItem(renameItem, tr("Rename"));
-    menu.addItem(saveItem, tr("Save current preset"));
-    menu.addItem(duplicateItem, tr("Duplicate"));
-    menu.addSeparator();
-    menu.addItem(juce::PopupMenu::Item(tr("Reset to empty")).setID(resetItem).setColour(ProfilerStyle::Colors::accent));
+    if (readOnly) {
+        menu.addItem(copyFactoryItem, tr("Save as my preset"));
+        menu.addItem(exportItem, tr("Export to a file..."));
+    } else {
+        menu.addItem(renameItem, tr("Rename"));
+        menu.addItem(saveItem, tr("Save current preset"));
+        menu.addItem(duplicateItem, tr("Duplicate"));
+        menu.addSeparator();
+        menu.addItem(exportItem, tr("Export to a file..."));
+        menu.addItem(shareItem, tr("Share on spectradsp.com..."));
+        if (fromSite) {
+            menu.addItem(viewOnSiteItem, tr("View on spectradsp.com"));
+        }
+        menu.addSeparator();
+        menu.addItem(juce::PopupMenu::Item(tr("Reset to empty")).setID(resetItem).setColour(ProfilerStyle::Colors::accent));
+        menu.addItem(juce::PopupMenu::Item(tr("Delete")).setID(deleteItem).setColour(ProfilerStyle::Colors::accent));
+    }
 
     const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    const auto sourceId = preset->sourceId;
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screenTarget),
-                       [safeThis, presetId](int result) {
+                       [safeThis, presetId, sourceId](int result) {
                            if (safeThis == nullptr) {
                                return;
                            }
@@ -369,10 +454,23 @@ void PresetListPanel::showContextMenu(const juce::String& presetId, juce::Rectan
                                    safeThis->saveCurrentChainInto(presetId);
                                    break;
                                case duplicateItem:
+                               case copyFactoryItem:
                                    safeThis->duplicatePreset(presetId);
                                    break;
                                case resetItem:
                                    safeThis->resetPresetToEmpty(presetId);
+                                   break;
+                               case deleteItem:
+                                   safeThis->deletePreset(presetId);
+                                   break;
+                               case exportItem:
+                                   safeThis->exportPreset(presetId);
+                                   break;
+                               case shareItem:
+                                   safeThis->sharePreset(presetId);
+                                   break;
+                               case viewOnSiteItem:
+                                   juce::URL(presetsPage + "/" + juce::URL::addEscapeChars(sourceId, true)).launchInDefaultBrowser();
                                    break;
                                default:
                                    safeThis->grabKeyboardFocus();
@@ -385,11 +483,302 @@ void PresetListPanel::showEmptyAreaMenu(juce::Rectangle<int> screenTarget) {
     cancelRename();
     juce::PopupMenu menu;
     menu.addItem(newPresetItem, tr("Save current chain as new preset"));
+    menu.addSeparator();
+    menu.addItem(browseItem, tr("Get presets from spectradsp.com..."));
+    menu.addItem(importItem, tr("Import a preset file..."));
+    menu.addItem(openPageItem, tr("Open the presets page"));
     const juce::Component::SafePointer<PresetListPanel> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screenTarget), [safeThis](int result) {
-        if (safeThis != nullptr && result == newPresetItem) {
-            safeThis->saveCurrentChainAsNewPreset();
+        if (safeThis == nullptr) {
+            return;
         }
+        switch (result) {
+            case newPresetItem:
+                safeThis->saveCurrentChainAsNewPreset();
+                break;
+            case browseItem:
+                safeThis->browseSharedPresets();
+                break;
+            case importItem:
+                safeThis->importPresetFile();
+                break;
+            case openPageItem:
+                juce::URL(presetsPage).launchInDefaultBrowser();
+                break;
+            default:
+                break;
+        }
+    });
+}
+
+void PresetListPanel::deletePreset(const juce::String& presetId) {
+    const auto* preset = _processor.getPresetManager().getPreset(_processor.getPresetManager().indexOfId(presetId));
+    if (preset == nullptr) {
+        report(tr("Preset not found."), false);
+        return;
+    }
+    confirm(tr("Delete"),
+            tr("Delete \"{0}\"? This cannot be undone.", {preset->name}),
+            tr("Delete"),
+            [safeThis = juce::Component::SafePointer<PresetListPanel>(this), presetId]() {
+                if (safeThis == nullptr) {
+                    return;
+                }
+                auto& presets = safeThis->_processor.getPresetManager();
+                juce::String error;
+                if (presets.deletePreset(presets.indexOfId(presetId), &error)) {
+                    safeThis->report(tr("Preset deleted"), true);
+                } else {
+                    safeThis->report(error.isNotEmpty() ? error : tr("Could not delete the preset."), false);
+                }
+            });
+}
+
+void PresetListPanel::exportPreset(const juce::String& presetId) {
+    const auto& presets = _processor.getPresetManager();
+    const auto* preset = presets.getPreset(presets.indexOfId(presetId));
+    if (preset == nullptr) {
+        report(tr("Preset not found."), false);
+        return;
+    }
+    auto safeName = juce::File::createLegalFileName(preset->name);
+    if (safeName.isEmpty()) {
+        safeName = "Preset";
+    }
+    const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                           .getChildFile(safeName + PresetManager::fileExtension);
+    _chooser = std::make_unique<juce::FileChooser>(tr("Export to a file..."), start, "*" + juce::String(PresetManager::fileExtension));
+    const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    _chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                              juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safeThis, presetId](const juce::FileChooser& chooser) {
+                              if (safeThis == nullptr) {
+                                  return;
+                              }
+                              auto target = chooser.getResult();
+                              if (target == juce::File{}) {
+                                  return;
+                              }
+                              target = target.withFileExtension(PresetManager::fileExtension);
+                              auto& manager = safeThis->_processor.getPresetManager();
+                              const auto* stored = manager.getPreset(manager.indexOfId(presetId));
+                              if (stored == nullptr) {
+                                  safeThis->report(tr("Preset not found."), false);
+                                  return;
+                              }
+                              const auto annotated = safeThis->_processor.annotatePreset(*stored);
+                              if (target.replaceWithText(manager.toSharedText(annotated))) {
+                                  safeThis->report(tr("Preset exported"), true);
+                              } else {
+                                  safeThis->report(tr("Could not write the preset."), false);
+                              }
+                          });
+}
+
+void PresetListPanel::importPresetFile() {
+    _chooser = std::make_unique<juce::FileChooser>(tr("Import a preset file..."),
+                                                   juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                   "*" + juce::String(PresetManager::fileExtension));
+    const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    _chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safeThis](const juce::FileChooser& chooser) {
+                              if (safeThis == nullptr || chooser.getResult() == juce::File{}) {
+                                  return;
+                              }
+                              juce::String newId;
+                              juce::String error;
+                              if (!safeThis->_processor.getPresetManager().importPresetFile(chooser.getResult(), &newId, &error)) {
+                                  safeThis->report(error.isNotEmpty() ? error : tr("Could not import the preset."), false);
+                                  return;
+                              }
+                              safeThis->_focusedId = newId;
+                              safeThis->report(tr("Preset imported"), true);
+                              safeThis->loadPreset(newId);
+                          });
+}
+
+void PresetListPanel::sharePreset(const juce::String& presetId) {
+    const auto& presets = _processor.getPresetManager();
+    const auto* preset = presets.getPreset(presets.indexOfId(presetId));
+    if (preset == nullptr) {
+        report(tr("Preset not found."), false);
+        return;
+    }
+
+    // Une capture faite sur cet ordinateur n'est pas en ligne : les autres ne l'auraient pas.
+    const auto annotated = _processor.annotatePreset(*preset);
+    for (const auto& capture : annotated.captures) {
+        const auto* entry = _processor.getProfileCatalog().find(capture.id, ProfileCatalog::kindFromName(capture.kind));
+        if (entry != nullptr && entry->local) {
+            report(tr("\"{0}\" is your own capture. Others cannot get it, so this preset cannot be shared yet.",
+                      {entry->title}),
+                   false);
+            return;
+        }
+    }
+
+    Marketplace::Session session;
+    if (!Marketplace::loadSession(Marketplace::defaultSessionFile(), session)) {
+        report(tr("Sign in to share a preset."), false);
+        return;
+    }
+
+    auto* window = new juce::AlertWindow(tr("Share on spectradsp.com..."),
+                                         tr("Everyone will be able to download it for free. It stays yours: you can remove it on the site."),
+                                         juce::MessageBoxIconType::NoIcon,
+                                         this);
+    window->addTextEditor("title", preset->name, tr("Name"));
+    window->addTextEditor("description", preset->description, tr("What it is for (style, guitar, pickups)"));
+    window->addTextEditor("tags", preset->tags.joinIntoString(", "), tr("Tags, separated by commas"));
+    window->addButton(tr("Share"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton(tr("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    window->enterModalState(true,
+                            juce::ModalCallbackFunction::create([safeThis, window, annotated](int result) {
+                                if (safeThis == nullptr || result != 1) {
+                                    return;
+                                }
+                                const auto title = window->getTextEditorContents("title").trim();
+                                const auto description = window->getTextEditorContents("description").trim();
+                                juce::StringArray tags;
+                                tags.addTokens(window->getTextEditorContents("tags"), ",", "");
+                                tags.trim();
+                                tags.removeEmptyStrings();
+                                tags.removeDuplicates(true);
+                                while (tags.size() > 8) {
+                                    tags.remove(tags.size() - 1);
+                                }
+                                auto document = annotated;
+                                document.name = title;
+                                document.description = description;
+                                document.tags = tags;
+                                const auto text = safeThis->_processor.getPresetManager().toSharedText(document);
+                                safeThis->report(tr("Sharing the preset..."), true);
+                                safeThis->_jobs.addJob([safeThis, title, description, tags, text]() {
+                                    Marketplace::Client client;
+                                    Marketplace::Session working;
+                                    auto library = client.loadSavedSession(working);
+                                    Marketplace::CaptureResult published;
+                                    if (library.status != Marketplace::Status::Success) {
+                                        published.status = library.status;
+                                        published.message = library.message.isNotEmpty() ? library.message
+                                                                                         : tr("Sign in to share a preset.");
+                                    } else {
+                                        published = client.publishPreset(working.accessToken, title, description, tags, text);
+                                    }
+                                    juce::MessageManager::callAsync([safeThis, published]() {
+                                        if (safeThis == nullptr) {
+                                            return;
+                                        }
+                                        if (published.status == Marketplace::Status::Success) {
+                                            safeThis->report(tr("Preset shared. It is on spectradsp.com/presets."), true);
+                                            if (published.id.isNotEmpty()) {
+                                                juce::URL(presetsPage + "/" + published.id).launchInDefaultBrowser();
+                                            }
+                                        } else {
+                                            safeThis->report(published.message.isNotEmpty() ? published.message
+                                                                                            : tr("Could not share the preset."),
+                                                             false);
+                                        }
+                                    });
+                                });
+                            }),
+                            true);
+}
+
+void PresetListPanel::browseSharedPresets() {
+    report(tr("Loading the presets..."), true);
+    const auto target = _viewport.getScreenBounds().withHeight(kRowHeight);
+    const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    _jobs.addJob([safeThis, target]() {
+        Marketplace::Client client;
+        auto listing = std::make_shared<Marketplace::PresetListResult>(client.listPresets("all", {}));
+        juce::MessageManager::callAsync([safeThis, listing, target]() {
+            if (safeThis == nullptr) {
+                return;
+            }
+            if (listing->status != Marketplace::Status::Success) {
+                safeThis->report(listing->message.isNotEmpty() ? listing->message : tr("Could not load the presets."), false);
+                return;
+            }
+            safeThis->_shared = std::move(listing->presets);
+            safeThis->showSharedPresets(target);
+        });
+    });
+}
+
+void PresetListPanel::showSharedPresets(juce::Rectangle<int> screenTarget) {
+    if (_shared.empty()) {
+        report(tr("No shared presets yet. Be the first: right-click a preset, then Share."), true);
+        return;
+    }
+    juce::PopupMenu official;
+    juce::PopupMenu community;
+    for (size_t index = 0; index < _shared.size() && index < 400; ++index) {
+        const auto& shared = _shared[index];
+        auto label = shared.title;
+        if (!shared.official && shared.authorName.isNotEmpty()) {
+            label += "  -  " + shared.authorName;
+        }
+        if (!shared.captureTitles.isEmpty()) {
+            label += "  (" + shared.captureTitles.joinIntoString(", ") + ")";
+        }
+        auto& menu = shared.official ? official : community;
+        menu.addItem(kSharedMenuBase + static_cast<int>(index), label);
+    }
+    juce::PopupMenu menu;
+    menu.addSectionHeader(tr("Presets on spectradsp.com"));
+    if (official.getNumItems() > 0) {
+        menu.addSubMenu("SpectraDSP", official);
+    }
+    if (community.getNumItems() > 0) {
+        menu.addSubMenu(tr("Community"), community);
+    }
+    menu.addSeparator();
+    menu.addItem(openPageItem, tr("Open the presets page"));
+
+    const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screenTarget), [safeThis](int result) {
+        if (safeThis == nullptr) {
+            return;
+        }
+        if (result == openPageItem) {
+            juce::URL(presetsPage).launchInDefaultBrowser();
+            return;
+        }
+        const auto index = result - kSharedMenuBase;
+        if (index >= 0 && index < static_cast<int>(safeThis->_shared.size())) {
+            safeThis->takeSharedPreset(safeThis->_shared[static_cast<size_t>(index)]);
+        }
+    });
+}
+
+void PresetListPanel::takeSharedPreset(const Marketplace::SharedPreset& shared) {
+    report(tr("Downloading \"{0}\"...", {shared.title}), true);
+    const juce::Component::SafePointer<PresetListPanel> safeThis(this);
+    const auto presetId = shared.id;
+    _jobs.addJob([safeThis, presetId]() {
+        Marketplace::Client client;
+        auto download = std::make_shared<Marketplace::DownloadResult>(client.downloadPreset(presetId));
+        juce::MessageManager::callAsync([safeThis, download, presetId]() {
+            if (safeThis == nullptr) {
+                return;
+            }
+            if (download->status != Marketplace::Status::Success) {
+                safeThis->report(download->message.isNotEmpty() ? download->message : tr("Could not download this preset."), false);
+                return;
+            }
+            juce::String newId;
+            juce::String error;
+            if (!safeThis->_processor.getPresetManager().importPresetText(download->body.toString(), "marketplace", presetId,
+                                                                          &newId, &error)) {
+                safeThis->report(error.isNotEmpty() ? error : tr("Could not import the preset."), false);
+                return;
+            }
+            safeThis->_focusedId = newId;
+            safeThis->loadPreset(newId);
+        });
     });
 }
 
@@ -510,7 +899,7 @@ void PresetListPanel::resetPresetToEmpty(const juce::String& presetId) {
 
 void PresetListPanel::saveCurrentChainAsNewPreset() {
     auto& presets = _processor.getPresetManager();
-    auto number = presets.getCount() + 1;
+    auto number = presets.getUserCount() + 1;
     while (presets.isNameTaken("Preset " + juce::String(number))) {
         ++number;
     }

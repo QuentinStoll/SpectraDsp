@@ -41,6 +41,8 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
         float conditionAmount = 0.0f;
         bool cipherOnDisk = false;
         bool local = false;
+        // Free official content the app downloads without an account. Signing out keeps it.
+        bool factory = false;
         Sound sound;
     };
 
@@ -72,7 +74,8 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
                      int conditionProfile,
                      float conditionAmount,
                      bool local,
-                     juce::String* errorMessage = nullptr);
+                     juce::String* errorMessage = nullptr,
+                     bool factory = false);
 
     // Keeps the opening key, in memory and sealed on disk. It is never written in clear.
     void rememberKey(const juce::String& id, Kind kind, const juce::MemoryBlock& key);
@@ -85,6 +88,8 @@ class ProfileCatalog : public juce::ChangeBroadcaster {
     const Entry* find(const juce::String& id, Kind kind) const;
 
     std::vector<Entry> entries(Kind kind) const;
+    // Factory entries whose cipher or key is missing: the factory download fills them.
+    bool needsFactoryDownload(const juce::String& id, Kind kind) const;
 
    private:
     juce::File _directory;

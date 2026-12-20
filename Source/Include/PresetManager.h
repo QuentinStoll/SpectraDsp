@@ -6,6 +6,13 @@
 #include <optional>
 #include <vector>
 
+// A capture a preset plays through. The title is kept so a missing one can be named.
+struct PresetCapture {
+    juce::String id;
+    juce::String kind;  // "amp", "pedal" or "ir"
+    juce::String title;
+};
+
 // A preset is a local signal-chain setup: block order, block choice, and values.
 // Amp and IR content is referenced by catalog id, not embedded.
 struct Preset {
@@ -27,6 +34,20 @@ struct Preset {
     juce::String blockPrograms;
     // The preset's scenes (snapshots of values and on/off states), as XML; empty when none.
     juce::String scenes;
+
+    // Shared presets carry who made them and what they are for. All optional.
+    juce::String author;
+    juce::String description;
+    juce::StringArray tags;
+    // The captures the preset needs, with their titles (written on save).
+    std::vector<PresetCapture> captures;
+    // The block names in order, for people reading the file or the marketplace page.
+    juce::StringArray chain;
+    // Where the preset came from: "" (made here), "factory" or "marketplace", and its id there.
+    juce::String sourceKind;
+    juce::String sourceId;
+    // Factory presets cannot be renamed, overwritten or deleted. Not stored in the file.
+    bool readOnly = false;
 };
 
 class PresetManager : public juce::ChangeBroadcaster {
@@ -36,7 +57,10 @@ class PresetManager : public juce::ChangeBroadcaster {
     explicit PresetManager(juce::File directory = {});
 
     void refresh();
+    // Every preset: the user's first (by name), then the factory ones (in their order).
     int getCount() const noexcept;
+    // The user's own presets only.
+    int getUserCount() const noexcept;
     juce::StringArray getNames() const;
     const Preset* getPreset(int index) const;
     int getCurrentIndex() const;
@@ -54,6 +78,25 @@ class PresetManager : public juce::ChangeBroadcaster {
     void setCurrentPresetId(const juce::String& presetId);
     void clearCurrentPreset();
 
+    // A preset as one file anyone can open: its id, file path and read-only mark are not shared.
+    juce::String toSharedText(const Preset& preset) const;
+    bool exportPreset(int index, const juce::File& target, juce::String* errorMessage = nullptr) const;
+    // Adds a shared preset as the user's own. A preset already taken from the same marketplace
+    // entry is updated instead of copied. The name gets a suffix if it is taken.
+    bool importPresetText(const juce::String& text,
+                          const juce::String& sourceKind,
+                          const juce::String& sourceId,
+                          juce::String* newPresetId = nullptr,
+                          juce::String* errorMessage = nullptr);
+    bool importPresetFile(const juce::File& source, juce::String* newPresetId = nullptr, juce::String* errorMessage = nullptr);
+    // Replaces the factory set with these shared documents (id from the marketplace, text).
+    // Returns how many were installed.
+    int installFactoryPresets(const std::vector<std::pair<juce::String, juce::String>>& documents);
+    juce::StringArray factoryIds() const;
+
+    // The captures a preset plays through, read from its profile ids and block programs.
+    static std::vector<PresetCapture> referencedCaptures(const Preset& preset);
+
     // The gig's running order: preset ids, saved next to the presets.
     juce::StringArray getSetlist() const;
     void setSetlist(const juce::StringArray& presetIds);
@@ -68,10 +111,13 @@ class PresetManager : public juce::ChangeBroadcaster {
     void loadSetlist();
 
     juce::File directory() const;
+    juce::File factoryDirectory() const;
     juce::File settingsFile() const;
     juce::File fileForId(const juce::String& presetId) const;
     bool writePreset(const Preset& preset, juce::String* errorMessage) const;
     std::optional<Preset> readPreset(const juce::File& file, juce::String* errorMessage) const;
+    std::optional<Preset> parsePreset(const juce::String& text, const juce::String& label, juce::String* errorMessage) const;
+    juce::var toJson(const Preset& preset, bool shared) const;
     void loadCurrentId();
     void saveCurrentId() const;
     static juce::String timestamp();

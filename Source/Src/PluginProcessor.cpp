@@ -3454,7 +3454,84 @@ Preset ProfilerAudioProcessor::capturePreset(const juce::String& name) const {
     if (scenes.isValid() && scenes.getNumChildren() > 0) {
         preset.scenes = scenes.toXmlString();
     }
+
+    return annotatePreset(std::move(preset));
+}
+
+Preset ProfilerAudioProcessor::annotatePreset(Preset preset) const {
+    // Titles travel with the ids, so a missing capture can be named on another computer.
+    auto captures = PresetManager::referencedCaptures(preset);
+    for (auto& capture : captures) {
+        if (const auto* entry = _profileCatalog.find(capture.id, ProfileCatalog::kindFromName(capture.kind))) {
+            capture.title = entry->title;
+        }
+        for (const auto& known : preset.captures) {
+            if (capture.title.isEmpty() && known.id == capture.id) {
+                capture.title = known.title;
+            }
+        }
+    }
+    preset.captures = std::move(captures);
+    preset.chain = describeChain(preset);
     return preset;
+}
+
+juce::StringArray ProfilerAudioProcessor::describeChain(const Preset& preset) const {
+    const auto layout = SignalChain::Layout::fromPacked(preset.chainLayout, preset.chainLayoutExtra);
+    auto titleOf = [&](const juce::String& kind, const juce::String& fallback) {
+        for (const auto& capture : preset.captures) {
+            if (capture.kind == kind && capture.title.isNotEmpty()) {
+                return capture.title;
+            }
+        }
+        return fallback;
+    };
+    juce::StringArray names;
+    for (int index = 0; index < SignalChain::movableSlotCount; ++index) {
+        const auto stage = layout.atSlot(SignalChain::chainSlotForMovableIndex(index));
+        switch (stage) {
+            case SignalChain::Stage::Empty:
+                break;
+            case SignalChain::Stage::Amp:
+                names.add(titleOf("amp", "Amp"));
+                break;
+            case SignalChain::Stage::Pedal:
+                names.add(titleOf("pedal", "Pedal"));
+                break;
+            case SignalChain::Stage::Cab:
+                names.add(titleOf("ir", "Cab"));
+                break;
+            case SignalChain::Stage::Eq:
+                names.add("EQ");
+                break;
+            default:
+                if (const auto* module = Fx::moduleFor(stage)) {
+                    names.add(juce::String::fromUTF8(module->name));
+                }
+                break;
+        }
+    }
+    return names;
+}
+
+std::vector<PresetCapture> ProfilerAudioProcessor::missingCaptures(const Preset& preset) const {
+    std::vector<PresetCapture> missing;
+    for (auto capture : PresetManager::referencedCaptures(preset)) {
+        const auto* entry = _profileCatalog.find(capture.id, ProfileCatalog::kindFromName(capture.kind));
+        if (entry != nullptr && entry->cipherOnDisk) {
+            continue;
+        }
+        for (const auto& known : preset.captures) {
+            if (known.id == capture.id && known.title.isNotEmpty()) {
+                capture.title = known.title;
+            }
+        }
+        if (capture.title.isEmpty() && entry != nullptr) {
+            capture.title = entry->title;
+        }
+        missing.push_back(capture);
+    }
+    return missing;
 }
 
 void ProfilerAudioProcessor::applyPresetDocument(const Preset& preset) {
@@ -3513,9 +3590,21 @@ bool ProfilerAudioProcessor::overwritePresetWithCurrentChain(int presetIndex, ju
         return false;
     }
 
+    if (target->readOnly) {
+        if (errorMessage != nullptr) {
+            *errorMessage = tr("Factory presets cannot be changed. Save a copy instead.");
+        }
+        return false;
+    }
+
     auto preset = capturePreset(target->name);
     preset.id = target->id;
     preset.createdAt = target->createdAt;
+    preset.author = target->author;
+    preset.description = target->description;
+    preset.tags = target->tags;
+    preset.sourceKind = target->sourceKind;
+    preset.sourceId = target->sourceId;
     if (!_presetManager.savePreset(preset, errorMessage)) {
         return false;
     }
@@ -3529,6 +3618,13 @@ bool ProfilerAudioProcessor::resetPresetToEmpty(int presetIndex, juce::String* e
     if (target == nullptr) {
         if (errorMessage != nullptr) {
             *errorMessage = tr("Preset not found.");
+        }
+        return false;
+    }
+
+    if (target->readOnly) {
+        if (errorMessage != nullptr) {
+            *errorMessage = tr("Factory presets cannot be changed. Save a copy instead.");
         }
         return false;
     }
@@ -3591,6 +3687,7 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
 
     const auto snapshot = *preset;
     juce::String profileError;
+    const auto missing = missingCaptures(snapshot);
     applyPresetDocument(snapshot);
     _livePedal.store(-1, std::memory_order_relaxed);
     _liveAmp.store(-1, std::memory_order_relaxed);
@@ -3638,6 +3735,15 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
         }
     }
     _presetManager.setCurrentPresetId(snapshot.id);
+    if (!missing.empty()) {
+        juce::StringArray titles;
+        for (const auto& capture : missing) {
+            titles.add(capture.title.isNotEmpty() ? capture.title : tr("an unknown capture"));
+        }
+        profileError = snapshot.readOnly ? tr("This factory preset needs {0}. It downloads with the factory content.",
+                                              {titles.joinIntoString(", ")})
+                                         : tr("This preset needs {0}. Get it on the marketplace.", {titles.joinIntoString(", ")});
+    }
     if (profileError.isNotEmpty() && errorMessage != nullptr) {
         *errorMessage = profileError;
     }
@@ -3652,7 +3758,8 @@ bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
                                                    int conditionProfile,
                                                    float conditionAmount,
                                                    bool local,
-                                                   juce::String* errorMessage) {
+                                                   juce::String* errorMessage,
+                                                   bool factory) {
     const auto* bytes = static_cast<const char*>(cipher.getData());
     const auto plainAudio = cipher.getSize() >= 4 &&
                             (std::memcmp(bytes, "RIFF", 4) == 0 || std::memcmp(bytes, "FORM", 4) == 0 ||
@@ -3664,7 +3771,7 @@ bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
         return false;
     }
 
-    if (!_profileCatalog.storeCipher(id, title, kind, cipher, conditionProfile, conditionAmount, local, errorMessage)) {
+    if (!_profileCatalog.storeCipher(id, title, kind, cipher, conditionProfile, conditionAmount, local, errorMessage, factory)) {
         return false;
     }
     if (SpectraEngine::isProfileKey(key.getSize())) {
@@ -3701,6 +3808,9 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
     Marketplace::Session session;
     if (Marketplace::loadSession(Marketplace::defaultSessionFile(), session)) {
         _spectra.unlock(session.accessToken);
+    } else if (const auto* entry = _profileCatalog.find(id, kind); entry != nullptr && entry->factory) {
+        // Le contenu d'usine s'ouvre sans compte : sa clé vient du serveur, emballée pour cet ordinateur.
+        _spectra.unlock("factory");
     }
 
     juce::MemoryBlock key;

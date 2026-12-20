@@ -29,6 +29,7 @@ const juce::Identifier settingsId{"settings"};
 const juce::Identifier nameId{"name"};
 const juce::Identifier valueId{"value"};
 const juce::Identifier keyId{"key"};
+const juce::Identifier factoryId{"factory"};
 
 void writeSound(juce::DynamicObject& object, const ProfileCatalog::Sound& sound) {
     if (sound.packId.isEmpty()) {
@@ -109,7 +110,7 @@ ProfileCatalog::~ProfileCatalog() {
 void ProfileCatalog::syncAccount(const std::vector<Listing>& listings) {
     std::vector<Entry> next;
     for (const auto& existing : _entries) {
-        if (existing.local) {
+        if (existing.local || existing.factory) {
             next.push_back(existing);
         }
     }
@@ -136,6 +137,7 @@ void ProfileCatalog::syncAccount(const std::vector<Listing>& listings) {
         bool replaced = false;
         for (auto& current : next) {
             if (current.id == entry.id && current.kind == entry.kind) {
+                entry.factory = current.factory;
                 current = entry;
                 replaced = true;
                 break;
@@ -168,7 +170,8 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
                                  int conditionProfile,
                                  float conditionAmount,
                                  bool local,
-                                 juce::String* errorMessage) {
+                                 juce::String* errorMessage,
+                                 bool factory) {
     if (id.isEmpty() || cipher.getSize() == 0) {
         if (errorMessage != nullptr) {
             *errorMessage = tr("This profile has no encrypted data.");
@@ -211,6 +214,7 @@ bool ProfileCatalog::storeCipher(const juce::String& id,
     entry->conditionAmount = conditionAmount;
     entry->cipherOnDisk = true;
     entry->local = local;
+    entry->factory = entry->factory || factory;
     if (entry->badge.isEmpty()) {
         entry->badge = kind == Kind::Ir ? "IR" : kind == Kind::Pedal ? "PEDAL"
                                                                      : "AMP";
@@ -239,6 +243,7 @@ void ProfileCatalog::rememberKey(const juce::String& id, Kind kind, const juce::
     auto object = std::make_unique<juce::DynamicObject>();
     object->setProperty(keyId, sealed.toBase64Encoding());
     object->setProperty(localId, entry != nullptr && entry->local);
+    object->setProperty(factoryId, entry != nullptr && entry->factory);
     auto vault = readVault();
     vault.getDynamicObject()->setProperty(juce::Identifier(token), juce::var(object.release()));
     writeVault(vault);
@@ -251,7 +256,7 @@ void ProfileCatalog::forgetAccountKeys() {
     for (int index = stored.size(); --index >= 0;) {
         const auto name = stored.getName(index);
         const auto value = stored.getValueAt(index);
-        if (static_cast<bool>(value.getProperty(localId, false))) {
+        if (static_cast<bool>(value.getProperty(localId, false)) || static_cast<bool>(value.getProperty(factoryId, false))) {
             kept.add(name.toString());
         } else {
             vault.getDynamicObject()->removeProperty(name);
@@ -313,6 +318,17 @@ const ProfileCatalog::Entry* ProfileCatalog::find(const juce::String& id, Kind k
         }
     }
     return nullptr;
+}
+
+bool ProfileCatalog::needsFactoryDownload(const juce::String& id, Kind kind) const {
+    const auto* entry = find(id, kind);
+    if (entry == nullptr || !entry->cipherOnDisk) {
+        return true;
+    }
+    juce::MemoryBlock key;
+    const auto hasKey = copyKey(id, kind, key);
+    key.fillWith(0);
+    return !hasKey;
 }
 
 std::vector<ProfileCatalog::Entry> ProfileCatalog::entries(Kind kind) const {
@@ -378,6 +394,7 @@ void ProfileCatalog::loadIndex() {
             entry.conditionProfile = static_cast<int>(object->getProperty(conditionProfileId));
             entry.conditionAmount = static_cast<float>(static_cast<double>(object->getProperty(conditionAmountId)));
             entry.local = static_cast<bool>(object->getProperty(localId));
+            entry.factory = static_cast<bool>(object->getProperty(factoryId));
             entry.author = object->getProperty(authorId).toString();
             entry.summary = object->getProperty(summaryId).toString();
             entry.badge = object->getProperty(badgeId).toString();
@@ -410,6 +427,7 @@ void ProfileCatalog::saveIndex() const {
         object->setProperty(conditionProfileId, entry.conditionProfile);
         object->setProperty(conditionAmountId, entry.conditionAmount);
         object->setProperty(localId, entry.local);
+        object->setProperty(factoryId, entry.factory);
         object->setProperty(authorId, entry.author);
         object->setProperty(summaryId, entry.summary);
         object->setProperty(badgeId, entry.badge);

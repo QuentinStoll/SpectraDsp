@@ -4,6 +4,7 @@
 
 #include <array>
 
+#include "FactoryContent.h"
 #include "MarketplaceClient.h"
 #include "TestRunner.h"
 
@@ -68,6 +69,118 @@ class MarketplaceClientTests : public juce::UnitTest {
         runCase("marketplace session file", [this] { testSessionFile(); });
         runCase("marketplace ir capture", [this] { testIrCapture(); });
         runCase("marketplace training credits", [this] { testTrainingCredits(); });
+        runCase("marketplace factory content", [this] { testFactory(); });
+        runCase("marketplace shared presets", [this] { testSharedPresets(); });
+        runCase("marketplace factory download", [this] { testFactoryDownload(); });
+    }
+
+    void testFactoryDownload() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://example.test");
+        Marketplace::LibraryItem amp;
+        amp.id = "amp-1";
+        amp.kind = "amp";
+        amp.fileUrl = "https://cdn.test/amp";
+        amp.irFileUrl = "https://cdn.test/cab";
+        amp.hasSeparateIr = true;
+        Marketplace::LibraryItem ir;
+        ir.id = "ir-1";
+        ir.kind = "ir";
+        ir.irFileUrl = "https://cdn.test/ir";
+        Marketplace::LibraryItem empty;
+        empty.id = "nothing";
+        // 132 octets : une clé emballée pour le moteur.
+        const auto wrapped = juce::String::repeatedString("A", 176);
+        transport->responses = {{200, "cipher"},
+                                {200, "{\"key\":\"" + wrapped + "\"}"},
+                                {200, "cab"},
+                                {200, "ir-cipher"},
+                                {404, "{}"}};
+        const auto result = FactoryContent::downloadSounds(client, {amp, ir, empty}, "device");
+        expectEquals(static_cast<int>(result.sounds.size()), 2);
+        expect(result.sounds[0].kind == ProfileCatalog::Kind::Amp);
+        expectEquals(static_cast<int>(result.sounds[0].key.getSize()), 132);
+        expect(result.sounds[0].cab.getSize() == 3, "A separate cabinet comes with its amp.");
+        expect(result.sounds[1].kind == ProfileCatalog::Kind::Ir);
+        expect(result.sounds[1].key.getSize() == 0, "An IR without a key is kept.");
+        expect(result.error.isNotEmpty(), "A sound with no file is reported.");
+        for (const auto& call : transport->calls) {
+            expect(call.bearerToken.isEmpty(), "Factory content never sends an account token.");
+        }
+
+        transport->calls.clear();
+        transport->responses = {{200, "cipher"}, {404, "{\"error\":\"Not found.\"}"}};
+        const auto refused = FactoryContent::downloadSounds(client, {amp}, "device");
+        expect(refused.sounds.empty(), "An amp without its key is dropped.");
+        expect(refused.error.isNotEmpty());
+
+        expect(FactoryContent::kindOf(ir) == ProfileCatalog::Kind::Ir);
+        Marketplace::LibraryItem pedal;
+        pedal.kind = "pedal";
+        expect(FactoryContent::kindOf(pedal) == ProfileCatalog::Kind::Pedal);
+    }
+
+    void testFactory() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://example.test");
+        transport->responseBody =
+            R"({"version":"7","presets":[{"id":"p-1","title":"Clean","document":{"format":"spectrapreset","name":"Clean"}}],)"
+            R"("captures":[{"id":"amp-1","title":"Free amp","kind":"amp","fileUrl":"https://cdn.test/a","hasIntegratedIr":true}]})";
+        const auto result = client.fetchFactory();
+        expect(result.status == Marketplace::Status::Success);
+        expectEquals(transport->url, juce::String("https://example.test/api/v1/plugin/factory"));
+        expect(transport->bearerToken.isEmpty(), "Factory content needs no account.");
+        expectEquals(result.version, juce::String("7"));
+        expect(result.presets.size() == 1 && result.presets[0].document.contains("spectrapreset"));
+        expect(result.captures.size() == 1 && result.captures[0].fileUrl == "https://cdn.test/a");
+
+        transport->responseBody = R"({"id":"amp-1","key":"AAAA"})";
+        const auto key = client.factoryKey("amp-1", "abcd");
+        expect(key.status == Marketplace::Status::Success);
+        expectEquals(transport->url, juce::String("https://example.test/api/v1/plugin/factory/amp-1/key"));
+        expect(transport->jsonBody.contains("abcd"));
+        expect(client.factoryKey("amp-1", {}).status == Marketplace::Status::BadRequest);
+
+        transport->statusCode = 503;
+        transport->responseBody = "{}";
+        expect(client.fetchFactory().status != Marketplace::Status::Success);
+    }
+
+    void testSharedPresets() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://example.test");
+        transport->responseBody =
+            R"({"presets":[{"id":"s-1","title":"Djent","authorName":"Ana","isOfficial":false,"downloads":4,"tags":["metal"],)"
+            R"("captures":[{"id":"a","kind":"amp","title":"5150"}],"packs":[{"id":"pk","title":"Lead","free":true}]}]})";
+        const auto list = client.listPresets("community", "dj ent");
+        expect(list.status == Marketplace::Status::Success);
+        expect(transport->url.contains("scope=community") && transport->url.contains("q=dj"));
+        expect(list.presets.size() == 1);
+        expectEquals(list.presets[0].captureTitles[0], juce::String("5150"));
+        expect(list.presets[0].packs.size() == 1 && list.presets[0].packs[0].free);
+        expectEquals(list.presets[0].downloads, 4);
+
+        transport->responseBody = R"({"format":"spectrapreset"})";
+        const auto file = client.downloadPreset("s-1");
+        expect(file.status == Marketplace::Status::Success);
+        expectEquals(transport->url, juce::String("https://example.test/api/v1/presets/s-1/file"));
+
+        expect(client.publishPreset({}, "Name", {}, {}, "{}").status == Marketplace::Status::Unauthorized);
+        expect(client.publishPreset("token", "ab", {}, {}, "{}").status == Marketplace::Status::BadRequest);
+        transport->statusCode = 201;
+        transport->responseBody = R"({"id":"new-1"})";
+        const auto published = client.publishPreset("token", "Djent rhythm", "Tight", juce::StringArray{"metal"},
+                                                    R"({"format":"spectrapreset","name":"x"})");
+        expect(published.status == Marketplace::Status::Success);
+        expectEquals(published.id, juce::String("new-1"));
+        expectEquals(transport->method, juce::String("POST"));
+        expectEquals(transport->bearerToken, juce::String("token"));
+        expect(transport->jsonBody.contains("\"document\"") && transport->jsonBody.contains("spectrapreset"));
+
+        transport->statusCode = 400;
+        transport->responseBody = R"({"error":"This preset plays a private capture."})";
+        const auto refused = client.publishPreset("token", "Djent rhythm", {}, {}, "{}");
+        expectEquals(refused.message, juce::String("This preset plays a private capture."));
     }
 
    private:

@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include "Components/NotificationBanner.h"
+#include "FactoryContent.h"
 #include "PluginProcessor.h"
 #include "Views/MarketplaceAccountPanel.h"
 #include "Views/MarketplaceGridPanel.h"
@@ -31,6 +32,9 @@ class ProfilView : public juce::Component,
     MarketplaceGridPanel _marketplacePanel;
     MarketplaceAccountPanel _accountPanel;
     NotificationBanner _notificationBanner;
+    FactoryContent _factory;
+
+    void syncFactoryContent();
 
     void refreshMarketplace();
     void showMessage(const juce::String& message, bool success);

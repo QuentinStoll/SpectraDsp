@@ -40,6 +40,10 @@ class PresetCatalogTests : public juce::UnitTest {
         runCase("key vault seals a key for this computer", [this] { testKeyVault(); });
         runCase("catalog forgets keys that left the account", [this] { testCatalogForgetsKeys(); });
         runCase("downloaded amp opens again after a restart", [this] { testAmpSurvivesRestart(); });
+        runCase("a shared preset travels as one file", [this] { testSharedPresetFile(); });
+        runCase("factory presets stay read-only", [this] { testFactoryPresets(); });
+        runCase("factory captures survive signing out", [this] { testFactoryCaptures(); });
+        runCase("a preset names the captures it misses", [this] { testMissingCaptures(); });
     }
 
    private:
@@ -233,6 +237,161 @@ class PresetCatalogTests : public juce::UnitTest {
         expectEquals(SoundGroups::clockLabel(0.0f), juce::String("12:00"));
         expectEquals(SoundGroups::clockLabel(-3.0f), juce::String("9:00"));
         expectEquals(SoundGroups::clockLabel(2.5f), juce::String("2:30"));
+    }
+
+    void testSharedPresetFile() {
+        auto root = makeTestFolder();
+        PresetManager manager(root.folder.getChildFile("presets"));
+        Preset preset;
+        preset.name = "Crunch";
+        preset.parameters.set("master", 70.0);
+        preset.ampProfileId = "amp-1";
+        preset.blockPrograms = "a~5~1~0~1~0~0~amp-2;c~7~1~80~ir-9;p~3~1~4~65~0~0~pedal-4";
+        preset.author = "Quentin";
+        preset.description = "Rythmique metal, micros actifs.";
+        preset.tags = juce::StringArray{"metal", "rhythm"};
+        preset.captures = {{"amp-2", "amp", "5150 Lead"}};
+        juce::String error;
+        expect(manager.savePreset(preset, &error), error);
+
+        const auto required = PresetManager::referencedCaptures(preset);
+        expectEquals(static_cast<int>(required.size()), 4);
+        expectEquals(required[0].id, juce::String("amp-2"));
+        expectEquals(required[1].kind, juce::String("ir"));
+        expectEquals(required[2].kind, juce::String("pedal"));
+        expectEquals(required[3].id, juce::String("amp-1"));
+
+        const auto exported = root.folder.getChildFile("Crunch.spectrapreset");
+        expect(manager.exportPreset(0, exported, &error), error);
+        const auto text = exported.loadFileAsString();
+        expect(text.contains("\"author\""));
+        expect(text.contains("5150 Lead"));
+        expect(!text.contains("\"source\""), "A shared file says nothing about where it was kept.");
+
+        juce::String newId;
+        expect(manager.importPresetFile(exported, &newId, &error), error);
+        expectEquals(manager.getUserCount(), 2);
+        const auto* imported = manager.getPreset(manager.indexOfId(newId));
+        expect(imported != nullptr);
+        expectEquals(imported->name, juce::String("Crunch (2)"));
+        expectEquals(imported->description, preset.description);
+        expect(imported->tags.contains("metal"));
+        expectEquals(static_cast<double>(imported->parameters["master"]), 70.0);
+
+        // Le même preset du marketplace repris deux fois met à jour la première copie.
+        expect(manager.importPresetText(text, "marketplace", "site-1", &newId, &error), error);
+        const auto firstId = newId;
+        expect(manager.importPresetText(text.replace("Rythmique", "Lead"), "marketplace", "site-1", &newId, &error), error);
+        expectEquals(newId, firstId);
+        expectEquals(manager.getUserCount(), 3);
+        expect(manager.getPreset(manager.indexOfId(newId))->description.startsWith("Lead"));
+
+        expect(!manager.importPresetText("{\"format\":\"other\"}", {}, {}, nullptr, &error));
+        expect(error.isNotEmpty());
+        // Une valeur qui n'est pas un nombre n'entre pas dans les réglages.
+        const auto hostile = text.replace("\"master\": 70.0", "\"master\": \"rm -rf\"").replace("\"master\":70.0", "\"master\":\"x\"");
+        expect(manager.importPresetText(hostile, {}, {}, &newId, &error), error);
+        expect(!manager.getPreset(manager.indexOfId(newId))->parameters.contains("master"));
+    }
+
+    void testFactoryPresets() {
+        auto root = makeTestFolder();
+        PresetManager manager(root.folder.getChildFile("presets"));
+        Preset mine;
+        mine.name = "Clean";
+        juce::String error;
+        expect(manager.savePreset(mine, &error), error);
+
+        Preset shared;
+        shared.name = "Clean";
+        shared.ampProfileId = "factory-amp";
+        const auto document = manager.toSharedText(shared);
+        Preset second;
+        second.name = "Ambient";
+        const auto other = manager.toSharedText(second);
+        expectEquals(manager.installFactoryPresets({{"b-2", other}, {"a-1", document}, {"bad/../id", "not json"}}), 2);
+        expectEquals(manager.getCount(), 3);
+        expectEquals(manager.getUserCount(), 1);
+        expectEquals(manager.getPreset(0)->name, juce::String("Clean"));
+        expect(!manager.getPreset(0)->readOnly);
+        expectEquals(manager.getPreset(1)->name, juce::String("Ambient"), "Factory presets keep the order the site gave.");
+        expect(manager.getPreset(2)->readOnly);
+        expectEquals(manager.getPreset(2)->id, juce::String("factory-a-1"));
+
+        expect(!manager.renamePreset(2, "Other", &error));
+        expect(!manager.deletePreset(2, &error));
+        auto copy = *manager.getPreset(2);
+        expect(!manager.savePreset(copy, &error), "A factory preset is never written over.");
+
+        juce::String copyId;
+        expect(manager.duplicatePreset(2, &copyId, &error), error);
+        const auto* taken = manager.getPreset(manager.indexOfId(copyId));
+        expect(taken != nullptr && !taken->readOnly);
+        expectEquals(taken->name, juce::String("Clean copy"), "The user's own Clean keeps its name.");
+        expect(taken->sourceKind.isEmpty());
+
+        PresetManager reloaded(root.folder.getChildFile("presets"));
+        expectEquals(reloaded.getCount(), 4);
+        expectEquals(reloaded.factoryIds().size(), 2);
+
+        // Une nouvelle liste remplace l'ancienne.
+        expectEquals(manager.installFactoryPresets({{"a-1", document}}), 1);
+        expectEquals(manager.factoryIds().size(), 1);
+        expectEquals(manager.getUserCount(), 2);
+    }
+
+    void testFactoryCaptures() {
+        auto root = makeTestFolder();
+        juce::MemoryBlock cipher;
+        cipher.setSize(16);
+        cipher.fillWith(0x22);
+        juce::MemoryBlock found;
+        {
+            ProfileCatalog catalog(root.folder);
+            expect(catalog.needsFactoryDownload("free-amp", ProfileCatalog::Kind::Amp));
+            expect(catalog.storeCipher("free-amp", "Free amp", ProfileCatalog::Kind::Amp, cipher, 0, 0.0f, false, nullptr, true));
+            expect(catalog.needsFactoryDownload("free-amp", ProfileCatalog::Kind::Amp), "A cipher without its key is not ready.");
+            catalog.rememberKey("free-amp", ProfileCatalog::Kind::Amp, makeKey(3));
+            expect(!catalog.needsFactoryDownload("free-amp", ProfileCatalog::Kind::Amp));
+            catalog.syncAccount({});
+            catalog.forgetAccountKeys();
+        }
+        ProfileCatalog catalog(root.folder);
+        const auto* entry = catalog.find("free-amp", ProfileCatalog::Kind::Amp);
+        expect(entry != nullptr && entry->factory, "Factory content is not part of the account.");
+        expect(catalog.copyKey("free-amp", ProfileCatalog::Kind::Amp, found), "Signing out keeps factory keys.");
+    }
+
+    void testMissingCaptures() {
+        auto root = makeTestFolder();
+        auto profiles = root.folder.getChildFile("profiles");
+        auto settings = root.folder.getChildFile("settings.json");
+        auto presets = root.folder.getChildFile("presets");
+        auto catalogFolder = root.folder.getChildFile("catalog");
+        expect(profiles.createDirectory().wasOk());
+        expect(presets.createDirectory().wasOk());
+        expect(catalogFolder.createDirectory().wasOk());
+        ProfilerAudioProcessor processor(profiles, settings, presets, catalogFolder);
+
+        Preset preset;
+        preset.name = "Needs amp";
+        preset.ampProfileId = "absent-amp";
+        preset.captures = {{"absent-amp", "amp", "JCM 800"}};
+        juce::String error;
+        expect(processor.getPresetManager().savePreset(preset, &error), error);
+        expect(processor.missingCaptures(preset).size() == 1);
+
+        expect(processor.applyPreset(processor.getPresetManager().indexOfId(preset.id), &error));
+        expect(error.contains("JCM 800"), error);
+
+        processor.clearAllChainBlocks();
+        processor.placeChainStage(SignalChain::Stage::Amp, 5);
+        processor.placeChainStage(SignalChain::Stage::ReverbPlate, 6);
+        const auto annotated = processor.annotatePreset(processor.getPresetManager().getPreset(0) != nullptr
+                                                            ? *processor.getPresetManager().getPreset(0)
+                                                            : preset);
+        expect(annotated.captures.size() == 1 && annotated.captures[0].title == "JCM 800",
+               "A title known from the file is kept when the capture is not here.");
     }
 
     void testPresetRestoresChain() {
