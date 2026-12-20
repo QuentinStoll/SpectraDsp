@@ -38,6 +38,7 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ../Source/Src/ProfileManager.cpp
     ../Source/Src/PresetManager.cpp
     ../Source/Src/StageControl.cpp
+    ../Source/Src/FactoryContent.cpp
     ../Source/Src/ProfileCatalog.cpp
     ../Source/Src/KeyVault.cpp
     ../Source/Src/SoundGroups.cpp
@@ -202,6 +203,10 @@ add_profiler_preset_test(PackSounds "catalog groups pack sounds")
 add_profiler_preset_test(KeyVault "key vault seals a key for this computer")
 add_profiler_preset_test(ForgetKeys "catalog forgets keys that left the account")
 add_profiler_preset_test(AmpAfterRestart "downloaded amp opens again after a restart")
+add_profiler_preset_test(SharedPresetFile "a shared preset travels as one file")
+add_profiler_preset_test(FactoryPresets "factory presets stay read-only")
+add_profiler_preset_test(FactoryCaptures "factory captures survive signing out")
+add_profiler_preset_test(MissingCaptures "a preset names the captures it misses")
 
 function(add_profiler_audio_processor_test test_name case_name)
     add_test(NAME ProfilerTests.AudioProcessor.${test_name}
@@ -314,6 +319,9 @@ add_profiler_marketplace_test(Mfa "marketplace mfa")
 add_profiler_marketplace_test(Library "marketplace library")
 add_profiler_marketplace_test(Session "marketplace session file")
 add_profiler_marketplace_test(IrCapture "marketplace ir capture")
+add_profiler_marketplace_test(Factory "marketplace factory content")
+add_profiler_marketplace_test(SharedPresets "marketplace shared presets")
+add_profiler_marketplace_test(FactoryDownload "marketplace factory download")
 
 function(add_profiler_app_update_test test_name case_name)
     add_test(NAME ProfilerTests.AppUpdate.${test_name}

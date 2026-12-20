@@ -133,6 +133,10 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     bool resetPresetToEmpty(int presetIndex, juce::String* errorMessage = nullptr);
     bool presetMatchesCurrentChain(int presetIndex) const;
     bool applyPreset(int presetIndex, juce::String* errorMessage = nullptr);
+    // The captures a preset plays through that are not on this computer.
+    std::vector<PresetCapture> missingCaptures(const Preset& preset) const;
+    // Fills the capture titles and block names a shared preset carries.
+    Preset annotatePreset(Preset preset) const;
     // Range le profil chiffré sans le charger dans la chaîne.
     bool storeEncryptedProfile(ProfileCatalog::Kind kind,
                                const juce::String& id,
@@ -142,7 +146,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
                                int conditionProfile,
                                float conditionAmount,
                                bool local,
-                               juce::String* errorMessage = nullptr);
+                               juce::String* errorMessage = nullptr,
+                               bool factory = false);
     bool importEncryptedProfile(ProfileCatalog::Kind kind,
                                 const juce::String& id,
                                 const juce::String& title,
@@ -407,6 +412,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     void updateCabLowCutCoefficients();
     void applyProfileFileValues(const juce::NamedValueSet& values);
     Preset capturePreset(const juce::String& name) const;
+    juce::StringArray describeChain(const Preset& preset) const;
     void applyPresetDocument(const Preset& preset);
     struct StageCursor {
         int amp = 0;

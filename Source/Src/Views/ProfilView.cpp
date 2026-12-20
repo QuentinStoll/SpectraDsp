@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -103,9 +104,9 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
     };
     _presetPanel.onStatus = [this](const juce::String& message, bool success) { showMessage(message, success); };
     _presetPanel.onPresetsChanged = [this]() {
-        _accountPanel.setSavedPresetCount(_audioProcessor.getPresetManager().getCount());
+        _accountPanel.setSavedPresetCount(_audioProcessor.getPresetManager().getUserCount());
     };
-    _accountPanel.setSavedPresetCount(_audioProcessor.getPresetManager().getCount());
+    _accountPanel.setSavedPresetCount(_audioProcessor.getPresetManager().getUserCount());
 
     _marketplacePanel.onDownloadClicked = [this](const std::vector<juce::String>& ids) {
         if (ids.size() == 1) {
@@ -139,7 +140,8 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
         for (const auto kind : {ProfileCatalog::Kind::Amp, ProfileCatalog::Kind::Pedal, ProfileCatalog::Kind::Ir}) {
             for (const auto& entry : catalog.entries(kind)) {
                 juce::MemoryBlock key;
-                if (entry.cipherOnDisk && !entry.local && !entry.id.endsWith("-cab") && !catalog.copyKey(entry.id, kind, key)) {
+                if (entry.cipherOnDisk && !entry.local && !entry.factory && !entry.id.endsWith("-cab") &&
+                    !catalog.copyKey(entry.id, kind, key)) {
                     ids.push_back(entry.id);
                 }
                 key.fillWith(0);
@@ -172,6 +174,43 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
     _audioProcessor.getProfileCatalog().addChangeListener(this);
     _accountPanel.start();
     refreshMarketplace();
+    syncFactoryContent();
+}
+
+void ProfilView::syncFactoryContent() {
+    const auto deviceId = _audioProcessor.spectraDeviceId();
+    if (deviceId.isEmpty()) {
+        return;
+    }
+    FactoryContent::Hooks hooks;
+    hooks.needsDownload = [this](const juce::String& id, ProfileCatalog::Kind kind) {
+        return _audioProcessor.getProfileCatalog().needsFactoryDownload(id, kind);
+    };
+    hooks.store = [this](const FactoryContent::Sound& sound, juce::String* errorMessage) {
+        const auto conditionProfile = Marketplace::conditionProfileIndex(sound.item.conditionProfile);
+        auto ok = _audioProcessor.storeEncryptedProfile(sound.kind, sound.item.id, sound.item.title, sound.cipher, sound.key,
+                                                        conditionProfile, sound.item.conditionAmount, false, errorMessage, true);
+        if (ok && sound.cab.getSize() > 0) {
+            ok = _audioProcessor.storeEncryptedProfile(ProfileCatalog::Kind::Ir, sound.item.id + "-cab", sound.item.title + " IR",
+                                                       sound.cab, juce::MemoryBlock{}, 0, 0.0f, false, errorMessage, true);
+        }
+        return ok;
+    };
+    hooks.installPresets = [this](const std::vector<std::pair<juce::String, juce::String>>& documents) {
+        return _audioProcessor.getPresetManager().installFactoryPresets(documents);
+    };
+    hooks.finished = [safeThis = juce::Component::SafePointer<ProfilView>(this)](int presets, int sounds, const juce::String& error) {
+        if (safeThis == nullptr) {
+            return;
+        }
+        if (sounds > 0) {
+            safeThis->showMessage(tr("Factory content ready: {0} presets.", {juce::String(presets)}), true);
+        } else if (error.isNotEmpty() && presets == 0 && safeThis->_audioProcessor.getPresetManager().factoryIds().isEmpty()) {
+            juce::Logger::writeToLog("Factory content: " + error);
+        }
+        safeThis->refreshMarketplace();
+    };
+    _factory.sync(deviceId, std::move(hooks));
 }
 
 ProfilView::~ProfilView() {
@@ -275,10 +314,12 @@ bool ProfilView::storeEncryptedProfile(const juce::String& accessToken,
         _audioProcessor.getProfileCatalog().find(id, ProfileCatalog::Kind::Pedal) != nullptr) {
         catalogKind = ProfileCatalog::Kind::Pedal;
     }
-    const auto store = loadIntoChain ? &ProfilerAudioProcessor::importEncryptedProfile
-                                     : &ProfilerAudioProcessor::storeEncryptedProfile;
-    return (_audioProcessor.*store)(catalogKind, id, title, cipher, key, conditionProfile, conditionAmount, false,
-                                    errorMessage);
+    if (loadIntoChain) {
+        return _audioProcessor.importEncryptedProfile(catalogKind, id, title, cipher, key, conditionProfile, conditionAmount, false,
+                                                      errorMessage);
+    }
+    return _audioProcessor.storeEncryptedProfile(catalogKind, id, title, cipher, key, conditionProfile, conditionAmount, false,
+                                                 errorMessage);
 }
 
 void ProfilView::changeListenerCallback(juce::ChangeBroadcaster* source) {

@@ -653,6 +653,181 @@ AmpStatusResult Client::ampKey(const juce::String& accessToken,
                       true);
 }
 
+FactoryResult Client::fetchFactory() const {
+    FactoryResult result;
+    const auto response = _transport->send("GET", _apiBaseUrl + "/api/v1/plugin/factory", {}, {});
+    result.status = statusFromCode(response.statusCode, false);
+    if (result.status != Status::Success) {
+        result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
+                                                                 : tr("Could not load the factory content.");
+        return result;
+    }
+    const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    const auto presetList = parsed.getProperty("presets", {});
+    const auto captureList = parsed.getProperty("captures", {});
+    auto* presets = presetList.getArray();
+    auto* captures = captureList.getArray();
+    if (presets == nullptr || captures == nullptr) {
+        result.status = Status::Unexpected;
+        result.message = tr("Could not load the factory content.");
+        return result;
+    }
+    result.version = jsonString(parsed, "version");
+    for (const auto& item : *presets) {
+        FactoryPreset preset;
+        preset.id = jsonString(item, "id");
+        preset.title = jsonString(item, "title");
+        const auto document = item.getProperty("document", {});
+        preset.document = document.isString() ? document.toString() : juce::JSON::toString(document, true);
+        if (preset.id.isNotEmpty() && preset.document.isNotEmpty()) {
+            result.presets.push_back(preset);
+        }
+    }
+    for (const auto& item : *captures) {
+        auto capture = parseItem(item);
+        if (capture.id.isNotEmpty()) {
+            result.captures.push_back(capture);
+        }
+    }
+    return result;
+}
+
+AmpStatusResult Client::factoryKey(const juce::String& captureId, const juce::String& deviceId) const {
+    if (captureId.isEmpty() || deviceId.isEmpty()) {
+        AmpStatusResult result;
+        result.status = Status::BadRequest;
+        result.message = tr("Update the Spectra engine to play this profile.");
+        return result;
+    }
+    auto payload = std::make_unique<juce::DynamicObject>();
+    payload->setProperty("device", deviceId);
+    const auto json = juce::JSON::toString(juce::var(payload.release()), false);
+    return statusFrom(_transport->send("POST",
+                                       _apiBaseUrl + "/api/v1/plugin/factory/" + juce::URL::addEscapeChars(captureId, true) + "/key",
+                                       json,
+                                       {}),
+                      true);
+}
+
+PresetListResult Client::listPresets(const juce::String& scope, const juce::String& query) const {
+    PresetListResult result;
+    auto url = _apiBaseUrl + "/api/v1/presets?scope=" + juce::URL::addEscapeChars(scope.isNotEmpty() ? scope : "all", true);
+    if (query.trim().isNotEmpty()) {
+        url += "&q=" + juce::URL::addEscapeChars(query.trim().substring(0, 80), true);
+    }
+    const auto response = _transport->send("GET", url, {}, {});
+    result.status = statusFromCode(response.statusCode, false);
+    if (result.status != Status::Success) {
+        result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
+                                                                 : tr("Could not load the presets.");
+        return result;
+    }
+    const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    const auto itemList = parsed.getProperty("presets", {});
+    auto* items = itemList.getArray();
+    if (items == nullptr) {
+        result.status = Status::Unexpected;
+        result.message = tr("Could not load the presets.");
+        return result;
+    }
+    auto strings = [](const juce::var& value, const juce::Identifier& field) {
+        juce::StringArray list;
+        if (auto* array = value.getArray()) {
+            for (const auto& entry : *array) {
+                const auto text = field.isNull() ? entry.toString() : entry.getProperty(field, {}).toString();
+                if (text.isNotEmpty()) {
+                    list.add(text);
+                }
+            }
+        }
+        return list;
+    };
+    for (const auto& item : *items) {
+        SharedPreset preset;
+        preset.id = jsonString(item, "id");
+        preset.title = jsonString(item, "title");
+        preset.description = jsonString(item, "description");
+        preset.authorName = jsonString(item, "authorName");
+        preset.official = jsonBool(item, "isOfficial", false);
+        preset.downloads = static_cast<int>(item.getProperty("downloads", 0));
+        preset.pageUrl = jsonString(item, "url");
+        preset.tags = strings(item.getProperty("tags", {}), {});
+        preset.chain = strings(item.getProperty("chain", {}), {});
+        preset.captureTitles = strings(item.getProperty("captures", {}), "title");
+        const auto packList = item.getProperty("packs", {});
+        if (auto* packs = packList.getArray()) {
+            for (const auto& pack : *packs) {
+                preset.packs.push_back({jsonString(pack, "id"), jsonString(pack, "title"), jsonBool(pack, "free", false)});
+            }
+        }
+        if (preset.id.isNotEmpty()) {
+            result.presets.push_back(preset);
+        }
+    }
+    return result;
+}
+
+DownloadResult Client::downloadPreset(const juce::String& presetId) const {
+    DownloadResult result;
+    if (presetId.isEmpty()) {
+        result.status = Status::BadRequest;
+        result.message = tr("Could not download this preset.");
+        return result;
+    }
+    const auto response = _transport->send(
+        "GET", _apiBaseUrl + "/api/v1/presets/" + juce::URL::addEscapeChars(presetId, true) + "/file", {}, {});
+    result.status = statusFromCode(response.statusCode, false);
+    if (result.status == Status::Success) {
+        result.body = response.body;
+        return result;
+    }
+    result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
+                                                             : tr("Could not download this preset.");
+    return result;
+}
+
+CaptureResult Client::publishPreset(const juce::String& accessToken,
+                                    const juce::String& title,
+                                    const juce::String& description,
+                                    const juce::StringArray& tags,
+                                    const juce::String& document) const {
+    CaptureResult result;
+    if (accessToken.isEmpty()) {
+        result.status = Status::Unauthorized;
+        result.message = tr("Sign in to share a preset.");
+        return result;
+    }
+    const auto cleanTitle = title.trim().substring(0, 80);
+    if (cleanTitle.length() < 3) {
+        result.status = Status::BadRequest;
+        result.message = tr("Give the preset a name of at least 3 characters.");
+        return result;
+    }
+    auto payload = std::make_unique<juce::DynamicObject>();
+    payload->setProperty("title", cleanTitle);
+    payload->setProperty("description", description.trim().substring(0, 2000));
+    juce::Array<juce::var> tagList;
+    for (const auto& tag : tags) {
+        tagList.add(tag);
+    }
+    payload->setProperty("tags", tagList);
+    payload->setProperty("document", juce::JSON::parse(document));
+    const auto json = juce::JSON::toString(juce::var(payload.release()), true);
+    const auto response = _transport->send("POST", _apiBaseUrl + "/api/v1/presets", json, accessToken);
+    const auto parsed = juce::JSON::parse(bodyAsString(response.body));
+    result.status = response.statusCode == 201 ? Status::Success : statusFromCode(response.statusCode, false);
+    if (result.status == Status::Success) {
+        result.id = jsonString(parsed, "id");
+        return result;
+    }
+    const auto error = jsonString(parsed, "error");
+    result.message = result.status == Status::Unauthorized     ? tr("Your session has expired. Sign in again.")
+                     : result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
+                     : error.isNotEmpty()                      ? error
+                                                               : tr("Could not share the preset.");
+    return result;
+}
+
 void noteUploadFailure(juce::String* failure, const juce::String& message) {
     if (failure != nullptr) {
         *failure = message;

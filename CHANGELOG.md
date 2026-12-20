@@ -15,6 +15,10 @@ Notable changes for every published release are recorded below, newest first. Re
 
 ### Added
 
+- Presets travel as one `.spectrapreset` file: right-click a preset to export it, right-click the list to import one. The file names the captures it plays, so a missing one is named on another computer.
+- Presets can be shared on spectradsp.com from the software (right-click, Share on spectradsp.com), and presets from the site can be taken without leaving the software (right-click the list, Get presets from spectradsp.com). A preset that plays a private capture cannot be shared.
+- Factory presets: official presets and the free official captures they play download at launch, without an account, and stay after signing out. They appear under Factory in the preset list, cannot be changed, and Save as my preset makes an editable copy.
+- Presets can be deleted from the preset list.
 - Windows standalone builds enable Steinberg ASIO next to WASAPI (`PROFILER_ENABLE_ASIO`, on by default). Settings credits the ASIO trademark; release license bundles include the bundled ASIO SDK notice from JUCE.
 - The input gate has Threshold (shown in dB, Off at the minimum), Decay (20 to 500 ms), and Depth (1.5:1 to 10:1) controls, like a Helix input gate. The Gate block in the chain keeps its own full controls.
 - Level Match in the Amp panel plays every amplifier at the same level, using NAM's -18 dB loudness normalization. It is on by default, ignored for models with an output calibration, and never applied to pedal clones.

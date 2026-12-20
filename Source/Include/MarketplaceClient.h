@@ -151,6 +151,48 @@ struct CaptureResult {
     juce::String message;
 };
 
+// Contenu d'usine : des presets officiels et les captures gratuites qu'ils jouent. Sans compte.
+struct FactoryPreset {
+    juce::String id;
+    juce::String title;
+    juce::String document;
+};
+
+struct FactoryResult {
+    Status status = Status::Unexpected;
+    juce::String version;
+    std::vector<FactoryPreset> presets;
+    std::vector<LibraryItem> captures;
+    juce::String message;
+};
+
+// Un preset partagé sur spectradsp.com.
+struct SharedPresetPack {
+    juce::String id;
+    juce::String title;
+    bool free = false;
+};
+
+struct SharedPreset {
+    juce::String id;
+    juce::String title;
+    juce::String description;
+    juce::String authorName;
+    juce::StringArray tags;
+    juce::StringArray chain;
+    juce::StringArray captureTitles;
+    std::vector<SharedPresetPack> packs;
+    bool official = false;
+    int downloads = 0;
+    juce::String pageUrl;
+};
+
+struct PresetListResult {
+    Status status = Status::Unexpected;
+    std::vector<SharedPreset> presets;
+    juce::String message;
+};
+
 struct HttpResponse {
     int statusCode = 0;
     juce::MemoryBlock body;
@@ -198,6 +240,19 @@ class Client {
                            const juce::String& deviceId) const;
 
     static bool isSixDigitCode(const juce::String& code);
+
+    FactoryResult fetchFactory() const;
+    AmpStatusResult factoryKey(const juce::String& captureId, const juce::String& deviceId) const;
+
+    // scope : "official", "community" ou "all". Public : pas besoin de compte pour regarder.
+    PresetListResult listPresets(const juce::String& scope, const juce::String& query) const;
+    DownloadResult downloadPreset(const juce::String& presetId) const;
+    // Publie un preset au nom du compte. Le serveur refuse ceux qui jouent des captures privées.
+    CaptureResult publishPreset(const juce::String& accessToken,
+                                const juce::String& title,
+                                const juce::String& description,
+                                const juce::StringArray& tags,
+                                const juce::String& document) const;
 
    private:
     std::shared_ptr<HttpTransport> _transport;

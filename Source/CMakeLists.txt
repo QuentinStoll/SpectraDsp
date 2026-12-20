@@ -123,6 +123,7 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/ProfileManager.cpp
     Src/PresetManager.cpp
     Src/StageControl.cpp
+    Src/FactoryContent.cpp
     Src/ProfileCatalog.cpp
     Src/KeyVault.cpp
     Src/SoundGroups.cpp

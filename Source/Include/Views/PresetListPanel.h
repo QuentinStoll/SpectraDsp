@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Components/CustomTextEditor.h"
+#include "MarketplaceClient.h"
 
 class ProfilerAudioProcessor;
 
@@ -28,6 +29,7 @@ class PresetListPanel : public juce::Component,
 
    private:
     class Row;
+    class SectionHeader;
 
     ProfilerAudioProcessor& _processor;
     juce::Label _title;
@@ -36,6 +38,10 @@ class PresetListPanel : public juce::Component,
     juce::Viewport _viewport;
     juce::Component _rowHost;
     std::vector<std::unique_ptr<Row>> _rows;
+    std::vector<std::unique_ptr<SectionHeader>> _headers;
+    std::unique_ptr<juce::FileChooser> _chooser;
+    juce::ThreadPool _jobs{1};
+    std::vector<Marketplace::SharedPreset> _shared;
     CustomTextEditor _renameEditor;
     juce::String _renamingId;
     juce::String _focusedId;
@@ -58,6 +64,13 @@ class PresetListPanel : public juce::Component,
     void duplicatePreset(const juce::String& presetId);
     void resetPresetToEmpty(const juce::String& presetId);
     void saveCurrentChainAsNewPreset();
+    void deletePreset(const juce::String& presetId);
+    void exportPreset(const juce::String& presetId);
+    void importPresetFile();
+    void sharePreset(const juce::String& presetId);
+    void browseSharedPresets();
+    void showSharedPresets(juce::Rectangle<int> screenTarget);
+    void takeSharedPreset(const Marketplace::SharedPreset& shared);
     void confirm(const juce::String& title,
                  const juce::String& message,
                  const juce::String& confirmLabel,
