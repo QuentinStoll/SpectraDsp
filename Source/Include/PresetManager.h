@@ -25,6 +25,8 @@ struct Preset {
     juce::String irProfileId;
     juce::String pedalProfileId;
     juce::String blockPrograms;
+    // The preset's scenes (snapshots of values and on/off states), as XML; empty when none.
+    juce::String scenes;
 };
 
 class PresetManager : public juce::ChangeBroadcaster {
@@ -52,10 +54,18 @@ class PresetManager : public juce::ChangeBroadcaster {
     void setCurrentPresetId(const juce::String& presetId);
     void clearCurrentPreset();
 
+    // The gig's running order: preset ids, saved next to the presets.
+    juce::StringArray getSetlist() const;
+    void setSetlist(const juce::StringArray& presetIds);
+    // Where rig settings that are not presets live (the MIDI map).
+    juce::File storageDirectory() const { return directory(); }
+
    private:
     juce::File _directory;
     juce::String _currentPresetId;
     std::vector<Preset> _presets;
+    juce::StringArray _setlist;
+    void loadSetlist();
 
     juce::File directory() const;
     juce::File settingsFile() const;

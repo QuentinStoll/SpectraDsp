@@ -16,6 +16,7 @@
 #include "SignalChainLayout.h"
 #include "SpectraAmp.h"
 #include "SpectraEngine.h"
+#include "StageControl.h"
 
 struct BranchWorker;
 
@@ -27,7 +28,9 @@ class Model;
 //==============================================================================
 /**
  */
-class ProfilerAudioProcessor : public juce::AudioProcessor {
+class ProfilerAudioProcessor : public juce::AudioProcessor,
+                               private StageControl::Listener,
+                               private juce::Timer {
    public:
     //==============================================================================
     ProfilerAudioProcessor(juce::File profileDirectory = {},
@@ -168,6 +171,24 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     double currentTempo() const noexcept;
     void looperCommand(FxDsp::LooperCommand command);
     void readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept;
+
+    // Live: scenes of the current preset, the setlist, the MIDI map, output routing.
+    static constexpr int kSceneCount = 8;
+    void storeScene(int index);
+    bool recallScene(int index);
+    bool isSceneStored(int index) const;
+    int currentScene() const noexcept { return _currentScene.load(); }
+    bool stepSetlist(int delta);
+    bool loadProgram(int program);
+    StageControl::MidiMap& getMidiMap() noexcept { return _midiMap; }
+    void saveMidiMap() const;
+    // 0: stereo; 1: processed mono on the left, the dry guitar (DI) on the right.
+    int getOutputRouting() const noexcept { return _outputRouting.load(); }
+    void setOutputRouting(int routing);
+    // Told when a scene, the setlist or a MIDI program change changed the sound.
+    juce::ChangeBroadcaster& getStageBroadcaster() noexcept { return _stageBroadcaster; }
+    // Message thread: acts on what the foot controller posted (the timer calls it).
+    void handleStageEvents();
     SignalChain::Layout getChainLayout() const noexcept;
     void setChainLayout(const SignalChain::Layout& layout);
     void resetChainLayout();
@@ -282,6 +303,21 @@ class ProfilerAudioProcessor : public juce::AudioProcessor {
     std::atomic<float>* _tempoParam{nullptr};
     std::atomic<float>* _tempoHostParam{nullptr};
     std::vector<double> _tapTimes;
+
+    StageControl::MidiMap _midiMap{_apvts};
+    StageControl::TapTempo _midiTap;
+    std::atomic<int> _currentScene{-1};
+    std::atomic<int> _outputRouting{0};
+    std::atomic<float> _pendingTempo{0.0f};
+    juce::ChangeBroadcaster _stageBroadcaster;
+    std::vector<float> _dryLeft;
+    double _stageSampleRate = 48000.0;
+    void stageLooper(StageControl::Action action) override;
+    void stageTap(double seconds) override;
+    void timerCallback() override;
+    void processMain(juce::AudioBuffer<float>& buffer);
+    juce::ValueTree scenesTree();
+    juce::File midiMapFile() const;
 
     std::array<juce::SmoothedValue<float>, EqBands::count> _eqGainSmoothed{};
     std::array<juce::SmoothedValue<float>, EqBands::count> _eqFreqSmoothed{};

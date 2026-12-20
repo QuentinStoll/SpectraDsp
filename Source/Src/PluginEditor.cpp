@@ -145,6 +145,7 @@ ProfilerAudioProcessorEditor::Views::Views(ProfilerAudioProcessor& processor, bo
       fxPanel(processor),
       routeMixPanel(processor._apvts),
       settingsView(processor),
+      stageView(processor),
       libraryView(processor) {
     closeOverlayButton.setButtonText(tr("Close"));
 }
@@ -172,6 +173,7 @@ ProfilerAudioProcessorEditor::ProfilerAudioProcessorEditor(ProfilerAudioProcesso
     buildViews();
     _audioProcessor._apvts.state.addListener(this);
     _audioProcessor.getProfileManager().addChangeListener(this);
+    _audioProcessor.getStageBroadcaster().addChangeListener(this);
     _audioProcessor._apvts.addParameterListener("isEqEnabled", this);
     _audioProcessor._apvts.addParameterListener("isGateEnabled", this);
     _audioProcessor._apvts.addParameterListener("isAmpEnabled", this);
@@ -224,6 +226,7 @@ void ProfilerAudioProcessorEditor::buildViews() {
     _ui->settingsHost.addAndMakeVisible(_ui->settingsView);
     _ui->content.addChildComponent(_ui->settingsHost);
     _ui->content.addChildComponent(_ui->libraryView);
+    _ui->content.addChildComponent(_ui->stageView);
 
     _ui->exportViewport.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, ProfilerStyle::Colors::accent);
     _ui->exportViewport.setViewedComponent(&_ui->exportModule, false);
@@ -235,6 +238,12 @@ void ProfilerAudioProcessorEditor::buildViews() {
 
     _ui->topBar.onSettingsClicked = [this]() {
         showOverlay(_overlayMode == OverlayMode::Settings ? OverlayMode::None : OverlayMode::Settings);
+    };
+    _ui->topBar.onLiveClicked = [this]() {
+        showOverlay(_overlayMode == OverlayMode::Live ? OverlayMode::None : OverlayMode::Live);
+    };
+    _ui->stageView.onSoundChanged = [this]() {
+        refreshAfterPresetApplied();
     };
     _ui->topBar.onLibraryClicked = [this]() {
         showOverlay(_overlayMode == OverlayMode::Library ? OverlayMode::None : OverlayMode::Library);
@@ -555,6 +564,7 @@ ProfilerAudioProcessorEditor::~ProfilerAudioProcessorEditor() {
         window->setLookAndFeel(nullptr);
     }
     _audioProcessor.getProfileManager().removeChangeListener(this);
+    _audioProcessor.getStageBroadcaster().removeChangeListener(this);
     _audioProcessor._apvts.removeParameterListener("isEqEnabled", this);
     _audioProcessor._apvts.removeParameterListener("isGateEnabled", this);
     _audioProcessor._apvts.removeParameterListener("isAmpEnabled", this);
@@ -730,6 +740,7 @@ void ProfilerAudioProcessorEditor::resized() {
 
         _ui->settingsHost.setBounds(area);
         _ui->libraryView.setBounds(area);
+        _ui->stageView.setBounds(area);
         _ui->exportViewport.setBounds(area);
 
         _ui->settingsView.setBounds(_ui->settingsHost.getLocalBounds().reduced(12));
@@ -753,6 +764,7 @@ void ProfilerAudioProcessorEditor::showStudio() {
     _ui->editHost.setVisible(true);
     _ui->settingsHost.setVisible(false);
     _ui->libraryView.setVisible(false);
+    _ui->stageView.setVisible(false);
     _ui->exportViewport.setVisible(false);
     _ui->closeOverlayButton.setVisible(false);
     grabKeyboardFocus();
@@ -785,6 +797,7 @@ void ProfilerAudioProcessorEditor::showOverlay(OverlayMode mode) {
     _ui->editHost.setVisible(false);
     _ui->settingsHost.setVisible(mode == OverlayMode::Settings);
     _ui->libraryView.setVisible(mode == OverlayMode::Library);
+    _ui->stageView.setVisible(mode == OverlayMode::Live);
     _ui->exportViewport.setVisible(mode == OverlayMode::Export);
     _ui->closeOverlayButton.setVisible(true);
     resized();
@@ -1153,6 +1166,11 @@ juce::File ProfilerAudioProcessorEditor::getDefaultExportFile(const juce::String
 }
 
 void ProfilerAudioProcessorEditor::changeListenerCallback(juce::ChangeBroadcaster* source) {
+    if (source == &_audioProcessor.getStageBroadcaster()) {
+        // A footswitch changed the scene or the preset: the chain and the panels follow.
+        refreshAfterPresetApplied();
+        return;
+    }
     if (source == &_audioProcessor.getProfileManager()) {
         _ui->ampPanel.refreshAssets();
         _ui->cabinetPanel.refreshAssets();

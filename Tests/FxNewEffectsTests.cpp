@@ -75,6 +75,7 @@ class FxNewEffectsUnitTests : public juce::UnitTest {
         runCase("metronome clicks on the tempo with an accent", [this] { testMetronome(); });
         runCase("looper records, plays without a seam, overdubs and undoes", [this] { testLooper(); });
         runCase("layouts with the new blocks survive a save", [this] { testLayout(); });
+        runCase("every mode of the new blocks plays clean", [this] { testEveryMode(); });
     }
 
    private:
@@ -374,6 +375,164 @@ class FxNewEffectsUnitTests : public juce::UnitTest {
                 expect(false, "Looper output must stay finite.");
                 break;
             }
+        }
+    }
+
+    static bool clean(const std::vector<float>& samples) {
+        for (auto value : samples) {
+            if (!std::isfinite(value) || std::abs(value) > 4.0f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void testEveryMode() {
+        // Wah: auto and envelope sweeps, every model, a pedal sweep.
+        for (int model = 0; model < 3; ++model) {
+            for (int mode = 0; mode < 3; ++mode) {
+                FxDsp::Wah wah;
+                wah.prepare(kRate, 512);
+                auto left = note(1.0);
+                auto right = left;
+                FxDsp::WahSettings settings;
+                settings.mode = mode;
+                settings.model = model;
+                settings.resonance = 100.0f;
+                wah.process(0, left.data(), right.data(), (int)left.size(), settings);
+                expect(clean(left) && wah.position(0) >= 0.0f && wah.position(0) <= 1.0f, "Wah model " + juce::String(model) + " mode " + juce::String(mode));
+            }
+        }
+        // Vibe: vibrato and synced.
+        {
+            FxDsp::Vibe vibe;
+            vibe.prepare(kRate, 512);
+            auto left = note(1.0);
+            auto right = left;
+            FxDsp::VibeSettings settings;
+            settings.mode = 1;
+            settings.sync = true;
+            settings.bpm = 140.0;
+            vibe.process(0, left.data(), right.data(), (int)left.size(), settings);
+            expect(clean(left), "Vibe vibrato, synced.");
+            vibe.reset();
+        }
+        // Tremolo synced, every note value.
+        for (int division = 0; division < 7; ++division) {
+            FxDsp::Tremolo tremolo;
+            tremolo.prepare(kRate, 512);
+            FxDsp::TremoloSettings settings;
+            settings.sync = true;
+            settings.division = division;
+            settings.bpm = 100.0;
+            const float expected = (float)(100.0 / 60.0) / FxDsp::noteBeats(division);
+            expect(std::abs(tremolo.rateHz(settings) - juce::jlimit(0.1f, 20.0f, expected)) < 1.0e-3f, "Tremolo follows the tempo.");
+        }
+        // Analog delay synced: dotted eighths at 120 BPM are 375 ms; long notes are halved into range.
+        {
+            FxDsp::AnalogDelaySettings settings;
+            settings.sync = true;
+            settings.division = 6;
+            settings.bpm = 120.0;
+            expect(std::abs(FxDsp::AnalogDelay::effectiveTimeMs(settings) - 375.0f) < 0.01f, "Dotted eighth at 120 BPM.");
+            settings.division = 0;
+            settings.bpm = 60.0;
+            expect(FxDsp::AnalogDelay::effectiveTimeMs(settings) <= 600.0f, "Half notes at 60 BPM fold into the BBD range.");
+        }
+        // Utility: polarity and width.
+        {
+            FxDsp::Utility utility;
+            utility.prepare(kRate, 512);
+            std::vector<float> left(2048, 0.5f);
+            std::vector<float> right(2048, 0.5f);
+            FxDsp::UtilitySettings settings;
+            settings.invert = 3;
+            settings.width = 200.0f;
+            utility.process(0, left.data(), right.data(), (int)left.size(), settings);
+            expect(left.back() < 0.0f && right.back() < 0.0f, "Both sides inverted.");
+            utility.reset();
+        }
+        // Metronome: every sound, odd bars, without an accent, following the host.
+        for (int sound = 0; sound < 3; ++sound) {
+            FxDsp::Metronome metronome;
+            metronome.prepare(kRate, 512);
+            std::vector<float> left((size_t)kRate, 0.0f);
+            auto right = left;
+            FxDsp::MetronomeSettings settings;
+            settings.sound = sound;
+            settings.beatsPerBar = 3;
+            settings.accent = sound != 1;
+            settings.bpm = 180.0;
+            settings.hostBeatValid = sound == 2;
+            settings.hostBeat = 7.0;
+            metronome.process(left.data(), right.data(), (int)left.size(), settings);
+            float peak = 0.0f;
+            for (auto value : left) {
+                peak = std::max(peak, std::abs(value));
+            }
+            expect(clean(left) && peak > 0.01f, "Metronome sound " + juce::String(sound) + " is heard.");
+            expect(metronome.beat() >= 0 && metronome.beat() < 3 && metronome.beatPhase() >= 0.0f, "Beat and phase for the display.");
+        }
+        // Looper at half speed, stopped and played again, and cleared while recording.
+        {
+            FxDsp::Looper looper;
+            looper.setWanted(true);
+            looper.prepare(kRate, 512);
+            FxDsp::LooperSettings settings;
+            auto run = [&](float level, double seconds) {
+                std::vector<float> left((size_t)(kRate * seconds), level);
+                auto right = left;
+                for (int offset = 0; offset < (int)left.size(); offset += 512) {
+                    looper.process(left.data() + offset, right.data() + offset, std::min(512, (int)left.size() - offset), settings);
+                }
+                return left;
+            };
+            looper.commandNow(FxDsp::LooperCommand::RecordPlayDub);
+            looper.commandNow(FxDsp::LooperCommand::Clear);
+            FxDsp::LooperSnapshot snapshot;
+            looper.snapshot(snapshot);
+            expect(snapshot.state == FxDsp::LooperState::Empty, "Clear while recording drops the take.");
+            looper.command(FxDsp::LooperCommand::RecordPlayDub);
+            run(0.2f, 0.5);
+            looper.command(FxDsp::LooperCommand::Play);
+            run(0.0f, 0.1);
+            settings.half = true;
+            looper.command(FxDsp::LooperCommand::RecordPlayDub);
+            run(0.1f, 0.5);
+            looper.command(FxDsp::LooperCommand::RecordPlayDub);
+            const auto played = run(0.0f, 0.5);
+            expect(clean(played), "Half speed overdub stays clean.");
+            looper.command(FxDsp::LooperCommand::Stop);
+            run(0.0f, 0.05);
+            looper.snapshot(snapshot);
+            expect(snapshot.state == FxDsp::LooperState::Stopped, "Stop.");
+            looper.command(FxDsp::LooperCommand::Undo);
+            looper.command(FxDsp::LooperCommand::Play);
+            run(0.0f, 0.2);
+            looper.snapshot(snapshot);
+            expect(snapshot.state == FxDsp::LooperState::Playing && snapshot.maxSeconds > 50.0f, "Play again after a stop.");
+            looper.reset();
+            looper.snapshot(snapshot);
+            expect(snapshot.state == FxDsp::LooperState::Empty, "Reset empties the looper.");
+            // A press too short to be a loop is dropped.
+            looper.command(FxDsp::LooperCommand::RecordPlayDub);
+            run(0.1f, 0.01);
+            looper.command(FxDsp::LooperCommand::Stop);
+            run(0.0f, 0.01);
+            looper.snapshot(snapshot);
+            expect(snapshot.state == FxDsp::LooperState::Empty, "A ten millisecond loop is not kept.");
+        }
+        // Volume pedal on the linear taper glides to its level.
+        {
+            FxDsp::VolumePedal volume;
+            volume.prepare(kRate, 512);
+            std::vector<float> left(4800, 1.0f);
+            auto right = left;
+            FxDsp::VolumeSettings settings;
+            settings.taper = 1;
+            settings.level = 50.0f;
+            volume.process(0, left.data(), right.data(), (int)left.size(), settings);
+            expect(std::abs(left.back() - 0.5f) < 1.0e-3f, "Linear taper: half travel is half the level.");
         }
     }
 

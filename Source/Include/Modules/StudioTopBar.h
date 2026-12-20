@@ -20,6 +20,7 @@ class StudioTopBar : public juce::Component,
     void mouseUp(const juce::MouseEvent& event) override;
 
     std::function<void()> onSettingsClicked;
+    std::function<void()> onLiveClicked;
     std::function<void()> onLibraryClicked;
     std::function<void()> onLogoClicked;
     std::function<void()> onPresetApplied;
@@ -45,6 +46,7 @@ class StudioTopBar : public juce::Component,
     PresetTitleBox _presetMenu;
     CustomTextButton _muteButton{"MUTE"};
     CustomTextButton _settingsButton{"Clone"};
+    CustomTextButton _liveButton{"Live"};
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> _muteAttach;
     bool _isUpdatingProfileMenu = false;

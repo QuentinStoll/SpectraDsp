@@ -685,6 +685,7 @@ void Looper::command(LooperCommand command) noexcept {
 }
 
 void Looper::commandNow(LooperCommand command) noexcept {
+    store = live.load(std::memory_order_acquire);
     apply(command);
 }
 

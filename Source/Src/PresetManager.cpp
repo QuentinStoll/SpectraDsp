@@ -25,6 +25,8 @@ const juce::Identifier ampProfileIdId{"ampProfileId"};
 const juce::Identifier irProfileIdId{"irProfileId"};
 const juce::Identifier pedalProfileIdId{"pedalProfileId"};
 const juce::Identifier blockProgramsId{"blockPrograms"};
+const juce::Identifier scenesId{"scenes"};
+const juce::Identifier setlistId{"setlist"};
 const juce::Identifier currentPresetIdId{"currentPresetId"};
 
 const juce::String presetFormat{"spectrapreset"};
@@ -35,6 +37,47 @@ PresetManager::PresetManager(juce::File directory)
     : _directory(std::move(directory)) {
     refresh();
     loadCurrentId();
+    loadSetlist();
+}
+
+juce::StringArray PresetManager::getSetlist() const {
+    // Presets deleted since keep no place in the order.
+    juce::StringArray present;
+    for (const auto& id : _setlist) {
+        if (indexOfId(id) >= 0) {
+            present.add(id);
+        }
+    }
+    return present;
+}
+
+void PresetManager::setSetlist(const juce::StringArray& presetIds) {
+    _setlist = presetIds;
+    auto* root = new juce::DynamicObject();
+    juce::Array<juce::var> ids;
+    for (const auto& id : _setlist) {
+        ids.add(id);
+    }
+    root->setProperty(setlistId, ids);
+    const auto file = directory().getChildFile("setlist.json");
+    directory().createDirectory();
+    const auto temporary = file.getSiblingFile("setlist.json.tmp");
+    if (temporary.replaceWithText(juce::JSON::toString(juce::var(root)))) {
+        temporary.moveFileTo(file);
+    }
+    sendChangeMessage();
+}
+
+void PresetManager::loadSetlist() {
+    _setlist.clear();
+    const auto parsed = juce::JSON::parse(directory().getChildFile("setlist.json"));
+    if (auto* ids = parsed.getProperty(setlistId, {}).getArray()) {
+        for (const auto& id : *ids) {
+            if (id.toString().isNotEmpty()) {
+                _setlist.add(id.toString());
+            }
+        }
+    }
 }
 
 void PresetManager::refresh() {
@@ -275,6 +318,9 @@ bool PresetManager::writePreset(const Preset& preset, juce::String* errorMessage
     root->setProperty(irProfileIdId, preset.irProfileId);
     root->setProperty(pedalProfileIdId, preset.pedalProfileId);
     root->setProperty(blockProgramsId, preset.blockPrograms);
+    if (preset.scenes.isNotEmpty()) {
+        root->setProperty(scenesId, preset.scenes);
+    }
 
     auto parameters = std::make_unique<juce::DynamicObject>();
     for (int index = 0; index < preset.parameters.size(); ++index) {
@@ -329,6 +375,7 @@ std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::St
     preset.irProfileId = root->getProperty(irProfileIdId).toString();
     preset.pedalProfileId = root->getProperty(pedalProfileIdId).toString();
     preset.blockPrograms = root->getProperty(blockProgramsId).toString();
+    preset.scenes = root->getProperty(scenesId).toString();
 
     const auto parameters = root->getProperty(parametersId);
     if (auto* object = parameters.getDynamicObject()) {
