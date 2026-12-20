@@ -63,6 +63,8 @@ inline Appearance appearanceFor(SignalChain::Stage stage) noexcept {
             return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::Volume, captionFor(stage)};
         case SignalChain::Stage::Utility:
             return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::Utility, captionFor(stage)};
+        case SignalChain::Stage::FxLoop:
+            return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::InputJack, captionFor(stage)};
         case SignalChain::Stage::Metronome:
             return {ProfilerStyle::Colors::rigUtility, CustomLookAndFeel::RigIcon::Metronome, captionFor(stage)};
         case SignalChain::Stage::Looper:

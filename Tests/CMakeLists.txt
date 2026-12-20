@@ -349,6 +349,7 @@ add_profiler_live_test(ProcessorMidi "the processor obeys the foot controller")
 add_profiler_live_test(DirectBus "the direct output carries the dry guitar")
 add_profiler_live_test(MapEditing "editing the MIDI map")
 add_profiler_live_test(TapButton "the tap button and the tempo")
+add_profiler_live_test(FxLoopJacks "the FX loop reaches the interface's jacks")
 
 function(add_profiler_new_fx_test test_name case_name)
     add_test(NAME ProfilerTests.NewEffects.${test_name}
@@ -365,3 +366,4 @@ add_profiler_new_fx_test(Metronome "metronome clicks on the tempo with an accent
 add_profiler_new_fx_test(Looper "looper records, plays without a seam, overdubs and undoes")
 add_profiler_new_fx_test(Layout "layouts with the new blocks survive a save")
 add_profiler_new_fx_test(EveryMode "every mode of the new blocks plays clean")
+add_profiler_new_fx_test(FxLoop "the FX loop sends, returns and blends")

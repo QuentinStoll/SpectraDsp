@@ -107,7 +107,7 @@ FxVisualDisplay::FxVisualDisplay() {
 
 bool isOwnPicture(Stage stage) {
     return stage == Stage::Tremolo || stage == Stage::Wah || stage == Stage::Volume || stage == Stage::Utility ||
-           stage == Stage::Metronome || stage == Stage::Looper;
+           stage == Stage::Metronome || stage == Stage::Looper || stage == Stage::FxLoop;
 }
 
 bool FxVisualDisplay::hasVisual(SignalChain::Stage stage) noexcept {
@@ -162,7 +162,7 @@ juce::Colour FxVisualDisplay::colour() const {
     if (_stage == Stage::Looper) {
         return ProfilerStyle::Colors::rigLooper;
     }
-    if (_stage == Stage::Volume || _stage == Stage::Utility || _stage == Stage::Metronome) {
+    if (_stage == Stage::Volume || _stage == Stage::Utility || _stage == Stage::Metronome || _stage == Stage::FxLoop) {
         return ProfilerStyle::Colors::rigUtility;
     }
     if (_stage == Stage::FlangerSubtle || _stage == Stage::FlangerHard) {
@@ -214,6 +214,8 @@ void FxVisualDisplay::paint(juce::Graphics& g) {
         paintMetronome(g, area);
     } else if (_stage == Stage::Looper) {
         paintLooper(g, area);
+    } else if (_stage == Stage::FxLoop) {
+        paintFxLoop(g, area);
     }
 }
 
@@ -1167,4 +1169,36 @@ void FxVisualDisplay::paintLooper(juce::Graphics& g, juce::Rectangle<float> area
         g.setColour(ProfilerStyle::Colors::lightestGrey.withAlpha(state == State::Stopped ? 0.4f : 1.0f));
         g.drawLine(x, area.getY(), x, area.getBottom(), 1.5f);
     }
+}
+
+// The signal going out to the pedals and what comes back, with the blend between dry and return.
+void FxVisualDisplay::paintFxLoop(juce::Graphics& g, juce::Rectangle<float> area) const {
+    const bool connected = _reductionDb > -79.5f;
+    caption(g, area.removeFromTop(12.0f), tr("FX Loop"), connected ? tr("Return connected") : tr("No return: the dry signal passes"));
+    area.removeFromTop(8.0f);
+    auto meter = [&](juce::Rectangle<float> row, const juce::String& name, float db, bool live) {
+        g.setFont(ProfilerStyle::Fonts::micro());
+        g.setColour(ProfilerStyle::Colors::textMuted);
+        g.drawText(upperText(name), row.removeFromLeft(70.0f), juce::Justification::centredLeft);
+        auto value = row.removeFromRight(60.0f);
+        auto bar = row.withSizeKeepingCentre(row.getWidth(), juce::jmin(14.0f, row.getHeight()));
+        g.setColour(kGrid);
+        g.fillRoundedRectangle(bar, 3.0f);
+        const float fill = live ? juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f) : 0.0f;
+        g.setColour((db > -1.0f ? juce::Colour(0xffEF4444) : colour()).withAlpha(_bypassed ? 0.35f : 0.95f));
+        g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * fill), 3.0f);
+        g.setColour(ProfilerStyle::Colors::textMuted);
+        g.drawText(live && db > -79.0f ? juce::String(db, 1) + " dB" : juce::String("-"), value, juce::Justification::centredRight);
+    };
+    const float rowHeight = juce::jmin(34.0f, area.getHeight() / 3.0f);
+    meter(area.removeFromTop(rowHeight), tr("Send"), _levelDb, !_bypassed);
+    area.removeFromTop(6.0f);
+    meter(area.removeFromTop(rowHeight), tr("Return"), _reductionDb, connected && !_bypassed);
+    area.removeFromTop(10.0f);
+    // The blend: all return (in series) or part dry (in parallel).
+    const float mix = juce::jlimit(0.0f, 100.0f, get("fxlMix", 100.0f));
+    g.setFont(ProfilerStyle::Fonts::micro());
+    g.setColour(ProfilerStyle::Colors::textMuted);
+    g.drawText(mix >= 99.5f ? tr("In series: everything goes through the pedals") : tr("In parallel: {0} % return", {juce::String(juce::roundToInt(mix))}),
+               area.removeFromTop(14.0f), juce::Justification::centredLeft);
 }

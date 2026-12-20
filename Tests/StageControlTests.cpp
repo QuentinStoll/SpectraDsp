@@ -69,6 +69,7 @@ class StageControlUnitTests : public juce::UnitTest {
         runCase("the direct output carries the dry guitar", [this] { testDirectBus(); });
         runCase("editing the MIDI map", [this] { testEditing(); });
         runCase("the tap button and the tempo", [this] { testTapButton(); });
+        runCase("the FX loop reaches the interface's jacks", [this] { testFxLoopJacks(); });
     }
 
    private:
@@ -396,8 +397,8 @@ class StageControlUnitTests : public juce::UnitTest {
         LiveFolder folder;
         auto processor = folder.makeProcessor();
         auto layout = processor->getBusesLayout();
-        expect(layout.outputBuses.size() == 2 && layout.outputBuses[1].isDisabled(), "The direct output is off by default.");
-        layout.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+        expect(layout.outputBuses.size() == 3 && layout.outputBuses[2].isDisabled(), "The direct output is off by default.");
+        layout.outputBuses.getReference(2) = juce::AudioChannelSet::stereo();
         expect(processor->setBusesLayout(layout), "A host can turn the direct output on.");
         processor->prepareToPlay(48000.0, 128);
         juce::AudioBuffer<float> buffer(4, 128);
@@ -417,7 +418,7 @@ class StageControlUnitTests : public juce::UnitTest {
         }
         expect(difference < 1.0e-6f, "Both direct channels carry the input.");
         auto wrong = layout;
-        wrong.outputBuses.getReference(1) = juce::AudioChannelSet::create5point1();
+        wrong.outputBuses.getReference(2) = juce::AudioChannelSet::create5point1();
         expect(!processor->checkBusesLayoutSupported(wrong), "Only mono or stereo direct outputs.");
     }
 
@@ -497,6 +498,62 @@ class StageControlUnitTests : public juce::UnitTest {
         expect(map.mappings().size() == 1, "And the map comes back from its tree.");
         map.load(folder.folder.getChildFile("missing.xml"));
         expect(map.mappings().size() == 1, "A missing file leaves the map alone.");
+    }
+
+    void testFxLoopJacks() {
+        LiveFolder folder;
+        auto processor = folder.makeProcessor();
+        processor->clearAllChainBlocks();
+        processor->placeChainStage(SignalChain::Stage::FxLoop, 3);
+        // Four outputs: the send on 3-4, the return on input 2.
+        expect(processor->setBusesLayout(processor->layoutForRouting(3)), "Send and return buses can open.");
+        processor->setOutputRouting(3);
+        expect(processor->getTotalNumInputChannels() == 2 && processor->getTotalNumOutputChannels() == 4);
+        processor->prepareToPlay(48000.0, 256);
+        juce::MidiBuffer midi;
+        auto run = [&](float returnLevel) {
+            juce::AudioBuffer<float> buffer(4, 256);
+            double sendEnergy = 0.0;
+            double outEnergy = 0.0;
+            for (int block = 0; block < 40; ++block) {
+                buffer.clear();
+                for (int sample = 0; sample < 256; ++sample) {
+                    buffer.setSample(0, sample, 0.2f * std::sin(0.05f * (float)(block * 256 + sample)));
+                    buffer.setSample(1, sample, returnLevel * std::sin(0.11f * (float)(block * 256 + sample)));
+                }
+                processor->processBlock(buffer, midi);
+                if (block >= 20) {
+                    sendEnergy += buffer.getRMSLevel(2, 0, 256);
+                    outEnergy += buffer.getRMSLevel(0, 0, 256);
+                }
+            }
+            return std::pair<double, double>{sendEnergy / 20.0, outEnergy / 20.0};
+        };
+        auto [send, silentOut] = run(0.0f);
+        expect(send > 1.0e-3, "The guitar reaches the send on output 3: " + juce::String(send, 5));
+        expect(silentOut < 1.0e-4, "In series, a silent return silences the output: " + juce::String(silentOut, 6));
+        auto [send2, out] = run(0.2f);
+        expect(out > 1.0e-3, "The return comes back into the chain: " + juce::String(out, 5));
+
+        // Two-in, two-out interface: the send on output 2.
+        expect(processor->setBusesLayout(processor->layoutForRouting(2)));
+        processor->setOutputRouting(2);
+        processor->prepareToPlay(48000.0, 256);
+        juce::AudioBuffer<float> buffer(2, 256);
+        double right = 0.0;
+        for (int block = 0; block < 30; ++block) {
+            for (int sample = 0; sample < 256; ++sample) {
+                buffer.setSample(0, sample, 0.2f * std::sin(0.05f * (float)(block * 256 + sample)));
+                buffer.setSample(1, sample, 0.0f);
+            }
+            processor->processBlock(buffer, midi);
+            if (block >= 15) {
+                right += buffer.getRMSLevel(1, 0, 256);
+            }
+        }
+        expect(right / 15.0 > 1.0e-3, "Output 2 carries the send.");
+        expect(processor->layoutForRouting(0).inputBuses[1].isDisabled() && processor->layoutForRouting(0).outputBuses[1].isDisabled(),
+               "Stereo closes the loop jacks.");
     }
 };
 

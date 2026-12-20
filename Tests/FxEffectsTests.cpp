@@ -129,6 +129,7 @@ class FxEffectsUnitTests : public juce::UnitTest {
         runCase("the hard flanger stays bounded at full resonance", [this] { testFlanger(); });
         runCase("reverbs last as long as their Decay setting", [this] { testDecay(); });
         runCase("compressor and gate meters follow the signal", [this] { testMeters(); });
+        runCase("the FX loop sends, returns and blends", [this] { testFxLoop(); });
     }
 
    private:
@@ -365,6 +366,42 @@ class FxEffectsUnitTests : public juce::UnitTest {
         }
         expect(rack.readMeter(gate->stage, level, reduction) || level <= -79.0f);
         expect(reduction > 30.0f, "A signal under the threshold should be gated. reduction " + juce::String(reduction, 1) + " dB");
+    }
+
+    void testFxLoop() {
+        EffectsHost host;
+        const auto* loop = Fx::moduleFor(SignalChain::Stage::FxLoop);
+        defaults(host, *loop);
+        Fx::FxRack rack(host.apvts);
+        rack.prepare(kRate, 512);
+        constexpr int n = 512;
+        std::vector<float> sendL(n), sendR(n), back(n, 0.25f);
+        auto run = [&](float input, bool withReturn) {
+            std::vector<float> left(n, input), right(n, input);
+            // Let the block's fade-in settle first.
+            for (int pass = 0; pass < 20; ++pass) {
+                std::fill(left.begin(), left.end(), input);
+                std::fill(right.begin(), right.end(), input);
+                std::fill(sendL.begin(), sendL.end(), 0.0f);
+                rack.setFxLoopIo(sendL.data(), sendR.data(), withReturn ? back.data() : nullptr, nullptr, n);
+                rack.process(loop->stage, 0, left.data(), right.data(), n, true);
+            }
+            return std::pair<float, float>{left.back(), right.back()};
+        };
+        auto [outL, outR] = run(0.5f, true);
+        expect(std::abs(sendL.back() - 0.5f) < 1.0e-4f && std::abs(sendR.back() - 0.5f) < 1.0e-4f, "The send carries the signal at 0 dB.");
+        expect(std::abs(outL - 0.25f) < 1.0e-4f && std::abs(outR - 0.25f) < 1.0e-4f, "In series the output is the return.");
+        host.apvts.getParameter("fxlMix")->setValueNotifyingHost(0.5f);
+        host.apvts.getParameter("fxlSend")->setValueNotifyingHost(host.apvts.getParameter("fxlSend")->convertTo0to1(-6.0f));
+        auto [halfL, halfR] = run(0.5f, true);
+        expect(std::abs(halfL - 0.375f) < 1.0e-3f, "Half mix blends dry and return: " + juce::String(halfL, 4));
+        expect(std::abs(sendL.back() - 0.5f * juce::Decibels::decibelsToGain(-6.0f)) < 1.0e-3f, "The send level trims the send.");
+        auto [dryL, dryR] = run(0.5f, false);
+        expect(std::abs(dryL - 0.5f) < 1.0e-4f, "Without a return the dry signal passes.");
+        float level = 0.0f;
+        float returned = 0.0f;
+        rack.readMeter(loop->stage, level, returned);
+        expect(level > -20.0f && returned <= -79.0f, "Meters show the send and no return: " + juce::String(level, 1) + " / " + juce::String(returned, 1));
     }
 };
 

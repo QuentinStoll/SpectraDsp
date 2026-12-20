@@ -3,6 +3,7 @@
 #include "Fx/FxCatalog.h"
 #include "Localisation.h"
 #include "PluginProcessor.h"
+#include "StandaloneAudio.h"
 #include "Stylesheet.h"
 
 namespace {
@@ -154,7 +155,13 @@ StageView::StageView(ProfilerAudioProcessor& processor)
 
     _routing.addItem(tr("Stereo"), 1);
     _routing.addItem(tr("Mono + DI (left: sound, right: dry guitar)"), 2);
-    _routing.onChange = [this] { _processor.setOutputRouting(_routing.getSelectedId() - 1); };
+    _routing.addItem(tr("FX loop: send on output 2, return on input 2 (sound in mono on output 1)"), 3);
+    _routing.addItem(tr("FX loop: send on outputs 3-4, return on input 2"), 4);
+    _routing.onChange = [this] {
+        const int routing = _routing.getSelectedId() - 1;
+        _processor.setOutputRouting(routing);
+        StandaloneAudio::applyBuses(_processor, _processor.layoutForRouting(routing));
+    };
     addAndMakeVisible(_routing);
 
     _previousButton.setButtonText(tr("Previous"));

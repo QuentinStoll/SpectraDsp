@@ -105,7 +105,8 @@ const Catalog& blockCatalog() {
             {{"Tuner", Icon::Tuner, ProfilerStyle::Colors::rigTuner, SignalChain::Stage::Tuner},
              {"Looper", Icon::Looper, ProfilerStyle::Colors::rigLooper, SignalChain::Stage::Looper},
              {"Metronome", Icon::Metronome, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::Metronome},
-             {"Utility", Icon::Utility, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::Utility}});
+             {"Utility", Icon::Utility, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::Utility},
+             {"FX Loop", Icon::InputJack, ProfilerStyle::Colors::rigUtility, SignalChain::Stage::FxLoop}});
         return built;
     }();
     return catalog;

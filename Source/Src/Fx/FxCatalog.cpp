@@ -318,6 +318,12 @@ constexpr ParamSpec kLoop[] = {
     flag("loopHalf", "Half speed", false),
     flag("loopRev", "Reverse", false)};
 
+constexpr ParamSpec kFxLoop[] = {
+    on("fxlOn"),
+    flt("fxlSend", "Send", -24.0f, 12.0f, 0.1f, 0.0f, "dB"),
+    flt("fxlReturn", "Return", -24.0f, 12.0f, 0.1f, 0.0f, "dB"),
+    flt("fxlMix", "Mix", 0.0f, 100.0f, 0.1f, 100.0f, "%")};
+
 constexpr ModuleSpec kModules[] = {
     {SignalChain::Stage::PitchHarmonizer, "Harmonizer", "HARM",
      "TD-PSOLA dual-window pitch shifter with spectral-tilt formant lock", kHarm,
@@ -388,6 +394,8 @@ constexpr ModuleSpec kModules[] = {
      "Click on the tempo, accented on the first beat", kMet, (int)(sizeof(kMet) / sizeof(kMet[0]))},
     {SignalChain::Stage::Looper, "Looper", "LOOP",
      "One-minute stereo looper with overdub, undo, half speed and reverse", kLoop, (int)(sizeof(kLoop) / sizeof(kLoop[0]))},
+    {SignalChain::Stage::FxLoop, "FX Loop", "SEND",
+     "Send to your own pedals and back: the hardware sits at this point of the chain", kFxLoop, (int)(sizeof(kFxLoop) / sizeof(kFxLoop[0]))},
     {SignalChain::Stage::Tuner, "Tuner", "TUNE",
      "YIN mono tuner from 25 Hz and strummed polyphonic tuner", kTun, (int)(sizeof(kTun) / sizeof(kTun[0]))}};
 }  // namespace
