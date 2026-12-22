@@ -162,6 +162,6 @@ Missing information may result in a PR being closed. The final decision to merge
 
 ## Publish a release
 
-Every branch push (except `gh-pages`) and pull request runs formatting checks, tests, coverage, plugin builds, and Linux clang-tidy analysis. View the logs and downloadable reports in the [Actions history](https://github.com/QuentinStoll/SpectraDsp/actions).
+Branch pushes (except `gh-pages`) and pull requests trigger CI. If a working branch already has an open pull request, the push checks for that pull request and the pull request workflow runs formatting, tests, coverage, plugin builds, and Linux clang-tidy analysis. Pushes to `Main` always run the full pipeline. View the logs and downloadable reports in the [Actions history](https://github.com/QuentinStoll/SpectraDsp/actions).
 
 To publish, run **CI/CD Pipeline** manually from the Actions tab, with the branch set to `Main`. The workflow then creates a GitHub Release with one installer per OS (`Spectra-windows-x64.exe`, `Spectra-windows-arm64.exe`, `Spectra-macos-arm64.pkg`, `Spectra-linux-x64.run`) plus the portable zip/tar archives. spectradsp.com fetches those installer names from the latest release. Running the same workflow on a feature branch repeats the checks and does not publish. The macOS package is not notarized.

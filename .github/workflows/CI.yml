@@ -19,8 +19,34 @@ env:
   BUILD_DIR: build
 
 jobs:
+  check-trigger:
+    name: Check CI trigger
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.pull-request.outputs.skip }}
+    steps:
+      - name: Check for an open pull request
+        id: pull-request
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/Main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq 'length'); then
+            if [[ "$count" -gt 0 ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "CI is handled by the open pull request."
+            fi
+          else
+            echo "::warning::Could not check for open pull requests; running CI."
+          fi
+
   format:
     name: Format
+    needs: check-trigger
+    if: needs.check-trigger.outputs.skip != 'true'
     runs-on: ubuntu-24.04
 
     steps:
