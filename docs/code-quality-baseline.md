@@ -1,6 +1,6 @@
 # Initial code quality baseline (QA-05)
 
-The current measurement at `dd98876` (18 December 2026, after the Main merge) records **49,368 warnings, 0 errors and 87 analyzed translation units**. The first measurement at `5a0aaad` is retained to make the evolution of the metrics traceable.
+The latest measurement at `0d75c22` (18 December 2026, after critical fixes) records **49,360 warnings, 0 errors and 87 analyzed translation units**. The initial measurement at `5a0aaad` and the post-merge measurement at `dd98876` provide the historical and remediation baselines.
 
 ## Initial measurement on 18 December 2026 (before Main merge)
 
@@ -113,7 +113,61 @@ The merge added seven translation units and changed existing source and test fil
 | Medium | Virtual calls during construction | 8 | 8 | The same eight calls remain, including `PluginEditor.cpp:186` and `CustomTabs.cpp:46`. |
 | Low | Style and maintainability debt | 36,091 | 42,857 | Naming (20,250), trailing return types (10,008), literal suffix capitalization (8,223) and magic numbers (4,376) remain the largest groups. Unnecessary value-parameter warnings increased from 6 to 9. |
 
-The updated findings remain candidates for confirmation and remediation under QA-15. Use the after-merge measurement as the current starting point for subsequent work, with the original measurement available for historical comparison.
+The post-merge measurement provides the starting point for the critical fixes below and subsequent remediation under QA-15.
+
+## Measurement after critical fixes on 18 December 2026
+
+Workflow #318 analyzed commit `0d75c2219f354b1066848495f8a689ced7bad729` on `chore/testing-and-code-quality`, which includes the critical fixes in `631982b`. The same 87 translation units, clang-tidy 18.1.3, configuration and CI analysis command were used.
+
+| Measurement metadata | Value |
+| --- | --- |
+| Analysis time (UTC) | 2026-12-18, 16:54:46–17:25:18 |
+| Environment | GitHub Actions, Ubuntu 24.04 x64, C++20 |
+| Analysis tool | clang-tidy 18.1.3 (Ubuntu package `1:18.1.3-1ubuntu1`) |
+| Scope | 87 unique C++ translation units (71 in `Source/`, 16 in `Tests/`), covering all tracked `.cpp` files |
+| CI analysis step | Passed |
+| Full diagnostics | [clang-tidy-report artifact](https://github.com/QuentinStoll/SpectraDsp/actions/runs/50342643630/artifacts/17249942097) |
+| CI job | [Build (linux-x64)](https://github.com/QuentinStoll/SpectraDsp/actions/runs/50342643630/job/155299235590) |
+
+The extracted `clang-tidy.log` has SHA-256 `76b1f02766231b13afcccdc7b869fd78bfd9dfa802c9014b545c304e794366a2`. The CI artifact expires on 1 January 2027. A local copy was saved under `build/qa05-analysis/post-fix/ci-report/clang-tidy.log`.
+
+### Comparison with the post-merge measurement
+
+| Metric | Before fixes (`dd98876`) | After fixes (`0d75c22`) | Change |
+| --- | ---: | ---: | ---: |
+| Translation units | 87 | 87 | 0 |
+| Warnings (CI counting method) | 49,368 | 49,360 | -8 |
+| Errors, including fatal errors | 0 | 0 | 0 |
+| Distinct warning lines | 12,230 | 12,222 | -8 |
+| Warnings located in `Source/` or `Tests/` | 49,364 | 49,357 | -7 |
+| Distinct warning lines in `Source/` or `Tests/` | 12,227 | 12,220 | -7 |
+| Warnings located in JUCE headers | 4 | 3 | -1 |
+
+| Rule family | Before fixes | After fixes | Change |
+| --- | ---: | ---: | ---: |
+| `readability-*` | 35,387 | 35,388 | +1 |
+| `modernize-*` | 12,590 | 12,591 | +1 |
+| `google-*` | 532 | 532 | 0 |
+| `performance-*` | 494 | 494 | 0 |
+| `bugprone-*` | 351 | 343 | -8 |
+| `clang-analyzer-*` | 14 | 12 | -2 |
+| **Total** | **49,368** | **49,360** | **-8** |
+
+### Remediation results and remaining findings
+
+| Targeted check | Before fixes | After fixes | Outcome |
+| --- | ---: | ---: | --- |
+| `clang-analyzer-core.CallAndMessage` | 1 | 0 | Added the null guard in `PresetCatalogTests.cpp` after the non-fatal assertion. |
+| `clang-analyzer-core.UndefinedBinaryOperatorResult` | 1 | 0 | Applied the smoothed gain directly to the single channel in `PluginProcessor.cpp`, preserving the existing mono gain behaviour. |
+| `clang-analyzer-core.NullDereference` | 3 | 3 | Remaining diagnostic occurrences point to JUCE's `juce_AudioSampleBuffer.h`. The reported paths were reviewed and attributed to analyzer false positives in successfully constructed test buffers. |
+| `bugprone-empty-catch` | 1 | 0 | The parallel audio worker now reports failure and the caller clears the failed branch output. |
+| `bugprone-misplaced-widening-cast` | 81 | 72 | Removed seven capture-buffer indexing warnings and two occurrences of the same rate-adapter capacity warning. |
+| `bugprone-implicit-widening-of-multiplication-result` | 10 | 12 | Two occurrences of a new warning point to the fixed, bounded `kRadius * 4` term in `SpectraRateAdapter.h:168`. The variable-sized multiplication now takes place in `std::size_t`. |
+| `bugprone-narrowing-conversions` | 20 | 20 | Remaining findings require individual review. |
+
+Twelve occurrences from the targeted checks disappeared. Four new occurrences were reported, comprising the two bounded multiplication diagnostics above and one each for trailing return type and magic numbers. The net reduction is eight warnings. The critical fixes also validate resampling rates and representable buffer capacities, clamp frame counts before integer conversion and disable neural instances when reconfiguration fails.
+
+The 87 local CTest cases passed in Windows x64 Release before publication, including the new assertions for excessive block sizes and invalid sample rates. The complete CI workflow also passed formatting, tests on all three platforms, coverage and all four build jobs. The analysis retains the remaining checked diagnostics for subsequent remediation.
 
 ## Reproduce and compare
 
@@ -128,6 +182,6 @@ $errors = @(Select-String -Path clang-tidy.log -Pattern ': (fatal )?error: ')
 "Errors: $($errors.Count)"
 ```
 
-The local Windows attempt with clang-tidy 18.1.8 and the installed MSVC 2026 headers encountered compilation diagnostics during a single-file trial. Both successful Linux CI runs supply the comparable measurements above.
+The local Windows attempt with clang-tidy 18.1.8 and the installed MSVC 2026 headers encountered compilation diagnostics during a single-file trial. The three successful Linux CI runs supply the comparable measurements above.
 
 Use the same primary metrics for [QA-16, the final code quality report](https://github.com/QuentinStoll/SpectraDsp/issues/212), alongside the status of the identified issues and the number of translation units analyzed.

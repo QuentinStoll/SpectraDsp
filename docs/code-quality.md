@@ -18,7 +18,7 @@ The [clang-format configuration](../.clang-format) uses Google style with four-s
 
 The Linux CI job prints diagnostic counts and uploads the complete `clang-tidy-report` artifact for triage under [QA-05](https://github.com/QuentinStoll/SpectraDsp/issues/201). Counts include repeated diagnostics from headers shared by translation units. `WarningsAsErrors` is empty so existing warnings can be reviewed and addressed incrementally. An analyzer failure or a C++ compilation error fails the job. C++ type checking comes from the compiler during application and test builds and from Clang when parsing the same translation units for analysis.
 
-The [initial code quality baseline](code-quality-baseline.md), measured on 18 December 2026, records 42,014 warnings and 0 errors before merging Main (`5a0aaad`), and 49,368 warnings and 0 errors after the merge (`dd98876`). The report includes both revisions, scopes and prioritized findings for future comparisons.
+The [initial code quality baseline](code-quality-baseline.md), measured on 18 December 2026, records 42,014 warnings before merging Main (`5a0aaad`), 49,368 after the merge (`dd98876`), and 49,360 after critical fixes (`0d75c22`). All three analyses reported 0 errors. The report includes each revision, scope and prioritized findings for future comparisons.
 
 ## Run locally
 
