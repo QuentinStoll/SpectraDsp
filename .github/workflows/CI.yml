@@ -3,9 +3,10 @@ name: CI/CD Pipeline
 on:
   workflow_dispatch:
   push:
-    branches: [main, Main]
+    branches:
+      - '**'
+      - '!gh-pages'
   pull_request:
-    branches: [main, Main]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -83,7 +84,7 @@ jobs:
           SPECTRA_DSP_TOKEN: ${{ secrets.SPECTRA_DSP_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "push" || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+          if [[ ( "$GITHUB_REF" == "refs/heads/main" || "$GITHUB_REF" == "refs/heads/Main" ) && ( "$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ) ]]; then
             python scripts/fetch_spectra_dsp.py --dest "$RUNNER_TEMP/spectra" --require >> "$GITHUB_OUTPUT"
           else
             python scripts/fetch_spectra_dsp.py --dest "$RUNNER_TEMP/spectra" >> "$GITHUB_OUTPUT"
@@ -357,7 +358,7 @@ jobs:
           SPECTRA_DSP_TOKEN: ${{ secrets.SPECTRA_DSP_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ "${{ matrix.require_spectra }}" == "true" && ( "${{ github.event_name }}" == "push" || "${{ github.event_name }}" == "workflow_dispatch" ) ]]; then
+          if [[ "${{ matrix.require_spectra }}" == "true" && ( "$GITHUB_REF" == "refs/heads/main" || "$GITHUB_REF" == "refs/heads/Main" ) && ( "$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ) ]]; then
             python scripts/fetch_spectra_dsp.py --dest "$RUNNER_TEMP/spectra" --require >> "$GITHUB_OUTPUT"
           else
             python scripts/fetch_spectra_dsp.py --dest "$RUNNER_TEMP/spectra" >> "$GITHUB_OUTPUT"
