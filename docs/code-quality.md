@@ -22,10 +22,11 @@ The [initial code quality baseline](code-quality-baseline.md), measured on 18 De
 
 ## Run locally
 
-Check formatting from the repository root in PowerShell with `clang-format` on `PATH`.
+Check formatting from the repository root in PowerShell with clang-format 18 on `PATH`, the same major version used by CI on Ubuntu 24.04.
 
 ```powershell
 $files = git ls-files -- Source Tests | Where-Object { $_ -match '\.(c|cpp|h|hpp)$' }
+clang-format --version
 clang-format --dry-run --Werror @files
 ```
 
