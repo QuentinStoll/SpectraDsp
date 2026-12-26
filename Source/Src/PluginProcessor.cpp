@@ -182,15 +182,17 @@ struct BranchWorker : public juce::Thread {
 
     void startJob(Job job, void* context) {
         _done.reset();
+        _jobFailed = false;
         _context = context;
         _job = job;
         _ready.signal();
     }
 
-    void waitJob() {
+    bool waitJob() {
         _done.wait();
         _job = nullptr;
         _context = nullptr;
+        return !_jobFailed;
     }
 
     void run() override {
@@ -204,6 +206,7 @@ struct BranchWorker : public juce::Thread {
                     _job(_context);
                 }
             } catch (...) {
+                _jobFailed = true;
             }
             _done.signal();
         }
@@ -212,6 +215,7 @@ struct BranchWorker : public juce::Thread {
     juce::WaitableEvent _ready;
     juce::WaitableEvent _done;
     std::atomic<bool> _quit{false};
+    bool _jobFailed = false;
     Job _job = nullptr;
     void* _context = nullptr;
 };
@@ -1549,7 +1553,10 @@ void ProfilerAudioProcessor::processAmpStage(float* channel,
     juce::dsp::AudioBlock<float> block(channels, 1, static_cast<size_t>(numSamples));
     juce::dsp::ProcessContextReplacing<float> context(block);
     if (sharedGain && readsLiveSlot(SignalChain::Stage::Amp, slot)) {
-        _chain.get<Gain>().process(context);
+        auto& gain = _chain.get<Gain>();
+        for (int sample = 0; sample < numSamples; ++sample) {
+            channel[sample] = gain.processSample(channel[sample]);
+        }
     } else {
         juce::FloatVectorOperations::multiply(channel, juce::Decibels::decibelsToGain(gainDb), numSamples);
     }
@@ -2270,8 +2277,16 @@ void ProfilerAudioProcessor::processParallel(const SignalChain::Layout& layout,
     if (useWorker) {
         ZoneScopedN("branch-join");
         _branchWorker->startJob(&ProfilerAudioProcessor::runBranchJob, &pathB);
-        processBranch(pathA);
-        _branchWorker->waitJob();
+        try {
+            processBranch(pathA);
+        } catch (...) {
+            _branchWorker->waitJob();
+            throw;
+        }
+        if (!_branchWorker->waitJob()) {
+            juce::FloatVectorOperations::clear(leftB.data(), numSamples);
+            juce::FloatVectorOperations::clear(rightB.data(), numSamples);
+        }
     } else {
         if (runA) {
             processBranch(pathA);

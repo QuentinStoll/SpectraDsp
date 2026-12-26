@@ -1,13 +1,13 @@
 Checks: >
   -*,
+  clang-analyzer-*,
   google-*,
   modernize-*,
   readability-*,
   performance-*,
   bugprone-*
 WarningsAsErrors: ''
-HeaderFilterRegex: '.*'
-AnalyzeTemporaryDtors: true
+HeaderFilterRegex: '[/\\](Source[/\\]Include|Tests)[/\\]'
 FormatStyle: file
 CheckOptions:
   - key: readability-identifier-naming.ClassCase

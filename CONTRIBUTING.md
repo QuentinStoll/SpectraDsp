@@ -91,9 +91,11 @@ The [branch-name workflow](.github/workflows/check-branch.yml) accepts `Main` an
 
 ## Make and validate changes
 
-Follow the existing C++ style and the [.clang-format](.clang-format) configuration. CI checks C/C++ files under `Source` and `Tests` with `clang-format --dry-run --Werror`.
+Follow the [C++ quality checks](docs/code-quality.md) for formatting, linting, static analysis, and type checking.
 
 Add or update tests for meaningful behavior changes. Update documentation whenever installation or observable behavior changes, and add examples where they help explain a feature.
+
+Use the [testing strategy](docs/testing-strategy.md) to choose tests for critical workflows, review coverage, and follow the test suite conventions.
 
 ### Automated tests
 
@@ -154,12 +156,19 @@ AI-assisted contributions are welcome only when a qualified human reviewer verif
 
 Allow one to two weeks for an initial response to an issue or a pull request marked ready for review, depending on maintainer availability.
 
-At least one founder-team member must approve the change before it can be merged. Maintainers may request revisions or decline changes that do not fit the project's direction or quality expectations.
+Every pull request targeting `Main` requires approval from at least one founder-team member other than its author before it can be merged. The [Protect main ruleset](https://github.com/QuentinStoll/SpectraDsp/rules/10912410) enforces peer approval in GitHub.
+
+1. Request a review from a team member familiar with the affected area. Rotate reviewers across the team based on expertise and availability.
+2. Review the diff for correctness, regressions, maintainability, and relevant tests. Leave specific feedback in GitHub and request changes when necessary.
+3. Address feedback in the pull request, reply to review comments, and request another review when changes are ready. Keep discussions in the pull request and resolve outstanding review conversations before merging.
+4. Obtain approval of the latest reviewable push from another team member before merging.
+
+See the [code review evidence](docs/code-review-evidence.md) for examples of completed reviews and changes resulting from feedback. Maintainers may request revisions or decline changes that do not fit the project's direction or quality expectations.
 
 Missing information may result in a PR being closed. The final decision to merge rests with the maintainers.
 
 ## Publish a release
 
-The pull request runs formatting checks, tests, coverage, and the plugin builds.
+Branch pushes (except `gh-pages`) and pull requests trigger CI. If a working branch already has an open pull request, the push checks for that pull request and the pull request workflow runs formatting, tests, coverage, plugin builds, and Linux clang-tidy analysis. Pushes to `Main` always run the full pipeline. View the logs and downloadable reports in the [Actions history](https://github.com/QuentinStoll/SpectraDsp/actions).
 
 To publish, run **CI/CD Pipeline** manually from the Actions tab, with the branch set to `Main`. The workflow then creates a GitHub Release with one installer per OS (`Spectra-windows-x64.exe`, `Spectra-windows-arm64.exe`, `Spectra-macos-arm64.pkg`, `Spectra-linux-x64.run`) plus the portable zip/tar archives. spectradsp.com fetches those installer names from the latest release. Running the same workflow on a feature branch repeats the checks and does not publish. The macOS package is not notarized.
