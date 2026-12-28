@@ -12,7 +12,7 @@ Enter dates as YYYY-MM-DD. For Reddit, use the current pinned thread and save th
 | [r/opensource](https://www.reddit.com/r/opensource/) · Monthly Contributors Wanted | Open-source contributors across disciplines | [Open invitation](#ropensource) | 2026-12-28 | [Comment](https://www.reddit.com/r/opensource/comments/1xs6ok0/comment/19uta4nlefyg0/) | 2026-12-28 | Score 1 | — | Replacement comment approved by moderators (author confirmation). 7 views. |
 | [r/AudioProgramming](https://www.reddit.com/r/AudioProgramming/) · Weekly Self-Promo Thread | Audio and DSP developers | [Audio development](#raudioprogramming) | — | [Comment](https://www.reddit.com/r/AudioProgramming/comments/1yknoj9/comment/19ut7zt9vvjcz/) | 2026-12-28 | Score 1 | — | Submitted 2026-12-28. 4 views. Shown as removed when signed out. Moderator review needed. |
 | [r/cpp](https://www.reddit.com/r/cpp/) · Monthly C++ Show and Tell | C++ developers and build engineers | [C++ development](#rcpp) | 2026-12-28 | [Comment](https://www.reddit.com/r/cpp/comments/1ya8fj4/comment/19ut81qjqhs5f/) | 2026-12-28 | Score 1 | — | Approved after manual review (author confirmation). 6 views. |
-| [GitHub Community](https://github.com/orgs/community/discussions/categories/programming-help) · Programming Help | Open-source developers and prospective contributors | [Contributor onboarding feedback](#github-community) | 2026-12-28 | [Discussion #216665](https://github.com/orgs/community/discussions/216665) | 2026-12-28 | 1 upvote | 3 | [Three responses on onboarding](#github-community-feedback). One automated acknowledgment excluded from the reply count. |
+| [GitHub Community](https://github.com/orgs/community/discussions/categories/programming-help) · Programming Help | Open-source developers and prospective contributors | [Contributor onboarding feedback](#github-community) | 2026-12-28 | [Discussion #216665](https://github.com/orgs/community/discussions/216665) | 2026-12-28 | 1 upvote | 4 | [Four responses on onboarding](#github-community-feedback). One automated acknowledgment excluded from the reply count. |
 
 Use the platform’s visible reaction count or score and note which measure you recorded. Count replies from other people. Summarize feedback and link any resulting issues or pull requests under Outcomes and next steps.
 
@@ -36,6 +36,10 @@ The author replied to both comments on 2026-12-28.
 
 - [Reply to tanmoy-bot](https://github.com/orgs/community/discussions/216665#discussioncomment-20842741) — Asked whether a standalone app example using a cabinet impulse response or a single audio test would be more useful to a newcomer.
 - [Reply to rafa-houssam](https://github.com/orgs/community/discussions/216665#discussioncomment-20842745) — Linked the prerequisites, architecture overview and audio tests. Explained how to reproduce and verify two build failures for #214, asked which OS they use and invited them to discuss the scope on the issue.
+
+On 2026-12-28, [keremuysal followed up](https://github.com/orgs/community/discussions/216665#discussioncomment-20843177) and chose [#215](https://github.com/QuentinStoll/SpectraDsp/issues/215) as a potential first issue. They valued its clear acceptance criteria and the ability to run tests without audio hardware or a DAW. They suggested adding the exact build and CTest commands and a note on temporary file cleanup to the issue, then collecting those instructions in a quickstart section in the contribution guide.
+
+On 2026-12-28, the author [replied to keremuysal](https://github.com/orgs/community/discussions/216665#discussioncomment-20845977) with the Windows build and CTest commands for the existing missing-file test, a reference to temporary directory cleanup in [StageControlTests.cpp](../Tests/StageControlTests.cpp), and an invitation to discuss taking on #215 in the issue tracker.
 
 ## Follow-up
 
