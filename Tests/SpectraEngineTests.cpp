@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "SpectraEngine.h"
+#include "TestRunner.h"
 
 namespace {
 juce::MemoryBlock makeSilentWav() {
@@ -32,7 +33,21 @@ class SpectraEngineTests : public juce::UnitTest {
         : juce::UnitTest("SpectraEngine", "Profiler") {}
 
     void runTest() override {
-        beginTest("spectra engine decrypts only after unlock");
+        runCase("spectra engine decrypts only after unlock", [this] { testSession(); });
+        runCase("protected assets load from memory", [this] { testAssets(); });
+    }
+
+   private:
+    template <typename Function>
+    void runCase(const juce::String& name, Function&& function) {
+        if (profiler_tests::requestedTestCase.isNotEmpty() && profiler_tests::requestedTestCase != name) {
+            return;
+        }
+        beginTest(name);
+        function();
+    }
+
+    void testSession() {
         SpectraEngine engine;
         const auto loaded = engine.open();
         const char cipher[] = {'a', 'm', 'p'};
@@ -52,8 +67,9 @@ class SpectraEngineTests : public juce::UnitTest {
             engine.lock();
             expect(!engine.decryptIr(cipher, sizeof(cipher), plain), "Lock closes decryption.");
         }
+    }
 
-        beginTest("protected assets load from memory");
+    void testAssets() {
         ProfilerAudioProcessor processor;
         const char junk[] = {'n', 'o', 'p', 'e'};
         expect(!processor.loadAmpFromMemory(nullptr, 0), "Empty model is rejected.");

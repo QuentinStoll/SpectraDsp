@@ -69,6 +69,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testSilentReturn();
         });
 
+        runCase("amp capture handles length and clipping limits", [this] {
+            testCaptureLimits();
+        });
+
         runCase("amp capture finds a click buried in pedal hiss", [this] {
             testNoisyPedal();
         });
@@ -92,6 +96,20 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         runCase("amp capture records a standalone loopback", [this] {
             testStandaloneLoopback();
         });
+        runCase("amp capture accepts zero latency", [this] { testZeroLatency(); });
+        runCase("amp capture rejects a missing second click", [this] { testMissingClick(); });
+        runCase("amp capture pads a shifted recording with silence", [this] { testAlignTail(); });
+        runCase("amp capture clamps negative shifts", [this] { testAlignNegative(); });
+        runCase("amp capture handles empty and exhausted recordings", [this] { testAlignEmpty(); });
+        runCase("amp capture measures relative squared error", [this] { testEsr(); });
+        runCase("amp capture handles zero reference energy", [this] { testSilentEsr(); });
+        runCase("amp capture normalizes a negative peak without changing polarity", [this] { testNormalize(); });
+        runCase("amp capture preserves clipped and nearly silent takes", [this] { testPreserveExtremes(); });
+        runCase("amp capture rejects unreadable wav files", [this] { testUnreadable(); });
+        runCase("amp capture rejects an incorrect wav sample rate", [this] { testWrongRate(); });
+        runCase("amp capture rejects a wav one frame too short", [this] { testShortWav(); });
+        runCase("amp capture loads a minimum length wav", [this] { testMinimumWav(); });
+        runCase("amp capture reports an unwritable destination", [this] { testWriteFailure(); });
     }
 
    private:
@@ -105,6 +123,148 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         testCase();
     }
 
+    void testZeroLatency() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        const auto result = AmpCapture::analyse(sent, makeReturn(sent, 0));
+        expect(result.detected);
+        expectEquals(result.latency, 0);
+        expectEquals(result.shift, 0);
+    }
+
+    void testMissingClick() {
+        const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 300);
+        const auto second = AmpCapture::kBlips.back();
+        std::fill(recorded.begin() + second - AmpCapture::kLookahead,
+                  recorded.begin() + second + AmpCapture::kLookback, 0.0f);
+        const auto result = AmpCapture::analyse(sent, recorded);
+        expect(!result.detected);
+        expectEquals(result.blipLatency[0], 300);
+        expectEquals(result.blipLatency[1], -1);
+        expect(!result.replicateChecked);
+    }
+
+    void testAlignTail() {
+        const auto aligned = AmpCapture::align({1.0f, -0.5f, 0.25f}, 1, 4);
+        expect(aligned == std::vector<float>{-0.5f, 0.25f, 0.0f, 0.0f});
+    }
+
+    void testAlignNegative() {
+        expect(AmpCapture::align({0.5f, 0.25f, 1.0f}, -2, 2) == std::vector<float>{0.5f, 0.25f});
+        expect(AmpCapture::align({1.0f}, 0, -1).empty());
+    }
+
+    void testAlignEmpty() {
+        expect(AmpCapture::align({}, 0, 3) == std::vector<float>(3, 0.0f));
+        expect(AmpCapture::align({1.0f}, 1, 2) == std::vector<float>(2, 0.0f));
+        expect(AmpCapture::align({1.0f}, 25, 0).empty());
+    }
+
+    void testEsr() {
+        const float reference[] = {1.0f, -1.0f, 0.5f};
+        const float attenuated[] = {0.5f, -0.5f, 0.25f};
+        expectWithinAbsoluteError(AmpCapture::esr(reference, reference, 3), 0.0, 1.0e-12);
+        expectWithinAbsoluteError(AmpCapture::esr(reference, attenuated, 3), 0.25, 1.0e-12);
+        expectWithinAbsoluteError(AmpCapture::esr(attenuated, reference, 3), 1.0, 1.0e-12);
+    }
+
+    void testSilentEsr() {
+        const float silent[] = {0.0f, 0.0f};
+        const float signal[] = {1.0f, -1.0f};
+        expectEquals(AmpCapture::esr(silent, signal, 2), 1.0);
+        expectEquals(AmpCapture::esr(silent, silent, 2), 1.0);
+        expectEquals(AmpCapture::esr(signal, silent, 0), 1.0);
+    }
+
+    void testNormalize() {
+        std::vector<float> take{-0.25f, 0.125f, 0.0f};
+        AmpCapture::finishTake(take, {});
+        const auto peak = juce::Decibels::decibelsToGain(AmpCapture::kTrainingPeakDb);
+        expectWithinAbsoluteError(take[0], -peak, 1.0e-6f);
+        expectWithinAbsoluteError(take[1], peak * 0.5f, 1.0e-6f);
+        expectEquals(take[2], 0.0f);
+    }
+
+    void testPreserveExtremes() {
+        for (const float peak : {0.0f, 1.0e-9f, -0.999f, 1.0f}) {
+            std::vector<float> take{peak, peak * 0.5f};
+            const auto original = take;
+            AmpCapture::finishTake(take, {});
+            expect(take == original, "The take should retain its original level.");
+        }
+    }
+
+    void testUnreadable() {
+        const juce::TemporaryFile file(juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("reamp.wav"));
+        std::vector<float> samples{1.0f};
+        juce::String error;
+        expect(!AmpCapture::loadReamp(file.getFile(), samples, &error));
+        expect(samples.empty());
+        expect(error.isNotEmpty());
+        expect(file.getFile().replaceWithText("invalid wav"));
+        samples.push_back(1.0f);
+        error.clear();
+        expect(!AmpCapture::loadReamp(file.getFile(), samples, &error));
+        expect(samples.empty());
+        expect(error.isNotEmpty());
+    }
+
+    void testWrongRate() {
+        const juce::TemporaryFile file(juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("reamp.wav"));
+        std::unique_ptr<juce::OutputStream> stream = file.getFile().createOutputStream();
+        juce::WavAudioFormat format;
+        auto writer = format.createWriterFor(stream, juce::AudioFormatWriterOptions{}.withSampleRate(44100.0));
+        if (writer == nullptr) {
+            expect(false, "Could not create the 44.1 kHz fixture.");
+            return;
+        }
+        juce::AudioBuffer<float> signal(1, AmpCapture::kRoundTripFrames);
+        signal.clear();
+        expect(writer->writeFromAudioSampleBuffer(signal, 0, signal.getNumSamples()));
+        writer.reset();
+        std::vector<float> samples{1.0f};
+        juce::String error;
+        expect(!AmpCapture::loadReamp(file.getFile(), samples, &error));
+        expect(samples.empty());
+        expect(error.contains("48"));
+    }
+
+    void testShortWav() {
+        const juce::TemporaryFile file(juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("reamp.wav"));
+        const std::vector<float> signal(AmpCapture::kRoundTripFrames - 1, 0.0f);
+        juce::String error;
+        expect(AmpCapture::writeWav(file.getFile(), signal, &error), error);
+        std::vector<float> samples{1.0f};
+        expect(!AmpCapture::loadReamp(file.getFile(), samples, &error));
+        expect(samples.empty());
+        expect(error.isNotEmpty());
+    }
+
+    void testMinimumWav() {
+        const juce::TemporaryFile file(juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("reamp.wav"));
+        std::vector<float> signal(AmpCapture::kRoundTripFrames, 0.0f);
+        signal.front() = -0.5f;
+        signal.back() = 0.25f;
+        juce::String error;
+        expect(AmpCapture::writeWav(file.getFile(), signal, &error), error);
+        std::vector<float> samples;
+        expect(AmpCapture::loadReamp(file.getFile(), samples, &error), error);
+        expectEquals(static_cast<int>(samples.size()), AmpCapture::kRoundTripFrames);
+        if (!samples.empty()) {
+            expectWithinAbsoluteError(samples.front(), signal.front(), 1.0e-6f);
+            expectWithinAbsoluteError(samples.back(), signal.back(), 1.0e-6f);
+        }
+    }
+
+    void testWriteFailure() {
+        const juce::TemporaryFile file(juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("reamp.wav"));
+        expect(file.getFile().replaceWithText("parent is a file"));
+        juce::String error;
+        expect(!AmpCapture::writeWav(file.getFile().getChildFile("output.wav"), {0.5f}, &error));
+        expect(error.isNotEmpty());
+        expectEquals(file.getFile().loadFileAsString(), juce::String("parent is a file"));
+    }
+
     void testFindsLatency() {
         const auto sent = makeReamp(AmpCapture::kRoundTripFrames);
         const auto analysis = AmpCapture::analyse(sent, makeReturn(sent, 777));
@@ -115,6 +275,27 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expectEquals(analysis.blipLatency[1], 777);
         expect(!analysis.clipped, "A half-scale return should not clip.");
         expect(!analysis.replicateChecked, "The round trip test is too short for the replicate check.");
+    }
+
+    void testCaptureLimits() {
+        auto sent = makeReamp(AmpCapture::kRoundTripFrames);
+        auto recorded = makeReturn(sent, 777);
+        sent.pop_back();
+        expect(!AmpCapture::analyse(sent, recorded).detected, "A send one frame short should be rejected.");
+        sent.push_back(0.0f);
+
+        const auto minReturn = static_cast<std::size_t>(AmpCapture::kBlips.back() + AmpCapture::kLookback);
+        recorded.resize(minReturn - 1);
+        expect(!AmpCapture::analyse(sent, recorded).detected, "A return one frame short should be rejected.");
+        recorded.push_back(0.998f);
+        const auto below = AmpCapture::analyse(sent, recorded);
+        expect(below.detected, "The minimum lengths should allow detection.");
+        expect(!below.clipped, "A peak below the clipping threshold should pass.");
+
+        recorded.back() = -0.999f;
+        const auto atLimit = AmpCapture::analyse(sent, recorded);
+        expect(atLimit.clipped, "A negative peak at the clipping threshold should be flagged.");
+        expectEquals(atLimit.latency, 777);
     }
 
     void testClickIgnoresLaterBurst() {

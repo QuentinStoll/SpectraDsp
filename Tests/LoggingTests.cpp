@@ -145,6 +145,7 @@ class LoggingUnitTests : public juce::UnitTest {
         logger2.error(Log::LogCategory::Init, "Should appear");
         juce::String contents2 = cfg.logFile.loadFileAsString();
         expect(contents2.contains("Should appear"), "Error message should appear in file");
+        expect(!contents2.contains("Should be filtered"), "Info messages should be filtered at error level");
 
         // Cleanup
         Log::LogRegistry::shutdownAll();
