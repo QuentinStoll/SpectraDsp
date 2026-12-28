@@ -92,6 +92,10 @@ class AudioProcessorUnitTests : public juce::UnitTest {
             testSpectraNeuralAmp();
         });
 
+        runCase("invalid model replacement keeps the active amp", [this] {
+            testInvalidModelReplacement();
+        });
+
         runCase("audio processor pedal clone follows the level knob", [this] {
             testPedalCloneLevel();
         });
@@ -135,6 +139,16 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         runCase("fork graph keeps bifurcations apart", [this] {
             testForkGraph();
         });
+        runCase("amp rejects empty and oversized model payloads", [this] { testInvalidPayload(); });
+        runCase("amp distinguishes legacy models from invalid neural models", [this] { testLegacyModel(); });
+        runCase("amp rejects unknown neural architectures", [this] { testUnknownArchitecture(); });
+        runCase("amp waits for preparation before rendering", [this] { testLoadBeforePrepare(); });
+        runCase("amp switches to a new valid model", [this] { testReplaceModel(); });
+        runCase("amp recovers after a failed initial load", [this] { testRecoverModel(); });
+        runCase("amp renders independent instances and rejects invalid indices", [this] { testInstances(); });
+        runCase("amp renders a partial final block", [this] { testOversizedRender(); });
+        runCase("amp rejects invalid render buffers", [this] { testInvalidRender(); });
+        runCase("audio processor loads and unloads a local nam file", [this] { testModelFile(); });
     }
 
    private:
@@ -1404,11 +1418,6 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         constexpr double sampleRate = 48000.0;
         constexpr int blockSize = 256;
-        const char* halfModel =
-            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
-        const char* unityModel =
-            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})";
-
         SignalChain::Layout empty;
         clearMovableSlots(empty);
 
@@ -1650,14 +1659,152 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         expect(std::abs(getParameterValue(eq, "bass") - (-8.0f)) < 0.05f, "The second EQ should keep its own bass.");
     }
 
+    static constexpr char unityModel[] =
+        R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0],"sample_rate":48000})";
+    static constexpr char halfModel[] =
+        R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
+    static constexpr char brokenModel[] =
+        R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[],"sample_rate":48000})";
+
+    void testInvalidPayload() {
+        SpectraAmp amp;
+        expect(amp.load(nullptr, 1) == SpectraAmp::LoadStatus::Invalid);
+        expect(amp.load(halfModel, 0) == SpectraAmp::LoadStatus::Invalid);
+        const std::string tooLarge(32u * 1024u * 1024u + 1u, ' ');
+        expect(amp.load(tooLarge.data(), tooLarge.size()) == SpectraAmp::LoadStatus::Invalid);
+        expect(!amp.isLoaded());
+    }
+
+    void testLegacyModel() {
+        SpectraAmp amp;
+        constexpr char legacy[] = R"({"in_shape":[null,null,1],"layers":[]})";
+        expect(amp.load(legacy, sizeof(legacy) - 1) == SpectraAmp::LoadStatus::NotNeural);
+        expect(!amp.isLoaded());
+        expect(amp.load(brokenModel, sizeof(brokenModel) - 1) == SpectraAmp::LoadStatus::Invalid);
+        expect(!amp.isLoaded());
+    }
+
+    void testUnknownArchitecture() {
+        SpectraAmp amp;
+        constexpr char unknown[] = R"({"version":"0.5.4","architecture":"Unknown","config":{},"weights":[1.0]})";
+        expect(amp.load(unknown, sizeof(unknown) - 1) == SpectraAmp::LoadStatus::Invalid);
+        expect(!amp.isLoaded());
+    }
+
+    void testLoadBeforePrepare() {
+        SpectraAmp amp;
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        const float input = 0.6f;
+        float output = -1.0f;
+        expect(!amp.render(0, &input, &output, 1));
+        expectEquals(output, -1.0f);
+        amp.prepare(48000.0, 64);
+        expect(amp.render(0, &input, &output, 1));
+        expectClose(output, 0.3f, "Prepared model");
+    }
+
+    void testReplaceModel() {
+        SpectraAmp amp;
+        amp.prepare(48000.0, 64);
+        const float input = 0.4f;
+        float output = 0.0f;
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        expect(amp.render(0, &input, &output, 1));
+        expectClose(output, 0.2f, "First model");
+        expect(amp.load(unityModel, sizeof(unityModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        expect(amp.render(0, &input, &output, 1));
+        expectClose(output, input, "Replacement model");
+    }
+
+    void testRecoverModel() {
+        SpectraAmp amp;
+        amp.prepare(48000.0, 64);
+        expect(amp.load(brokenModel, sizeof(brokenModel) - 1) == SpectraAmp::LoadStatus::Invalid);
+        expect(!amp.isLoaded());
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        const float input = -0.5f;
+        float output = 0.0f;
+        expect(amp.render(0, &input, &output, 1));
+        expectClose(output, -0.25f, "Recovered model");
+    }
+
+    void testInstances() {
+        SpectraAmp amp;
+        amp.prepare(48000.0, 64);
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        amp.setInstanceCount(2);
+        const float input = 0.4f;
+        float output = 0.0f;
+        expect(!amp.render(-1, &input, &output, 1));
+        expect(!amp.render(2, &input, &output, 1));
+        expect(amp.render(1, &input, &output, 1));
+        expectClose(output, 0.2f, "Second instance");
+        amp.setInstanceCount(1);
+        expect(!amp.render(1, &input, &output, 1));
+        expect(amp.render(0, &input, &output, 1));
+    }
+
+    void testOversizedRender() {
+        SpectraAmp amp;
+        amp.prepare(48000.0, 32);
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        std::vector<float> input(97, 0.5f);
+        input.back() = -0.75f;
+        std::vector<float> output(98, -1.0f);
+        expect(amp.render(0, input.data(), output.data(), static_cast<int>(input.size())));
+        for (std::size_t index = 0; index < input.size(); ++index) {
+            expectClose(output[index], input[index] * 0.5f, "Chunked model output");
+        }
+        expectEquals(output.back(), -1.0f);
+    }
+
+    void testInvalidRender() {
+        SpectraAmp amp;
+        amp.prepare(48000.0, 64);
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        const float input = 0.5f;
+        float output = -1.0f;
+        expect(!amp.render(0, nullptr, &output, 1));
+        expect(!amp.render(0, &input, nullptr, 1));
+        expect(!amp.render(0, &input, &output, 0));
+        expect(!amp.render(0, &input, &output, -1));
+        expectEquals(output, -1.0f);
+    }
+
+    void testModelFile() {
+        const juce::TemporaryFile file(juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile("amp.nam"));
+        expect(file.getFile().replaceWithText(halfModel));
+        ProfilerAudioProcessor processor;
+        expect(processor.loadAmpFile(file.getFile()));
+        expect(processor.isAmpFileLoaded());
+        expect(processor.isAmpModelLoaded());
+        expect(processor.getCurrentAmpFile() == file.getFile());
+        processor.unloadAmpFile();
+        expect(!processor.isAmpFileLoaded());
+        expect(!processor.isAmpModelLoaded());
+        expect(processor.getCurrentAmpFile() == juce::File{});
+    }
+
+    void testInvalidModelReplacement() {
+        SpectraAmp amp;
+        amp.prepare(48000.0, 64);
+        expect(amp.load(halfModel, sizeof(halfModel) - 1) == SpectraAmp::LoadStatus::Loaded);
+        expect(amp.load(brokenModel, sizeof(brokenModel) - 1) == SpectraAmp::LoadStatus::Invalid);
+        expect(amp.isLoaded(), "The previous model should remain active.");
+
+        const float input = 0.4f;
+        float output = 0.0f;
+        expect(amp.render(0, &input, &output, 1), "The active model should render a single frame.");
+        expectClose(output, 0.2f, "Previous model output");
+        amp.clear();
+        expect(!amp.isLoaded(), "Clearing the amp should unload the model.");
+        expect(!amp.render(0, &input, &output, 1), "An unloaded amp should leave the signal dry.");
+    }
+
     void testSpectraNeuralAmp() {
         constexpr double matchedRate = 48000.0;
         constexpr double hostRate = 44100.0;
         constexpr int blockSize = 256;
-        const char* halfModel =
-            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
-        const char* brokenModel =
-            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[],"sample_rate":48000})";
         const char* lstmModel =
             R"({"version":"0.5.4","architecture":"LSTM","config":{"input_size":1,"hidden_size":3,"num_layers":1},"weights":[-0.21677088737487793,-0.6683622002601624,-0.2560940980911255,-0.3588429093360901,0.17952610552310944,0.19445613026618958,-0.01662646047770977,0.5353694558143616,-0.2536540627479553,-0.5132213234901428,-0.020476307719945908,0.08592455089092255,-0.6891753673553467,0.3627359867095947,0.008421811275184155,0.3113192617893219,0.14251480996608734,0.07989779114723206,-0.18211324512958527,0.7118963003158569,0.41084015369415283,-0.6571938395500183,-0.13214066624641418,-0.2698603868484497,0.49387243390083313,-0.3491725027561188,0.6353667974472046,-0.5005152225494385,0.2052856683731079,-0.4301638901233673,-0.15770092606544495,-0.7181791067123413,0.056290093809366226,-0.49049463868141174,0.6623441576957703,0.09029324352741241,0.34005245566368103,0.16416560113430023,0.15520110726356506,-0.4155678153038025,-0.36928507685661316,0.3211132884025574,-0.6769840121269226,-0.1575538069009781,0.05268515646457672,-0.4191459119319916,0.599330484867096,0.21518059074878693,-4.246325492858887,-3.315647840499878,-4.328850746154785,4.496089458465576,5.015639305114746,3.6492037773132324,0.14431169629096985,-0.6633821725845337,0.11673200130462646,-0.1418764889240265,-0.4897872805595398,-0.8689419031143188,-0.06714004278182983,-0.4450395107269287,-0.02142983116209507,-0.15136894583702087,-2.775207996368408,-0.08681213855743408,0.05702732503414154,0.670292317867279,0.31442636251449585,0.30793967843055725],"sample_rate":48000})";
 

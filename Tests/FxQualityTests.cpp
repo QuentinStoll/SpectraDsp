@@ -41,6 +41,12 @@ class FxQualityUnitTests : public juce::UnitTest {
         runCase("ping pong holds a whole note", [this] { testPingPong(); });
         runCase("hall tail is stereo", [this] { testHallStereo(); });
         runCase("dynamic eq leaves the highs", [this] { testDynamicEq(); });
+        runCase("drive leaves audio untouched before preparation", [this] { testDriveUnprepared(); });
+        runCase("drive reset clears the previous signal", [this] { testDriveReset(); });
+        runCase("drive clamps controls at both ends", [this] { testDriveLimits(); });
+        runCase("drive handles oversized blocks without changing the sound", [this] { testDriveBlocks(); });
+        runCase("drive tone attenuates high frequencies", [this] { testDriveTone(); });
+        runCase("drive level follows decibels", [this] { testDriveLevel(); });
     }
 
    private:
@@ -51,6 +57,93 @@ class FxQualityUnitTests : public juce::UnitTest {
         }
         beginTest(name);
         function();
+    }
+
+    std::vector<float> driveInput() {
+        std::vector<float> samples(4097);
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            samples[i] = 0.2f * std::sin(juce::MathConstants<float>::twoPi * static_cast<float>(i) / 8.0f);
+        }
+        return samples;
+    }
+
+    void testDriveUnprepared() {
+        PedalDrive drive;
+        auto samples = driveInput();
+        const auto dry = samples;
+        drive.process(samples.data(), static_cast<int>(samples.size()), PedalDrive::kBoost, 10.0f, 100.0f, 12.0f);
+        expect(samples == dry);
+        expectEquals(drive.latencySamples(), 0);
+    }
+
+    void testDriveReset() {
+        PedalDrive drive;
+        drive.prepare(48000.0, 128);
+        auto samples = driveInput();
+        drive.process(samples.data(), static_cast<int>(samples.size()), PedalDrive::kDistortion, 10.0f, 80.0f, 6.0f);
+        expect(std::abs(samples.back()) > 0.001f);
+        drive.reset();
+        std::fill(samples.begin(), samples.end(), 0.0f);
+        drive.process(samples.data(), static_cast<int>(samples.size()), PedalDrive::kDistortion, 10.0f, 80.0f, 6.0f);
+        expect(std::all_of(samples.begin(), samples.end(), [](float value) { return value == 0.0f; }));
+    }
+
+    void testDriveLimits() {
+        for (const bool upper : {false, true}) {
+            PedalDrive limited;
+            PedalDrive reference;
+            limited.prepare(48000.0, 128);
+            reference.prepare(48000.0, 128);
+            auto actual = driveInput();
+            auto expected = actual;
+            const int count = static_cast<int>(actual.size());
+            const float outside = upper ? 1000.0f : -1000.0f;
+            limited.process(actual.data(), count, upper ? 99 : -1, outside, outside, outside);
+            reference.process(expected.data(), count, upper ? PedalDrive::kModelCount - 1 : PedalDrive::kScreamer,
+                              upper ? 10.0f : 0.0f, upper ? 100.0f : 0.0f, upper ? 24.0f : -24.0f);
+            expect(actual == expected);
+            expect(actual != driveInput());
+        }
+    }
+
+    void testDriveBlocks() {
+        for (int model = 0; model < PedalDrive::kModelCount; ++model) {
+            PedalDrive whole;
+            PedalDrive split;
+            whole.prepare(48000.0, 127);
+            split.prepare(48000.0, 127);
+            auto actual = driveInput();
+            auto expected = actual;
+            const int count = static_cast<int>(actual.size());
+            whole.process(actual.data(), count, model, 6.0f, 75.0f, 3.0f);
+            for (int offset = 0; offset < count; offset += 127) {
+                split.process(expected.data() + offset, std::min(count - offset, 127), model, 6.0f, 75.0f, 3.0f);
+            }
+            expect(actual == expected);
+            expect(std::all_of(actual.begin(), actual.end(), [](float value) { return std::isfinite(value); }));
+        }
+    }
+
+    float driveEnergy(float tone, float level) {
+        PedalDrive drive;
+        drive.prepare(48000.0, 128);
+        auto samples = driveInput();
+        drive.process(samples.data(), static_cast<int>(samples.size()), PedalDrive::kBoost, 4.0f, tone, level);
+        return goertzel(samples.data() + 2048, 2048, 48000.0, 6000.0);
+    }
+
+    void testDriveTone() {
+        const float dark = driveEnergy(0.0f, 0.0f);
+        const float bright = driveEnergy(100.0f, 0.0f);
+        expect(dark > 0.0f);
+        expect(bright > dark * 2.0f);
+    }
+
+    void testDriveLevel() {
+        const float neutral = driveEnergy(65.0f, 0.0f);
+        const float boosted = driveEnergy(65.0f, 6.0f);
+        expect(neutral > 0.0f);
+        expectWithinAbsoluteError(boosted / neutral, juce::Decibels::decibelsToGain(6.0f), 0.01f);
     }
 
     void testScreamer() {
