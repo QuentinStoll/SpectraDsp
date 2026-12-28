@@ -8,6 +8,7 @@ Contributions to code, tests, documentation, and compatibility testing are welco
 - [Contribution scope](#contribution-scope)
 - [Open an issue](#open-an-issue)
 - [Set up the project](#set-up-the-project)
+- [Quickstart](#quickstart)
 - [Create a branch](#create-a-branch)
 - [Make and validate changes](#make-and-validate-changes)
 - [Write commit messages](#write-commit-messages)
@@ -18,6 +19,8 @@ Contributions to code, tests, documentation, and compatibility testing are welco
 ## Plan your contribution
 
 Check existing issues and pull requests to avoid duplicate work. The [project board](https://github.com/users/QuentinStoll/projects/5) tracks ongoing priorities; new proposals are welcome too.
+
+For a first contribution, browse the [good first issues](https://github.com/QuentinStoll/SpectraDsp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Each task should identify the files involved, the required platform or hardware, and how to verify the result.
 
 Discuss significant features, breaking changes, and architectural decisions in an issue or an early draft pull request. Keep each contribution focused so it is practical to review and test.
 
@@ -52,9 +55,29 @@ A bug report needs the environment, the steps, and both the expected and actual 
 
 ## Set up the project
 
-Install the [prerequisites](README.md#prerequisites), follow the [build steps for your operating system](README.md#build-from-source), and use the [launch instructions](README.md#launch) to try the standalone app or plugin.
+Install Git, CMake 3.24 or later and a C++20 compiler. The first configure step needs access to GitHub and GitLab to download JUCE 8.0.12 and the other [dependencies](cmake/dependencies.cmake).
+
+- **Windows** — Use Developer PowerShell with Visual Studio 2022 or 2026, the Desktop development with C++ workload and a Windows SDK. Visual Studio 2026 requires CMake 4.2 or later.
+- **macOS** — Install Xcode or the Xcode Command Line Tools.
+- **Linux** — Use GCC or Clang with C++20 support. Install the [system packages](README.md#prerequisites) for your distribution, including the development headers for ALSA, JACK, X11 and WebKitGTK 4.1.
+
+### Quickstart
+
+From the root of your checkout, build the test runner and run one case without a DAW or audio hardware. The test checks that the processor rejects a missing impulse response (IR) and leaves it unloaded.
+
+```sh
+cmake -S . -B build -DPRESET_NAME=default -DPROFILER_BUILD_TESTS=ON
+cmake --build build --config Release --target ProfilerTests
+ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^ProfilerTests\.AudioProcessor\.RejectMissingAssetFiles$'
+```
+
+Expect one passing test. To run all audio processor cases, replace the last command's filter with `-R '^ProfilerTests\.AudioProcessor\.'`. The [test registration](Tests/CMakeLists.txt) lists the available cases.
+
+To try the standalone app, build it with `cmake --build build --config Release --target Profiler_Standalone` and follow the [launch instructions](README.md#launch). For other formats and configurations, see the [build guide](README.md#build-from-source) and [project presets](cmake/presets_config.json).
 
 ### Repository structure
+
+The [architecture overview](README.md#architecture) and the [wiki diagrams](https://github.com/QuentinStoll/SpectraDsp/wiki/Diagrams) show how audio moves through the app and plugin. Start with [PluginProcessor.cpp](Source/Src/PluginProcessor.cpp) for DSP and IR loading, [SignalChainLayout.h](Source/Include/SignalChainLayout.h) for routing, and [PluginEditor.cpp](Source/Src/PluginEditor.cpp) for the UI.
 
 | Directory | Contents |
 | --- | --- |
@@ -68,11 +91,34 @@ Install the [prerequisites](README.md#prerequisites), follow the [build steps fo
 
 ## Create a branch
 
-Start from an up-to-date `Main`, the default branch, and do the work on a short-lived branch. If you work from a fork, sync its `Main` with the upstream repository first.
+Start from an up-to-date `Main`, the default branch, and do the work on a short-lived branch.
+
+### Work from a fork
+
+If you lack write access, select **Fork** on [SpectraDsp](https://github.com/QuentinStoll/SpectraDsp). Replace `YOUR_USERNAME` with your GitHub username. The clone sets `origin` to your fork. Add the original repository as `upstream` once.
+
+```sh
+git clone https://github.com/YOUR_USERNAME/SpectraDsp.git
+cd SpectraDsp
+git remote add upstream https://github.com/QuentinStoll/SpectraDsp.git
+```
+
+For each change, fetch the latest `Main` from the original repository and create a branch from it.
+
+```sh
+git fetch upstream
+git switch -c feature/profile-export upstream/Main
+```
+
+After committing, run `git push -u origin feature/profile-export`. Open a pull request from your fork's branch against `QuentinStoll/SpectraDsp:Main`.
+
+### Work directly in the repository
+
+If you have write access and cloned the original repository, update your local `Main` first.
 
 ```sh
 git switch Main
-git pull
+git pull --ff-only origin Main
 git switch -c feature/profile-export
 ```
 
