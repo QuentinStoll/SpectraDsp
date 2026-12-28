@@ -237,7 +237,7 @@ The [CI workflow](.github/workflows/CI.yml) defines Windows, Linux, and macOS te
 
 ## Contributing
 
-Contributions to code, tests, documentation, and compatibility testing are welcome.
+Contributions to code, tests, documentation, and compatibility testing are welcome. For outreach, see the [developer community guide](docs/developer-communities.md).
 
 1. Read [the contribution guide](CONTRIBUTING.md) and check existing issues and pull requests.
 2. Discuss substantial changes in an issue or an early draft pull request.
