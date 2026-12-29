@@ -1201,39 +1201,35 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 #endif
     }
 
-    void testNamCloneQuality() {
-        const juce::File folder(
-            "C:/Users/quent/Documents/Profiler/Captures/Test1 2026-10-22 13-25-47");
-        const auto modelFile = folder.getChildFile("Test1-400ep.nam");
-        if (!modelFile.existsAsFile()) {
-            logMessage("Test1-400ep.nam is not ready yet.");
-            return;
+    bool readCloneFixture(const juce::String& name, std::vector<float>& samples) {
+        const auto file = juce::File(PROFILER_TEST_FIXTURE_DIR).getChildFile("NamClone").getChildFile(name);
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if (reader == nullptr) {
+            return false;
         }
+        const auto frames = static_cast<int>(reader->lengthInSamples);
+        juce::AudioBuffer<float> buffer(1, frames);
+        if (!reader->read(&buffer, 0, frames, 0, true, false)) {
+            return false;
+        }
+        samples.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + frames);
+        return true;
+    }
 
-        std::vector<float> dry;
-        std::vector<float> wet;
-        juce::String error;
-        expect(AmpCapture::loadReamp(folder.getChildFile("input.wav"), dry, &error), error);
-        expect(AmpCapture::loadReamp(folder.getChildFile("output.wav"), wet, &error), error);
-        expectEquals(static_cast<int>(dry.size()), AmpCapture::kStandardFrames);
-        expectEquals(static_cast<int>(wet.size()), AmpCapture::kStandardFrames);
-
-        const auto dryVsWet = AmpCapture::esr(dry.data(), wet.data(), AmpCapture::kValidationFrames);
-        expect(dryVsWet > 0.2, "The capture should differ from the reamp file, ESR " + juce::String(dryVsWet, 4));
-
-        const auto ratio = measureRealtimeRatio(modelFile, AmpCapture::kSampleRate, 512, SpectraAmp::Quality::Full);
-        expect(ratio >= 0.0 && ratio < 0.5, "The cloned network should stay under realtime, ratio " +
-                                                juce::String(ratio, 3));
-
+    std::vector<float> renderClone(const juce::File& modelFile,
+                                   const std::vector<float>& dry,
+                                   SpectraAmp::Quality quality) {
         ProfilerAudioProcessor processor;
         silenceOtherStages(processor);
-        expect(processor.loadAmpFile(modelFile), "The 400-epoch model should load.");
-        // This compares the model to the capture, so it needs the raw model level.
+        processor.setNeuralQuality(quality);
+        expect(processor.loadAmpFile(modelFile), "The clone should load.");
+        // The reference holds the raw model level.
         setParameterValue(processor, "ampLevelMatch", 0.0f);
         constexpr int blockSize = 512;
         prepareProcessor(processor, AmpCapture::kSampleRate, blockSize);
 
-        const int warmup = 24'000;
         std::vector<float> predicted(dry.size(), 0.0f);
         juce::AudioBuffer<float> buffer(2, blockSize);
         juce::MidiBuffer midi;
@@ -1246,23 +1242,52 @@ class AudioProcessorUnitTests : public juce::UnitTest {
             juce::FloatVectorOperations::copy(predicted.data() + offset, buffer.getReadPointer(0), count);
         }
         processor.releaseResources();
+        return predicted;
+    }
 
-        const int val = AmpCapture::kValidationFrames;
-        const auto startEsr = AmpCapture::esr(predicted.data() + warmup, wet.data() + warmup, val - warmup);
-        const auto endEsr = AmpCapture::esr(predicted.data() + (dry.size() - val + warmup),
-                                            wet.data() + (wet.size() - val + warmup), val - warmup);
-        const auto vsDry = AmpCapture::esr(predicted.data() + warmup, dry.data() + warmup, val - warmup);
-        logMessage("Clone ESR start " + juce::String(startEsr, 5) + " end " + juce::String(endEsr, 5) +
-                   " vs dry " + juce::String(vsDry, 5));
-        const auto modelEsr = juce::jmin(startEsr, endEsr);
-        juce::String writeError;
-        AmpCapture::writeWav(folder.getChildFile("preview-model.wav"),
-                             std::vector<float>(predicted.begin(), predicted.begin() + val), &writeError);
-        AmpCapture::writeWav(folder.getChildFile("preview-target.wav"),
-                             std::vector<float>(wet.begin(), wet.begin() + val), &writeError);
-        expect(modelEsr < 0.20, "The clone should be closer to the amp than to the dry file, ESR " +
-                                    juce::String(modelEsr, 5));
-        expect(modelEsr < vsDry, "The clone must match the capture better than it matches the reamp file.");
+    // Plays a real trained clone and compares it to the NAM trainer's own render of
+    // the same file. See Tests/Fixtures/NamClone/README.md.
+    void testNamCloneQuality() {
+        const auto modelFile =
+            juce::File(PROFILER_TEST_FIXTURE_DIR).getChildFile("NamClone").getChildFile("clone.nam");
+        expect(modelFile.existsAsFile(), "The clone fixture is missing: " + modelFile.getFullPathName());
+
+        std::vector<float> dry;
+        std::vector<float> full;
+        std::vector<float> light;
+        const bool loaded = readCloneFixture("dry.wav", dry) && readCloneFixture("reference-full.wav", full) &&
+                            readCloneFixture("reference-light.wav", light);
+        expect(loaded, "The clone fixture audio should load.");
+        // Longer than the network's receptive field, so its start-up is not scored.
+        constexpr int warmup = 24'000;
+        if (!loaded || dry.size() <= warmup || full.size() != dry.size() || light.size() != dry.size()) {
+            expect(false, "The clone fixture files should share one length.");
+            return;
+        }
+        const int scored = static_cast<int>(dry.size()) - warmup;
+
+        // The plugin removes DC with a 35 Hz high-pass after the amp. The trainer does not.
+        for (auto* reference : {&full, &light}) {
+            juce::dsp::IIR::Filter<float> blocker(
+                juce::dsp::IIR::Coefficients<float>::makeHighPass(AmpCapture::kSampleRate, 35.0f));
+            for (auto& sample : *reference) {
+                sample = blocker.processSample(sample);
+            }
+        }
+
+        const auto check = [&](SpectraAmp::Quality quality, const std::vector<float>& reference, const char* name) {
+            const auto predicted = renderClone(modelFile, dry, quality);
+            const auto error = AmpCapture::esr(predicted.data() + warmup, reference.data() + warmup, scored);
+            const auto vsDry = AmpCapture::esr(predicted.data() + warmup, dry.data() + warmup, scored);
+            logMessage(juce::String(name) + " clone ESR " + juce::String(error, 8) + " vs dry " +
+                       juce::String(vsDry, 5));
+            expect(error < 0.0001, juce::String(name) + " clone should match the trainer, ESR " +
+                                       juce::String(error, 8));
+            expect(vsDry > 0.2, juce::String(name) + " clone should change the dry signal, ESR " +
+                                    juce::String(vsDry, 5));
+        };
+        check(SpectraAmp::Quality::Full, full, "Full");
+        check(SpectraAmp::Quality::Light, light, "Light");
     }
 
     float renderSineRms(ProfilerAudioProcessor& processor, double sampleRate, int blockSize, int blockCount) {

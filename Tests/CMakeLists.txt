@@ -71,6 +71,7 @@ target_compile_definitions(ProfilerTests PRIVATE
     JucePlugin_Name="Spectra"
     SPECTRA_RELEASE_TAG="v2026.11.06-100"
     PROFILER_TEST_TEMP_ROOT="${CMAKE_CURRENT_BINARY_DIR}/tmp"
+    PROFILER_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures"
     # spectra_nam is optimised outside Debug. The A2-Full realtime check needs that.
     $<$<NOT:$<CONFIG:Debug>>:PROFILER_NAM_OPTIMIZED_BUILD=1>
 )
