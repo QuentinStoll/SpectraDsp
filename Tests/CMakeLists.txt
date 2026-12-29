@@ -110,6 +110,12 @@ profiler_attach_spectra_dsp(ProfilerTests)
 
 if(PROFILER_ENABLE_COVERAGE)
     set(PROFILER_COVERAGE_DIR "${CMAKE_BINARY_DIR}/coverage")
+    set(coverage_summary
+        "${CMAKE_COMMAND}"
+        "-DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}"
+        "-DPROFILER_COVERAGE_CONFIG=$<CONFIG>"
+        "-DPROFILER_COVERAGE_SUMMARY=${PROFILER_COVERAGE_DIR}/summary.md"
+    )
 
     target_compile_definitions(ProfilerTests PRIVATE
         PROFILER_ENABLE_COVERAGE=1
@@ -128,6 +134,8 @@ if(PROFILER_ENABLE_COVERAGE)
     endif()
 
     if(WIN32)
+        # Include cases without individual CTest registrations in the same capture.
+        add_test(NAME ProfilerTests.FullSuite COMMAND ProfilerTests --quiet)
         file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/Source" PROFILER_COVERAGE_SOURCE_DIR)
         file(TO_NATIVE_PATH "${PROFILER_COVERAGE_DIR}/html" PROFILER_COVERAGE_HTML_DIR)
         file(TO_NATIVE_PATH "${PROFILER_COVERAGE_DIR}/coverage.xml" PROFILER_COVERAGE_XML)
@@ -142,15 +150,13 @@ if(PROFILER_ENABLE_COVERAGE)
                 --export_type "html:${PROFILER_COVERAGE_HTML_DIR}"
                 --export_type "cobertura:${PROFILER_COVERAGE_XML}"
                 -- "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>" --output-on-failure
-            COMMAND "$<TARGET_FILE:ProfilerTests>" --quiet
-            COMMAND "${CMAKE_COMMAND}"
-                -DPROFILER_COVERAGE_XML="${PROFILER_COVERAGE_DIR}/coverage.xml"
-                -DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}
+            COMMAND ${coverage_summary} "-DPROFILER_COVERAGE_XML=${PROFILER_COVERAGE_DIR}/coverage.xml"
                 -P "${CMAKE_SOURCE_DIR}/cmake/PrintCoverageSummary.cmake"
             COMMAND "${CMAKE_COMMAND}" -E echo "Coverage report: ${PROFILER_COVERAGE_DIR}/html/index.html"
             DEPENDS ProfilerTests
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
             USES_TERMINAL
+            VERBATIM
         )
     else()
         add_custom_target(ProfilerCoverage
@@ -159,22 +165,18 @@ if(PROFILER_ENABLE_COVERAGE)
             COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" --output-on-failure
             COMMAND "$<TARGET_FILE:ProfilerTests>" --quiet
             COMMAND "${PROFILER_LCOV_EXE}" --directory "${CMAKE_BINARY_DIR}" --capture --output-file "${PROFILER_COVERAGE_DIR}/coverage.info"
-            COMMAND "${PROFILER_LCOV_EXE}" --remove "${PROFILER_COVERAGE_DIR}/coverage.info"
-                "*/Tests/*"
-                "*/build/*"
-                "*/_deps/*"
-                "*/JuceLibraryCode/*"
+            COMMAND "${PROFILER_LCOV_EXE}" --extract "${PROFILER_COVERAGE_DIR}/coverage.info"
+                "${CMAKE_SOURCE_DIR}/Source/*"
                 --output-file "${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
             COMMAND "${PROFILER_LCOV_EXE}" --summary "${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
             COMMAND "${PROFILER_GENHTML_EXE}" "${PROFILER_COVERAGE_DIR}/coverage.filtered.info" --output-directory "${PROFILER_COVERAGE_DIR}/html"
-            COMMAND "${CMAKE_COMMAND}"
-                -DPROFILER_COVERAGE_LCOV="${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
-                -DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}
+            COMMAND ${coverage_summary} "-DPROFILER_COVERAGE_LCOV=${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
                 -P "${CMAKE_SOURCE_DIR}/cmake/PrintCoverageSummary.cmake"
             COMMAND "${CMAKE_COMMAND}" -E echo "Coverage report: ${PROFILER_COVERAGE_DIR}/html/index.html"
             DEPENDS ProfilerTests
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
             USES_TERMINAL
+            VERBATIM
         )
     endif()
 endif()
