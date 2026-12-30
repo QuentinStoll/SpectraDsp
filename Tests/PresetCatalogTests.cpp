@@ -287,6 +287,9 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(manager.getPreset(manager.indexOfId(newId))->description.startsWith("Lead"));
 
         expect(!manager.importPresetText("{\"format\":\"other\"}", {}, {}, nullptr, &error));
+        expect(!manager.importPresetText(R"({"format":"spectrapreset","chainLayoutLow":1e30})", {}, {}, nullptr, &error));
+        expect(manager.importPresetText(R"({"format":"spectrapreset","parameters":{"gain":1e100}})", {}, {}, &newId, &error));
+        expect(!manager.getPreset(manager.indexOfId(newId))->parameters.contains("gain"));
         expect(error.isNotEmpty());
         // Une valeur qui n'est pas un nombre n'entre pas dans les réglages.
         const auto hostile = text.replace("\"master\": 70.0", "\"master\": \"rm -rf\"").replace("\"master\":70.0", "\"master\":\"x\"");
