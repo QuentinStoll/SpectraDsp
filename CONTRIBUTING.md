@@ -152,6 +152,8 @@ AI-assisted contributions are welcome only when a qualified human reviewer verif
 
 ## Review and merge
 
+See [project governance](GOVERNANCE.md) for maintainer responsibilities, decision-making, and release approval.
+
 Allow one to two weeks for an initial response to an issue or a pull request marked ready for review, depending on maintainer availability.
 
 At least one founder-team member must approve the change before it can be merged. Maintainers may request revisions or decline changes that do not fit the project's direction or quality expectations.
