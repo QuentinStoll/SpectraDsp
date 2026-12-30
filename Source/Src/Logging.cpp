@@ -252,7 +252,7 @@ void Logger::initialise() {
     info(LogCategory::Init, "Logger '" + juce::String(config_.name) + "' initialised");
 
     if (fileStream_ != nullptr)
-        info(LogCategory::Init, "Writing to file: " + config_.logFile.getFullPathName());
+        info(LogCategory::Init, "Writing to file: " + config_.logFile.getFileName());
     else if (config_.writeToFile)
         info(LogCategory::Init, "File logging requested but file could not be opened\n falling back to debug output only.");
 }

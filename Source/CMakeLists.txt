@@ -134,6 +134,9 @@ target_sources(${PLUGIN_NAME} PRIVATE
     Src/PluginProcessor.cpp
     Src/ChainBlocks.cpp
     Src/Logging.cpp
+    Src/Diagnostics.cpp
+    Src/CrashReporter.cpp
+    Src/StandaloneApp.cpp
 )
 
 # Create plugin library
@@ -162,6 +165,11 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE
     TracyClient
     ${PROFILER_PLATFORM_LIBS}
 )
+
+# Src/StandaloneApp.cpp replaces JUCE's standalone application, to show the crash window.
+if(TARGET ${PLUGIN_NAME}_Standalone)
+    target_compile_definitions(${PLUGIN_NAME}_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+endif()
 
 # Generate the aggregate header consumed by the existing source files.  Unlike
 # Projucer, the CMake workflow writes it to the target's build artefacts.

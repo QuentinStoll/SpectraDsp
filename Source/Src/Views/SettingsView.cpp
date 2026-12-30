@@ -1,6 +1,8 @@
 #include "Views/SettingsView.h"
 
 #include "AppUpdate.h"
+#include "CrashReporter.h"
+#include "Diagnostics.h"
 #include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
@@ -58,10 +60,11 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
                                        juce::dontSendNotification);
     _troubleshootingMenu.onChange = [this]() {
         UiSettings::saveTroubleshootingSetting(_troubleshootingMenu.getSelectedId());
+        Diagnostics::applySettings();
     };
     addAndMakeVisible(_troubleshootingMenu);
 
-    _hardwareInfoLabel.setText(tr("Hardware info in logs"), juce::dontSendNotification);
+    _hardwareInfoLabel.setText(tr("Identifiable data in logs"), juce::dontSendNotification);
     _hardwareInfoLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
     addAndMakeVisible(_hardwareInfoLabel);
 
@@ -71,8 +74,21 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
                                     juce::dontSendNotification);
     _hardwareInfoMenu.onChange = [this]() {
         UiSettings::saveHardwareInfoSetting(_hardwareInfoMenu.getSelectedId());
+        Diagnostics::applySettings();
     };
     addAndMakeVisible(_hardwareInfoMenu);
+
+    _logFilesLabel.setText(tr("Log files"), juce::dontSendNotification);
+    _logFilesLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
+    addAndMakeVisible(_logFilesLabel);
+    _openLogsButton.setButtonText(tr("Open log directory"));
+    _openLogsButton.onClick = [] { Diagnostics::openLogDirectory(); };
+    addAndMakeVisible(_openLogsButton);
+#if JUCE_DEBUG
+    // Developer builds only, and never in a host: it would take the user's session down.
+    _crashButton.onClick = [] { CrashReporter::crashNow(); };
+    addChildComponent(_crashButton);
+#endif
 
     _neuralQualityLabel.setText(tr("Network"), juce::dontSendNotification);
     _neuralQualityLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
@@ -158,6 +174,11 @@ void SettingsView::resized() {
     _troubleshootingMenu.setVisible(showGeneral);
     _hardwareInfoLabel.setVisible(showGeneral);
     _hardwareInfoMenu.setVisible(showGeneral);
+    _logFilesLabel.setVisible(showGeneral);
+    _openLogsButton.setVisible(showGeneral);
+#if JUCE_DEBUG
+    _crashButton.setVisible(showGeneral && _processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
+#endif
     _neuralQualityLabel.setVisible(showGeneral);
     _neuralQualityMenu.setVisible(showGeneral);
     _languageLabel.setVisible(showGeneral);
@@ -179,10 +200,10 @@ void SettingsView::resized() {
         }
     }
 
-    // Cinq lignes : elles se resserrent quand la fenêtre est à sa hauteur minimale.
+    // Six lignes : elles se resserrent quand la fenêtre est à sa hauteur minimale.
     _titleLabel.setBounds(area.removeFromTop(juce::jmin(40, area.getHeight() / 8)));
 
-    const auto rowHeight = juce::jlimit(28, 40, area.getHeight() / 8);
+    const auto rowHeight = juce::jlimit(28, 40, area.getHeight() / 9);
     const auto rowGap = juce::jlimit(6, 14, area.getHeight() / 30);
     area.removeFromTop(rowGap);
     const auto row = [&area, rowHeight, rowGap](juce::Component& label, juce::Component& control) {
@@ -195,6 +216,10 @@ void SettingsView::resized() {
     row(_languageLabel, _languageMenu);
     row(_troubleshootingLabel, _troubleshootingMenu);
     row(_hardwareInfoLabel, _hardwareInfoMenu);
+    row(_logFilesLabel, _openLogsButton);
+#if JUCE_DEBUG
+    _crashButton.setBounds(_openLogsButton.getBounds().translated(_openLogsButton.getWidth() + 20, 0));
+#endif
     row(_neuralQualityLabel, _neuralQualityMenu);
     row(_versionLabel, _updateButton);
 

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <common/TracyColor.hpp>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -19,8 +18,8 @@
 #include <tracy/Tracy.hpp>
 
 #include "AmpCapture.h"
+#include "Diagnostics.h"
 #include "Fx/FxCatalog.h"
-#include "Logging.h"
 #include "SettingsPath.h"
 #if !(defined(PROFILER_HEADLESS_TESTS) && PROFILER_HEADLESS_TESTS)
 #include "PluginEditor.h"
@@ -291,11 +290,7 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     // Les tests construisent le processeur sans hôte : ils gardent les textes anglais.
     if (wrapperType != wrapperType_Undefined) {
         Localisation::apply(Localisation::saved());
-    }
-    Log::logSystemInfoOnFileStart = (bool)(UiSettings::loadHardwareInfoSetting() - 1);
-    Log::LogConfig config = Log::LogConfig::fromFile((juce::File)("/home/krt/dev/EIP/VstProfiler/.config/log_settings.json"));
-    if (Log::LogRegistry::find(config.name) == nullptr) {
-        Log::LogRegistry::create(config.name, config);
+        _logSession = std::make_unique<Diagnostics::Session>(getWrapperTypeDescription(wrapperType));
     }
 
     _masterParam = _apvts.getRawParameterValue("master");
@@ -404,6 +399,11 @@ void ProfilerAudioProcessor::changeProgramName(int /*index*/, const juce::String
 
 //==============================================================================
 void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
+    ZoneScopedN("Prepare audio");
+    Diagnostics::info(Log::LogCategory::Dsp, "Audio ready: " + juce::String(sampleRate, 0) + " Hz, blocks of " +
+                                                 juce::String(samplesPerBlock) + " samples, " +
+                                                 juce::String(getTotalNumInputChannels()) + " in, " +
+                                                 juce::String(getTotalNumOutputChannels()) + " out");
     for (auto* scratch : {&_dryLeft, &_returnLeft, &_returnRight, &_sendLeft, &_sendRight}) {
         scratch->assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0f);
     }
@@ -633,7 +633,11 @@ bool ProfilerAudioProcessor::isBusesLayoutSupported(
 */
 void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                           juce::MidiBuffer& midiMessages) {
+    // One Tracy frame per audio block: the profiler then shows late blocks directly.
+    FrameMarkNamed("Audio block");
+    ZoneScopedN("Audio block");
     const int numSamples = buffer.getNumSamples();
+    ZoneValue(static_cast<std::uint64_t>(numSamples));
     // The foot controller first, so a switch pressed in this block acts in it.
     _midiMap.process(midiMessages, numSamples, _stageSampleRate, *this);
     midiMessages.clear();
@@ -706,7 +710,7 @@ void ProfilerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 }
 
 void ProfilerAudioProcessor::processMain(juce::AudioBuffer<float>& buffer) {
-    ZoneScopedNC("test2", tracy::Color::Purple);
+    ZoneScopedN("Main chain");
 
     juce::ScopedNoDenormals noDenormals;
 
@@ -1947,6 +1951,7 @@ void ProfilerAudioProcessor::runBranchJob(void* raw) {
 }
 
 void ProfilerAudioProcessor::processBranch(BranchTask& task) {
+    ZoneScopedN("Signal path");
     auto foldToMono = [&task]() {
         if (task.right == nullptr) {
             return;
@@ -2268,7 +2273,7 @@ void ProfilerAudioProcessor::processParallel(const SignalChain::Layout& layout,
                            _branchWorker->isThreadRunning();
 
     if (useWorker) {
-        ZoneScopedN("branch-join");
+        ZoneScopedN("Parallel paths");
         _branchWorker->startJob(&ProfilerAudioProcessor::runBranchJob, &pathB);
         processBranch(pathA);
         _branchWorker->waitJob();
@@ -2583,6 +2588,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
 }
 
 bool ProfilerAudioProcessor::loadIrFromMemory(const void* data, size_t size) {
+    ZoneScopedN("Load cabinet IR");
     if (data == nullptr || size == 0) {
         return false;
     }
@@ -2621,9 +2627,11 @@ bool ProfilerAudioProcessor::loadIRFile(const juce::File& file) {
     const auto loaded = loadIrFromMemory(bytes.getData(), bytes.getSize());
     bytes.fillWith(0);
     if (!loaded) {
+        Diagnostics::error(Log::LogCategory::Io, "Cabinet IR refused: " + file.getFullPathName());
         return false;
     }
 
+    Diagnostics::info(Log::LogCategory::Io, "Cabinet IR loaded: " + file.getFullPathName());
     _currentIRFile = file;
     const int slot = targetSlot(SignalChain::Stage::Cab);
     if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Cab, slot)) {
@@ -2772,6 +2780,7 @@ juce::String ProfilerAudioProcessor::fidelityNoteFromModel(const void* data, siz
 }
 
 bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, const juce::File& sourceFile) {
+    ZoneScopedN("Load amp model");
     const int slot = targetSlot(SignalChain::Stage::Amp);
     if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Amp, slot)) {
         return installAmpAtSlot(slot, data, size, sourceFile);
@@ -2854,6 +2863,7 @@ bool ProfilerAudioProcessor::loadAmpFromMemory(const void* data, size_t size) {
 }
 
 bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) {
+    ZoneScopedN("Load pedal model");
     const int slot = targetSlot(SignalChain::Stage::Pedal);
     const bool shared = claimsSharedEngine(SignalChain::Stage::Pedal, slot);
     if (data == nullptr || size == 0) {
@@ -2879,6 +2889,7 @@ bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) 
         } else {
             _slotMeta[static_cast<size_t>(slot)].pedalNote.clear();
         }
+        Diagnostics::error(Log::LogCategory::Io, "Pedal model refused, " + juce::String((juce::int64)size) + " bytes");
         return false;
     }
 
@@ -2991,6 +3002,9 @@ bool ProfilerAudioProcessor::loadAmpFile(const juce::File& file) {
     if (loaded) {
         _activeAmpProfileId.clear();
         setAmpCondition(AmpCondition::kOff, 0.0f);
+        Diagnostics::info(Log::LogCategory::Io, "Amp model loaded: " + file.getFullPathName());
+    } else {
+        Diagnostics::error(Log::LogCategory::Io, "Amp model refused: " + file.getFullPathName());
     }
     return loaded;
 }

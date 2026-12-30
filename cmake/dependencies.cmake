@@ -212,12 +212,17 @@ else()
     FetchContent_Declare(
         tracy
         GIT_REPOSITORY https://github.com/wolfpld/tracy.git
-        GIT_TAG 0350df1 # v0.13.4 do change at your own risk if you have a protocol missmatch with the tracy binaries
+        GIT_TAG 460c346d4ffae20469ce628e102ba13aace947e7 # v0.15.1. Pin a release only: the profiler must speak the same protocol
     )
 
+    # Written both ways: the cache would otherwise keep profiling on after leaving the debug preset.
     if(ENABLE_TRACY_CLIENT)
         set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+    else()
+        set(TRACY_ENABLE OFF CACHE BOOL "" FORCE)
     endif()
+    # CrashReporter handles crashes.
+    set(TRACY_NO_CRASH_HANDLER ON CACHE BOOL "" FORCE)
     set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
     set(TRACY_ONLY_LOCALHOST OFF CACHE BOOL "" FORCE)
     set(TRACY_NO_EXIT OFF CACHE BOOL "" FORCE)
@@ -225,7 +230,11 @@ else()
     set(TRACY_NO_SAMPLING OFF CACHE BOOL "" FORCE)
     set(TRACY_NO_SYSTEM_TRACING OFF CACHE BOOL "" FORCE)
 
+    # Build folders and CI caches made before a pin change do not hold the new commit.
+    # The commit is a full hash, so nothing is fetched once it is there.
+    set(FETCHCONTENT_UPDATES_DISCONNECTED OFF)
     FetchContent_MakeAvailable(tracy)
+    unset(FETCHCONTENT_UPDATES_DISCONNECTED)
 endif()
 
 

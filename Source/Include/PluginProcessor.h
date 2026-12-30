@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "AmpCondition.h"
+#include "Diagnostics.h"
 #include "EqBandLayout.h"
 #include "Fx/FxRack.h"
 #include "Fx/PedalDrive.h"
@@ -351,6 +352,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     juce::CriticalSection _forkLock;
     SignalChain::ForkGraph _forkGraph;
     std::unique_ptr<BranchWorker> _branchWorker;
+    std::unique_ptr<Diagnostics::Session> _logSession;
     std::vector<float> _directInputLeft;
     std::vector<float> _directInputRight;
     Fx::FxRack _fx;
