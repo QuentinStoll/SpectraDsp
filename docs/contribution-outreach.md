@@ -61,6 +61,13 @@ The author replied to both comments on 2026-12-28.
 
 The [Quickstart](../CONTRIBUTING.md#quickstart) now walks through a dry impulse test and a local exercise. The guide also links to a merged PR and identifies the Linux packages needed for JUCE.
 
+On 2026-12-30, the author replied to four contributors with details of the [documentation changes](https://github.com/QuentinStoll/SpectraDsp/commit/df7001d81936a229b23fad8c31aa2e1594c11088).
+
+- [Reply to kieuthuydang](https://github.com/orgs/community/discussions/216665#discussioncomment-20912675) — Highlighted the setup requirements, first-session estimates and help instructions in #214–#216, plus the merged PR example. The team has too little information to identify where newcomers tend to stop.
+- [Reply to 07essi](https://github.com/orgs/community/discussions/216665#discussioncomment-20912678) — Pointed to the hardware requirements, CTest output and temporary folder example in #215. Asked whether the audio exercise makes it easier to start the issue.
+- [Reply to trydavidqix](https://github.com/orgs/community/discussions/216665#discussioncomment-20912683) — Shared the Linux dependency notes and clarified how to report processor test results. Asked for the distribution and first CMake error to help with #214.
+- [Reply to AbuSufian777](https://github.com/orgs/community/discussions/216665#discussioncomment-20912685) — Described the impulse test and the exercise on amplitude and channel 1. Confirmed that the original test passed on Windows.
+
 ## Follow-up
 
 Plan a reply on the original DEV article about seven days after publication. Adjust the timing to the discussion. Record the actual date and permalink, then add the exact reply below the table.
