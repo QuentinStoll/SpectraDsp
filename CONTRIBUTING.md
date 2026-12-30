@@ -20,7 +20,7 @@ Contributions to code, tests, documentation, and compatibility testing are welco
 
 Check existing issues and pull requests to avoid duplicate work. The [project board](https://github.com/users/QuentinStoll/projects/5) tracks ongoing priorities; new proposals are welcome too.
 
-For a first contribution, browse the [good first issues](https://github.com/QuentinStoll/SpectraDsp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Each task should identify the files involved, the required platform or hardware, and how to verify the result.
+For a first contribution, browse the [good first issues](https://github.com/QuentinStoll/SpectraDsp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Check the setup and acceptance criteria before you start. If you get stuck, ask the maintainers in a comment on the issue. Include your OS, the command you ran and the first relevant error.
 
 Discuss significant features, breaking changes, and architectural decisions in an issue or an early draft pull request. Keep each contribution focused so it is practical to review and test.
 
@@ -59,19 +59,35 @@ Install Git, CMake 3.24 or later and a C++20 compiler. The first configure step 
 
 - **Windows** — Use Developer PowerShell with Visual Studio 2022 or 2026, the Desktop development with C++ workload and a Windows SDK. Visual Studio 2026 requires CMake 4.2 or later.
 - **macOS** — Install Xcode or the Xcode Command Line Tools.
-- **Linux** — Use GCC or Clang with C++20 support. Install the [system packages](README.md#prerequisites) for your distribution, including the development headers for ALSA, JACK, X11 and WebKitGTK 4.1.
+- **Linux** — Use GCC or Clang with C++20 support. On Debian or Ubuntu, install the [full package list](README.md#prerequisites) before configuring. It includes `libasound2-dev` (ALSA), `libjack-jackd2-dev` (JACK), `libx11-dev` (X11), `libfreetype6-dev` (FreeType) and `libwebkit2gtk-4.1-dev` (WebKitGTK).
+
+If JUCE fails to configure on Linux with a missing X11 or FreeType header, check those development packages first. For example, on Debian or Ubuntu run `sudo apt-get install libx11-dev libfreetype6-dev` and rerun the configure command below.
 
 ### Quickstart
 
-From the root of your checkout, build the test runner and run one case without a DAW or audio hardware. The test checks that the processor rejects a missing impulse response (IR) and leaves it unloaded.
+From the root of your checkout, build the test runner and send a generated impulse through the processor. You can do this without a guitar, audio interface or DAW.
 
 ```sh
 cmake -S . -B build -DPRESET_NAME=default -DPROFILER_BUILD_TESTS=ON
 cmake --build build --config Release --target ProfilerTests
-ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^ProfilerTests\.AudioProcessor\.RejectMissingAssetFiles$'
+ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^ProfilerTests\.AudioContract\.DryLatencyIsZero$'
 ```
 
-Expect one passing test. To run all audio processor cases, replace the last command's filter with `-R '^ProfilerTests\.AudioProcessor\.'`. The [test registration](Tests/CMakeLists.txt) lists the available cases.
+The last command runs one test. Look for this summary.
+
+```text
+100% tests passed out of 1
+```
+
+In [testDryLatency](Tests/AudioContractTests.cpp), the processor runs at 48 kHz with two channels and blocks of 256 samples per channel. With effects disabled, the test sends a single sample at amplitude 0.8 followed by silence on both channels. It checks for zero reported latency, finite output and a first sample on channel 0 within 0.08 of the input.
+
+For a local exercise, lower the impulse on both channels to 0.4 and update the expected amplitude. Add the same tolerance check for channel 1, then rebuild `ProfilerTests` and rerun the test. For a first contribution, try [the invalid audio file tests](https://github.com/QuentinStoll/SpectraDsp/issues/215).
+
+To run all registered audio processor cases, use the command below. Report the filter and test count in your PR. A single passing case or an isolated JUCE file check covers only that check.
+
+```sh
+ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^ProfilerTests\.AudioProcessor\.'
+```
 
 To try the standalone app, build it with `cmake --build build --config Release --target Profiler_Standalone` and follow the [launch instructions](README.md#launch). For other formats and configurations, see the [build guide](README.md#build-from-source) and [project presets](cmake/presets_config.json).
 
@@ -177,6 +193,8 @@ docs: clarify Windows installation
 ```
 
 ## Submit a pull request
+
+For an example of a merged documentation change, see [PR #228](https://github.com/QuentinStoll/SpectraDsp/pull/228). It links the setup issue and describes the changes and verification steps.
 
 1. Push your branch to your fork or the repository you have access to.
 2. Open a pull request against `Main` in the upstream repository.

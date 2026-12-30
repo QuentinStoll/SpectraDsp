@@ -12,7 +12,7 @@ Enter dates as YYYY-MM-DD. For Reddit, use the current pinned thread and save th
 | [r/opensource](https://www.reddit.com/r/opensource/) · Monthly Contributors Wanted | Open-source contributors across disciplines | [Open invitation](#ropensource) | 2026-12-28 | [Comment](https://www.reddit.com/r/opensource/comments/1xs6ok0/comment/19uta4nlefyg0/) | 2026-12-28 | Score 1 | — | Replacement comment approved by moderators (author confirmation). 7 views. |
 | [r/AudioProgramming](https://www.reddit.com/r/AudioProgramming/) · Weekly Self-Promo Thread | Audio and DSP developers | [Audio development](#raudioprogramming) | 2026-12-28 | [Comment](https://www.reddit.com/r/AudioProgramming/comments/1yknoj9/comment/19ut7zt9vvjcz/) | 2026-12-28 | Score 1 | — | Approved by moderators (author confirmation). 4 views at the previous check. |
 | [r/cpp](https://www.reddit.com/r/cpp/) · Monthly C++ Show and Tell | C++ developers and build engineers | [C++ development](#rcpp) | 2026-12-28 | [Comment](https://www.reddit.com/r/cpp/comments/1ya8fj4/comment/19ut81qjqhs5f/) | 2026-12-28 | Score 1 | — | Approved after manual review (author confirmation). 6 views. |
-| [GitHub Community](https://github.com/orgs/community/discussions/categories/programming-help) · Programming Help | Open-source developers and prospective contributors | [Contributor onboarding feedback](#github-community) | 2026-12-28 | [Discussion #216665](https://github.com/orgs/community/discussions/216665) | 2026-12-28 | 1 upvote | 6 | [Six responses on onboarding](#github-community-feedback). One automated acknowledgment excluded from the reply count. |
+| [GitHub Community](https://github.com/orgs/community/discussions/categories/programming-help) · Programming Help | Open-source developers and prospective contributors | [Contributor onboarding feedback](#github-community) | 2026-12-28 | [Discussion #216665](https://github.com/orgs/community/discussions/216665) | 2026-12-30 | 1 upvote | 11 | [Eleven responses on onboarding](#github-community-feedback). Excludes the automated acknowledgment and the author's replies. |
 
 Use the platform’s visible reaction count or score and note which measure you recorded. Count replies from other people. Summarize feedback and link any resulting issues or pull requests under Outcomes and next steps.
 
@@ -50,6 +50,16 @@ The author replied to both comments on 2026-12-28.
 
 - [Reply to keremuysal](https://github.com/orgs/community/discussions/216665#discussioncomment-20847859) — Thanked them for identifying where new contributors could get stuck and agreed that #215 would benefit from the test commands and a cleanup example.
 - [Reply to ArmanAZ44](https://github.com/orgs/community/discussions/216665#discussioncomment-20847875) — Acknowledged the need to highlight the Windows and audio device requirements in #216, suggested sharing verification with another contributor and agreed that the guide should explain how to contribute from a fork.
+
+### Feedback on December 29 and 30
+
+- [triple6xseven](https://github.com/orgs/community/discussions/216665#discussioncomment-20866986) preferred a single audio test with the exact command and passing output, followed by an optional standalone example.
+- [AbuSufian777](https://github.com/orgs/community/discussions/216665#discussioncomment-20868364) suggested explaining the generated signal, buffer layout and expected result, then letting newcomers change the input and add an assertion.
+- [trydavidqix](https://github.com/orgs/community/discussions/216665#discussioncomment-20875817) reported three passing isolated JUCE checks. Missing X11 and FreeType development packages prevented a full Linux processor test run.
+- [07essi](https://github.com/orgs/community/discussions/216665#discussioncomment-20889059) preferred #215 for its clear scope and lack of hardware requirements. They suggested making prerequisites, test commands, fixture cleanup, Linux dependencies and the fork workflow easier to find.
+- [kieuthuydang](https://github.com/orgs/community/discussions/216665#discussioncomment-20892002) suggested adding setup, a time estimate and a contact for questions to each first issue, with a checklist and a merged PR example. They also asked where newcomers tend to stop.
+
+The [Quickstart](../CONTRIBUTING.md#quickstart) now walks through a dry impulse test and a local exercise. The guide also links to a merged PR and identifies the Linux packages needed for JUCE.
 
 ## Follow-up
 
