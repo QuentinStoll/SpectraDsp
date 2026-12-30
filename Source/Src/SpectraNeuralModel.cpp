@@ -4,7 +4,9 @@
 #include <NAM/slimmable.h>
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -34,6 +36,29 @@ SpectraNeuralModel::LoadStatus SpectraNeuralModel::load(const std::string& json,
     }
 
     try {
+        if (parsed.contains("sample_rate")) {
+            const auto rate = parsed.at("sample_rate").get<double>();
+            if (!(rate >= 8000.0 && rate <= 384000.0)) {
+                return LoadStatus::Invalid;
+            }
+        }
+        const auto validWeights = [](const nlohmann::json& weights) {
+            return weights.is_array() && std::all_of(weights.begin(), weights.end(), [](const auto& weight) {
+                       return weight.is_number() && std::abs(weight.template get<double>()) <= std::numeric_limits<float>::max();
+                   });
+        };
+        if (!validWeights(parsed.at("weights"))) {
+            return LoadStatus::Invalid;
+        }
+        if (parsed.at("architecture") == "SlimmableContainer") {
+            for (const auto& entry : parsed.at("config").at("submodels")) {
+                const auto& nested = entry.at("model").at("weights");
+                if (nested.empty() || !validWeights(nested)) {
+                    return LoadStatus::Invalid;
+                }
+            }
+        }
+
         nam::DspLoadOptions options;
         // Skip the constructor prewarm: Reset below runs it once the host rate and
         // block size are known, still off the audio thread.

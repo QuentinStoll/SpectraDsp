@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -220,7 +221,8 @@ struct BranchWorker : public juce::Thread {
 };
 
 float ProfilerAudioProcessor::getParameterValue(const std::atomic<float>* parameter, float fallback) noexcept {
-    return parameter != nullptr ? parameter->load() : fallback;
+    const auto value = parameter != nullptr ? parameter->load() : fallback;
+    return std::isfinite(value) ? value : fallback;
 }
 
 bool ProfilerAudioProcessor::isCompatibleAmpModel(const RTNeural::Model<float>& model) {
@@ -903,6 +905,9 @@ void ProfilerAudioProcessor::tapTempo() {
 }
 
 void ProfilerAudioProcessor::setTempo(double bpm) {
+    if (!std::isfinite(bpm)) {
+        return;
+    }
     if (auto* parameter = _apvts.getParameter("tempo")) {
         const auto value = (float)juce::jlimit(40.0, 300.0, bpm);
         parameter->beginChangeGesture();
@@ -971,6 +976,9 @@ bool ProfilerAudioProcessor::isSceneStored(int index) const {
 }
 
 bool ProfilerAudioProcessor::recallScene(int index) {
+    if (index < 0 || index >= kSceneCount) {
+        return false;
+    }
     const auto scenes = _apvts.state.getChildWithName(kScenesId);
     juce::ValueTree scene;
     for (const auto& child : scenes) {
@@ -987,8 +995,15 @@ bool ProfilerAudioProcessor::recallScene(int index) {
         if (name == kSceneIndexId || name == kSceneSlotsId || name == kSceneRouteId) {
             continue;
         }
+        if (!sceneHolds(name.toString())) {
+            continue;
+        }
         if (auto* parameter = _apvts.getParameter(name.toString())) {
-            const auto value = (float)(double)scene.getProperty(name);
+            const auto normalized = static_cast<double>(scene.getProperty(name));
+            if (!(normalized >= 0.0 && normalized <= 1.0)) {
+                continue;
+            }
+            const auto value = static_cast<float>(normalized);
             if (std::abs(parameter->getValue() - value) > 1.0e-6f) {
                 parameter->beginChangeGesture();
                 parameter->setValueNotifyingHost(value);
@@ -1449,48 +1464,6 @@ void ProfilerAudioProcessor::setEqBypassed(bool bypassed) {
         eqChain.setBypassed<Peak4>(bypassed);
         eqChain.setBypassed<HighShelf>(bypassed);
     }
-}
-
-bool ProfilerAudioProcessor::loadIrIntoConvolvers(const void* data, size_t size) {
-    if (data == nullptr || size == 0) {
-        return false;
-    }
-
-    // Convolution reads a raw pointer later, on a background thread. Decode here, while the
-    // caller's buffer is still intact, and hand over a buffer the convolver owns.
-    auto stream = std::make_unique<juce::MemoryInputStream>(data, size, false);
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(std::move(stream)));
-    if (reader == nullptr || reader->numChannels < 1 || reader->lengthInSamples <= 0 || !(reader->sampleRate > 0.0)) {
-        return false;
-    }
-
-    constexpr juce::int64 kMaxIrSamples = 48000 * 30;
-    if (reader->lengthInSamples > kMaxIrSamples) {
-        return false;
-    }
-
-    const int length = static_cast<int>(reader->lengthInSamples);
-    const int channels = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
-    juce::AudioBuffer<float> decoded(channels, length);
-    if (!reader->read(decoded.getArrayOfWritePointers(), channels, 0, length)) {
-        return false;
-    }
-
-    const double rate = reader->sampleRate;
-    for (auto& convolver : _cabConvolvers) {
-        juce::AudioBuffer<float> impulse(decoded.getNumChannels(), decoded.getNumSamples());
-        for (int channel = 0; channel < decoded.getNumChannels(); ++channel) {
-            impulse.copyFrom(channel, 0, decoded, channel, 0, decoded.getNumSamples());
-        }
-        convolver.loadImpulseResponse(std::move(impulse),
-                                      rate,
-                                      juce::dsp::Convolution::Stereo::no,
-                                      juce::dsp::Convolution::Trim::yes,
-                                      juce::dsp::Convolution::Normalise::yes);
-    }
-    return true;
 }
 
 void ProfilerAudioProcessor::syncAmpCopies(bool force) {
@@ -2440,9 +2413,24 @@ void ProfilerAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
 }
 
 void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
+    if (data == nullptr || sizeInBytes <= 0 || sizeInBytes > 4 * 1024 * 1024) {
+        return;
+    }
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
         if (xml->hasTagName(_apvts.state.getType())) {
             auto tree = juce::ValueTree::fromXml(*xml);
+            for (const auto& child : tree) {
+                if (auto* parameter = _apvts.getParameter(child.getProperty("id").toString())) {
+                    const auto text = child.getProperty("value").toString().trim();
+                    auto cursor = text.getCharPointer();
+                    const auto value = juce::CharacterFunctions::readDoubleValue(cursor);
+                    const auto& range = parameter->getNormalisableRange();
+                    if (text.isEmpty() || !cursor.isEmpty() || !std::isfinite(value) ||
+                        value < range.start || value > range.end) {
+                        return;
+                    }
+                }
+            }
             const auto blockPrograms = tree.getProperty("blockPrograms").toString();
             storeChainLayout(SignalChain::Layout::fromPacked(readChainLayout(tree), readChainLayoutExtra(tree)));
             _slotBypassMask.store(readChainBypass(tree), std::memory_order_relaxed);
@@ -2609,15 +2597,15 @@ bool ProfilerAudioProcessor::loadIrFromMemory(const void* data, size_t size) {
     }
 
     const int slot = targetSlot(SignalChain::Stage::Cab);
+    if (!loadIrAtSlot(slot, data, size)) {
+        return false;
+    }
+
     if (slot < 0) {
         _irBytes.replaceAll(data, static_cast<size_t>(size));
         _irLoaded = true;
         _currentIRFile = juce::File{};
         return true;
-    }
-
-    if (!loadIrAtSlot(slot, data, size)) {
-        return false;
     }
 
     if (claimsSharedEngine(SignalChain::Stage::Cab, slot)) {
@@ -2630,7 +2618,7 @@ bool ProfilerAudioProcessor::loadIrFromMemory(const void* data, size_t size) {
 }
 
 bool ProfilerAudioProcessor::loadIRFile(const juce::File& file) {
-    if (!file.existsAsFile()) {
+    if (!file.existsAsFile() || file.getSize() > static_cast<juce::int64>(kMaxIrBytes)) {
         return false;
     }
 
@@ -2699,21 +2687,63 @@ std::unique_ptr<RTNeural::Model<float>> ProfilerAudioProcessor::parseAmpModel(co
     std::memcpy(bytes.data(), data, size);
     std::unique_ptr<RTNeural::Model<float>> loadedAmp;
     try {
-        const auto parsed = nlohmann::json::parse(std::string(bytes.data(), bytes.size()));
-        if (metadata != nullptr) {
-            auto gainFromDecibels = [&parsed](const char* key) {
-                if (!parsed.contains(key) || !parsed.at(key).is_number()) {
-                    return 1.0f;
-                }
-                return juce::Decibels::decibelsToGain(static_cast<float>(parsed.at(key).get<double>()));
-            };
-
-            metadata->inputSkip = 0;
-            if (parsed.contains("in_skip") && parsed.at("in_skip").is_number()) {
-                metadata->inputSkip = juce::jmax(0, juce::roundToInt(parsed.at("in_skip").get<double>()));
+        const auto parsed = nlohmann::json::parse(bytes.begin(), bytes.end());
+        // RTNeural constructs layers from the declared shapes before checking the weights.
+        const auto dimensions = [](const nlohmann::json& shape) {
+            if (!shape.is_array() || shape.empty()) {
+                return 0;
             }
-            metadata->inputGain = gainFromDecibels("in_gain");
-            metadata->outputGain = gainFromDecibels("out_gain");
+            const auto checked = [](const nlohmann::json& value) {
+                return value.is_number_integer() && value >= 1 && value <= 4096 ? value.get<int>() : 0;
+            };
+            const auto width = checked(shape.back());
+            return shape.size() == 4 ? width * checked(shape[2]) : width;
+        };
+        const auto& layers = parsed.at("layers");
+        if (dimensions(parsed.at("in_shape")) != 1 || !layers.is_array() || layers.empty() || layers.size() > 256) {
+            return nullptr;
+        }
+        const auto validWeights = [](const auto& self, const nlohmann::json& weights, int depth) -> bool {
+            if (weights.is_number()) {
+                return std::abs(weights.get<double>()) <= std::numeric_limits<float>::max();
+            }
+            return depth < 8 && weights.is_array() && !weights.empty() &&
+                   std::all_of(weights.begin(), weights.end(), [&](const auto& child) {
+                       return self(self, child, depth + 1);
+                   });
+        };
+        int inputs = 1;
+        for (const auto& layer : layers) {
+            const int outputs = dimensions(layer.at("shape"));
+            if (outputs <= 0 || outputs > 4096) {
+                return nullptr;
+            }
+            const auto& weights = layer.at("weights");
+            if (!weights.is_array() || !validWeights(validWeights, weights, 0)) {
+                return nullptr;
+            }
+            if (layer.at("type") == "dense" || layer.at("type") == "time-distributed-dense") {
+                const auto& matrix = weights.at(0);
+                if (!matrix.is_array() || matrix.size() != static_cast<size_t>(inputs) ||
+                    !std::all_of(matrix.begin(), matrix.end(), [outputs](const auto& row) {
+                        return row.is_array() && row.size() == static_cast<size_t>(outputs);
+                    }) ||
+                    (weights.size() > 1 && (!weights.at(1).is_array() || weights.at(1).size() != static_cast<size_t>(outputs)))) {
+                    return nullptr;
+                }
+            }
+            inputs = outputs;
+        }
+        if (metadata != nullptr) {
+            const auto inputGain = parsed.value("in_gain", 0.0);
+            const auto outputGain = parsed.value("out_gain", 0.0);
+            const auto skip = parsed.value("in_skip", 0.0);
+            if (std::abs(inputGain) > 120.0 || std::abs(outputGain) > 120.0 || skip < 0.0 || skip > 1.0) {
+                return nullptr;
+            }
+            metadata->inputSkip = juce::roundToInt(skip);
+            metadata->inputGain = juce::Decibels::decibelsToGain(static_cast<float>(inputGain));
+            metadata->outputGain = juce::Decibels::decibelsToGain(static_cast<float>(outputGain));
         }
         loadedAmp = RTNeural::json_parser::parseJson<float>(parsed);
     } catch (const std::exception& e) {
@@ -2754,11 +2784,14 @@ bool ProfilerAudioProcessor::publishAmpModel(std::unique_ptr<RTNeural::Model<flo
 }
 
 juce::String ProfilerAudioProcessor::fidelityNoteFromModel(const void* data, size_t size) {
-    if (data == nullptr || size < 2 || size > 32 * 1024 * 1024) {
+    if (data == nullptr || size < 2 || size > SpectraAmp::kMaxModelBytes) {
         return {};
     }
     const auto* bytes = static_cast<const char*>(data);
     if (bytes[0] != '{') {
+        return {};
+    }
+    if (!juce::CharPointer_UTF8::isValidString(bytes, static_cast<int>(size))) {
         return {};
     }
     const auto parsed = juce::JSON::parse(juce::String::fromUTF8(bytes, static_cast<int>(size)));
@@ -2796,24 +2829,17 @@ juce::String ProfilerAudioProcessor::fidelityNoteFromModel(const void* data, siz
 
 bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, const juce::File& sourceFile) {
     ZoneScopedN("Load amp model");
+    if (data == nullptr || size == 0 || size > SpectraAmp::kMaxModelBytes) {
+        return false;
+    }
     const int slot = targetSlot(SignalChain::Stage::Amp);
     if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Amp, slot)) {
         return installAmpAtSlot(slot, data, size, sourceFile);
     }
-    if (slot >= 0) {
-        _ampOwner.store(slot, std::memory_order_relaxed);
-    }
-
-    if (data == nullptr || size == 0) {
-        _ampFidelity.clear();
-        return false;
-    }
-
-    const auto note = fidelityNoteFromModel(data, size);
-    _ampModelBytes.replaceAll(data, static_cast<size_t>(size));
     const auto status = _spectraAmp.load(data, size);
     if (status == SpectraAmp::LoadStatus::Loaded) {
-        _ampFidelity = note;
+        _ampFidelity = fidelityNoteFromModel(data, size);
+        _ampOwner.store(slot, std::memory_order_relaxed);
         {
             const juce::ScopedLock ampLock(_ampModelLock);
             _neuralAmp = nullptr;
@@ -2831,28 +2857,22 @@ bool ProfilerAudioProcessor::installAmpPayload(const void* data, size_t size, co
     }
 
     if (status == SpectraAmp::LoadStatus::Invalid) {
-        _ampModelBytes.reset();
-        _ampFidelity.clear();
         return false;
     }
 
     AmpModelMetadata metadata;
     auto loadedAmp = parseAmpModel(data, size, &metadata);
     if (loadedAmp == nullptr) {
-        _ampModelBytes.reset();
-        _ampFidelity.clear();
         return false;
     }
 
     _spectraAmp.clear();
     const auto loaded = publishAmpModel(std::move(loadedAmp), sourceFile, metadata);
     if (loaded) {
-        _ampFidelity = note;
+        _ampFidelity = fidelityNoteFromModel(data, size);
+        _ampOwner.store(slot, std::memory_order_relaxed);
         syncAmpCopies(true);
         updateReportedLatency();
-    } else {
-        _ampModelBytes.reset();
-        _ampFidelity.clear();
     }
     return loaded;
 }
@@ -2881,12 +2901,7 @@ bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) 
     ZoneScopedN("Load pedal model");
     const int slot = targetSlot(SignalChain::Stage::Pedal);
     const bool shared = claimsSharedEngine(SignalChain::Stage::Pedal, slot);
-    if (data == nullptr || size == 0) {
-        if (shared) {
-            _pedalFidelity.clear();
-        } else if (slot >= 0) {
-            _slotMeta[static_cast<size_t>(slot)].pedalNote.clear();
-        }
+    if (data == nullptr || size == 0 || size > SpectraAmp::kMaxModelBytes) {
         return false;
     }
 
@@ -3003,7 +3018,7 @@ void ProfilerAudioProcessor::ensurePedalInChain() {
 }
 
 bool ProfilerAudioProcessor::loadAmpFile(const juce::File& file) {
-    if (!file.existsAsFile()) {
+    if (!file.existsAsFile() || file.getSize() > SpectraAmp::kMaxModelBytes) {
         return false;
     }
 
@@ -3025,6 +3040,9 @@ bool ProfilerAudioProcessor::loadAmpFile(const juce::File& file) {
 }
 
 void ProfilerAudioProcessor::setAmpCondition(int profile, float amountPercent) {
+    if (!std::isfinite(amountPercent)) {
+        return;
+    }
     const auto index = static_cast<float>(juce::jlimit(AmpCondition::kOff, AmpCondition::kRaw, profile));
     const auto amount = juce::jlimit(0.0f, 100.0f, amountPercent);
     if (auto* parameter = _apvts.getParameter("conditionProfile")) {
@@ -3343,7 +3361,6 @@ void ProfilerAudioProcessor::unloadAmpFile() {
         _ampOutputGain = 1.0f;
         _neuralAmp = nullptr;
         _ampCopies.clear();
-        _ampModelBytes.reset();
         _ampFileLoaded = false;
         _currentAmpFile = juce::File{};
         _activeAmpProfileId.clear();
@@ -3582,8 +3599,13 @@ void ProfilerAudioProcessor::applyPresetDocument(const Preset& preset) {
             continue;
         }
         if (auto* parameter = _apvts.getParameter(id)) {
+            const auto numeric = static_cast<double>(value);
+            const auto& range = parameter->getNormalisableRange();
+            if (!(numeric >= range.start && numeric <= range.end)) {
+                continue;
+            }
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(static_cast<double>(value))));
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(numeric)));
             parameter->endChangeGesture();
         }
     }
