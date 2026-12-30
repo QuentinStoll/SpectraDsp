@@ -6,6 +6,10 @@ Notable changes for every published release are recorded below, newest first. Re
 
 ### Fixed
 
+- Troubleshooting logs work. Allowing them in Settings now writes one file per session in the `Logs` folder, and the 20 newest are kept. Nothing is sent. The setting was saved before but had no effect outside one developer's computer.
+- Identifiable data in logs (previously Hardware info in logs) decides whether a log holds hardware details and full paths. When refused, the user's home folder is written as `~`.
+- The Tracy client is pinned to release 0.15.1. The previous pin was a development snapshot whose protocol no released profiler could read, so connecting and exporting failed.
+- Leaving the `debug` build preset turns Tracy profiling off again in the same build folder.
 - Amp and pedal cloning keeps the gain and Drive where they are set. The return level is normalized, a Helix clock slip is removed, and a take NAM would refuse is stopped before upload.
 - Cloning renews the signed-in session before the take and before the upload, so an expired token no longer drops a finished recording.
 - Opening a finished capture from Library keeps the signed download token, so Windows no longer reports that the pack could not be downloaded.
@@ -15,6 +19,10 @@ Notable changes for every published release are recorded below, newest first. Re
 
 ### Added
 
+- Settings has an Open log directory button.
+- When the standalone crashes, a window offers to create a GitHub issue with the report already filled in, to open the log folder, or to restart. The report stays on the computer until the user submits it. In a DAW, the host keeps its own crash handling.
+- The `debug` preset names its Tracy zones, marks one frame per audio block, and sends the log messages, so CSV and native exports hold useful data. See [docs/profiling.md](docs/profiling.md).
+- The wiki has a Benchmarks page that compares latency and processing cost between versions, written by the CI.
 - Presets travel as one `.spectrapreset` file: right-click a preset to export it, right-click the list to import one. The file names the captures it plays, so a missing one is named on another computer.
 - Presets can be shared on spectradsp.com from the software (right-click, Share on spectradsp.com), and presets from the site can be taken without leaving the software (right-click the list, Get presets from spectradsp.com). A preset that plays a private capture cannot be shared.
 - Factory presets: official presets and the free official captures they play download at launch, without an account, and stay after signing out. They appear under Factory in the preset list, cannot be changed, and Save as my preset makes an editable copy.

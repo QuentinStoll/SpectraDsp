@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <thread>
+#include <tracy/Tracy.hpp>
 #include <vector>
 
 #if JUCE_WINDOWS
@@ -1209,6 +1210,8 @@ void ProfilerAudioProcessorEditor::parameterChanged(const juce::String& paramete
 }
 
 void ProfilerAudioProcessorEditor::timerCallback() {
+    FrameMarkNamed("Interface");
+    ZoneScopedN("Interface update");
     _ui->signalChain.setIoMeterLevels(_audioProcessor.getRmsLevelInput(), _audioProcessor.getRmsLevelOutput());
     updateChainStatus();
     if (_hostChromePasses < kHostChromeRetryLimit) {

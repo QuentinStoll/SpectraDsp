@@ -235,6 +235,10 @@ To rerun the audio processor cases after building, use `ctest --test-dir build -
 
 The [CI workflow](.github/workflows/CI.yml) defines Windows, Linux, and macOS test jobs, plus a Windows coverage job. A manual workflow dispatch on `Main` publishes installers on the GitHub Release. Commits on `Main` publish the 48 kHz latencies and realtime ratios at https://quentinstoll.github.io/SpectraDsp/dev/bench/.
 
+### Profiling and benchmarks
+
+[docs/profiling.md](docs/profiling.md) explains how to profile a `debug` build with Tracy and export the results. The [Benchmarks wiki page](https://github.com/QuentinStoll/SpectraDsp/wiki/Benchmarks) compares latency and processing cost between versions.
+
 ## Contributing
 
 Contributions to code, tests, documentation, and compatibility testing are welcome.

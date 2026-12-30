@@ -6,6 +6,7 @@ set(PROFILER_TEST_SOURCES
     ProfileManagerTests.cpp
     PresetCatalogTests.cpp
     LoggingTests.cpp
+    DiagnosticsTests.cpp
     NotificationBannerTests.cpp
     UiSettingsTests.cpp
     MarketplaceClientTests.cpp
@@ -27,6 +28,8 @@ add_executable(ProfilerTests EXCLUDE_FROM_ALL
     ${PROFILER_TEST_SOURCES}
     ../Source/Src/Components/NotificationBanner.cpp
     ../Source/Src/Logging.cpp
+    ../Source/Src/Diagnostics.cpp
+    ../Source/Src/CrashReporter.cpp
     ../Source/Src/AmpCapture.cpp
     ../Source/Src/PluginProcessor.cpp
     ../Source/Src/ChainBlocks.cpp
@@ -301,6 +304,24 @@ endfunction()
 add_profiler_ui_settings_test(DefaultsAndNormalisation "ui settings defaults and normalisation")
 add_profiler_ui_settings_test(Persistence "ui settings persistence")
 add_profiler_ui_settings_test(InvalidJson "ui settings invalid JSON")
+
+function(add_profiler_diagnostics_test test_name case_name)
+    add_test(NAME ProfilerTests.Diagnostics.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_diagnostics_test(LogFollowsSettings "diagnostics log follows the settings")
+add_profiler_diagnostics_test(PruneFiles "diagnostics keeps the newest files")
+add_profiler_diagnostics_test(CrashCommandLine "crash report opens only our own files")
+add_profiler_diagnostics_test(CrashIssue "crash issue is filled in and fits an address")
+
+# These cases rewrite the same settings file.
+set_tests_properties(
+    ProfilerTests.UiSettings.DefaultsAndNormalisation
+    ProfilerTests.UiSettings.Persistence
+    ProfilerTests.UiSettings.InvalidJson
+    ProfilerTests.Diagnostics.LogFollowsSettings
+    PROPERTIES RESOURCE_LOCK ui_settings)
 
 function(add_profiler_notification_banner_test test_name case_name)
     add_test(NAME ProfilerTests.NotificationBanner.${test_name}

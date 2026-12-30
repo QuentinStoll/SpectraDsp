@@ -46,6 +46,11 @@ class SettingsView : public juce::Component {
     CustomComboBox _troubleshootingMenu;
     juce::Label _hardwareInfoLabel;
     CustomComboBox _hardwareInfoMenu;
+    juce::Label _logFilesLabel;
+    CustomTextButton _openLogsButton{"Open log directory"};
+#if JUCE_DEBUG
+    CustomTextButton _crashButton{"! Crash app !"};
+#endif
     juce::Label _neuralQualityLabel;
     CustomComboBox _neuralQualityMenu;
     juce::Label _languageLabel;
