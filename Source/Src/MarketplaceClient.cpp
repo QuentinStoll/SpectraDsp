@@ -177,9 +177,9 @@ juce::String messageFor(Status status, bool mfaCall) {
             return mfaCall ? tr("Enter the 6-digit code.")
                            : tr("The sign-in request is invalid.");
         case Status::Unavailable:
-            return tr("Sign-in is unavailable right now.");
+            return tr("The marketplace is unavailable. Try again later.");
         case Status::TransportError:
-            return tr("Could not reach spectradsp.com.");
+            return tr("Could not reach spectradsp.com. Check your connection and try again.");
         case Status::InsufficientCredits:
             return tr("No amp trainings left. Buy a pack at spectradsp.com/training.");
         case Status::Unexpected:
@@ -248,7 +248,7 @@ LoginResult parseLoginBody(int statusCode, const juce::MemoryBlock& body, bool m
     if (result.status == Status::Success) {
         if (!readSession(parsed, result.session)) {
             result.status = Status::Unexpected;
-            result.message = tr("The sign-in response did not include a session.");
+            result.message = tr("The sign-in response did not include a session. Try again later.");
             result.session = {};
         }
         return result;
@@ -341,7 +341,7 @@ LoginResult Client::submitCode(const juce::String& factorId,
     } else if (result.status == Status::BadRequest) {
         result.message = tr("Enter the 6-digit code.");
     } else if (result.status == Status::Unavailable) {
-        result.message = tr("Sign-in is unavailable right now.");
+        result.message = messageFor(result.status, true);
     }
     return result;
 }
@@ -387,9 +387,9 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     }
 
     if (result.status != Status::Success) {
-        result.message = result.status == Status::TransportError
-                             ? tr("Could not reach spectradsp.com.")
-                             : tr("Could not load your marketplace library.");
+        result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not load your marketplace library. Refresh the library to try again.");
         return result;
     }
 
@@ -433,9 +433,9 @@ LibraryResult Client::loadLibrary(Session& session) const {
 
     const auto refreshed = refresh(session.refreshToken);
     if (refreshed.status != Status::Success) {
-        result.status = Status::Unauthorized;
+        result.status = refreshed.status;
         result.items.clear();
-        result.message = tr("Your session has expired. Sign in again.");
+        result.message = refreshed.message;
         return result;
     }
 
@@ -485,8 +485,8 @@ DownloadResult Client::download(const juce::String& fileUrl, const juce::String&
 
     if (result.status == Status::Unauthorized) {
         result.message = tr("Your session has expired. Sign in again.");
-    } else if (result.status == Status::TransportError) {
-        result.message = tr("Could not reach spectradsp.com.");
+    } else if (result.status == Status::TransportError || result.status == Status::Unavailable) {
+        result.message = messageFor(result.status, false);
     } else {
         result.message = tr("Could not download this pack.");
     }
@@ -587,7 +587,10 @@ AmpStatusResult statusFrom(const HttpResponse& response, bool keyCall) {
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
     if (result.status != Status::Success) {
         const auto error = jsonString(parsed, "error");
-        result.message = error.isNotEmpty() ? error : tr("Could not read the amp clone.");
+        result.message = error.isNotEmpty() ? error
+                         : result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not read the amp clone.");
         return result;
     }
     result.state = jsonString(parsed, "status");
@@ -705,8 +708,9 @@ FactoryResult Client::fetchFactory() const {
     const auto response = _transport->send("GET", _apiBaseUrl + "/api/v1/plugin/factory", {}, {});
     result.status = statusFromCode(response.statusCode, false);
     if (result.status != Status::Success) {
-        result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                                                                 : tr("Could not load the factory content.");
+        result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not load the factory content.");
         return result;
     }
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
@@ -765,8 +769,9 @@ PresetListResult Client::listPresets(const juce::String& scope, const juce::Stri
     const auto response = _transport->send("GET", url, {}, {});
     result.status = statusFromCode(response.statusCode, false);
     if (result.status != Status::Success) {
-        result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                                                                 : tr("Could not load the presets.");
+        result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not load the presets.");
         return result;
     }
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
@@ -831,8 +836,9 @@ DownloadResult Client::downloadPreset(const juce::String& presetId) const {
         result.body = response.body;
         return result;
     }
-    result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                                                             : tr("Could not download this preset.");
+    result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                         ? messageFor(result.status, false)
+                         : tr("Could not download this preset.");
     return result;
 }
 
@@ -881,10 +887,13 @@ CaptureResult Client::publishPreset(const juce::String& accessToken,
         return result;
     }
     const auto error = jsonString(parsed, "error");
-    result.message = result.status == Status::Unauthorized     ? tr("Your session has expired. Sign in again.")
-                     : result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                     : error.isNotEmpty()                      ? error
-                                                               : tr("Could not share the preset.");
+    if (result.status == Status::Unauthorized) {
+        result.message = tr("Your session has expired. Sign in again.");
+    } else if (result.status == Status::TransportError || result.status == Status::Unavailable) {
+        result.message = messageFor(result.status, false);
+    } else {
+        result.message = error.isNotEmpty() ? error : tr("Could not share the preset.");
+    }
     return result;
 }
 

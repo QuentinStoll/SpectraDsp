@@ -1,5 +1,6 @@
 #include "Modules/FileAssetsModule.h"
 
+#include "Localisation.h"
 #include "Stylesheet.h"
 
 FileAssetsModule::FileAssetsModule(juce::String title,
@@ -51,10 +52,10 @@ void FileAssetsModule::refreshFileState() {
         _cards[index]->setFileState(status, file);
 
         if (issueMessage.isEmpty() && status == FileStatusCard::Status::Error) {
-            issueMessage = slot.cardOptions.title + " file does not exist: " + file.getFullPathName();
+            issueMessage = tr("File missing: {0}. Select it again.", {file.getFileName()});
             issueType = NotificationBanner::Type::Error;
         } else if (issueMessage.isEmpty() && status == FileStatusCard::Status::Warning) {
-            issueMessage = slot.cardOptions.title + " file is referenced but not loaded: " + file.getFullPathName();
+            issueMessage = tr("Could not load {0}. Choose another file.", {file.getFileName()});
             issueType = NotificationBanner::Type::Warning;
         }
     }
@@ -154,12 +155,15 @@ void FileAssetsModule::chooseFile(size_t slotIndex) {
                                       safeThis->_notificationBanner.showMessage(selectedSlot.successMessage,
                                                                                 NotificationBanner::Type::Success,
                                                                                 5000);
-                                  } else if (!loadedSuccessfully && file.existsAsFile()) {
-                                      if (selectedSlot.failureMessage.isNotEmpty()) {
+                                  } else if (!loadedSuccessfully && file != juce::File{}) {
+                                      if (!file.existsAsFile()) {
+                                          safeThis->showIssue(tr("File missing: {0}. Select it again.", {file.getFileName()}),
+                                                              NotificationBanner::Type::Error);
+                                      } else if (selectedSlot.failureMessage.isNotEmpty()) {
                                           safeThis->showIssue(selectedSlot.failureMessage,
                                                               NotificationBanner::Type::Error);
                                       } else {
-                                          safeThis->showIssue("Could not load file: " + file.getFullPathName(),
+                                          safeThis->showIssue(tr("Could not load {0}. Choose another file.", {file.getFileName()}),
                                                               NotificationBanner::Type::Error);
                                       }
                                   }
