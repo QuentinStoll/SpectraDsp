@@ -432,6 +432,27 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(layout.atSlot(5) == SignalChain::Stage::Amp);
         expect(layout.slotFor(SignalChain::Stage::Cab) < 0);
 
+        constexpr char model[] =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
+        expect(processor.loadAmpFromMemory(model, sizeof(model) - 1));
+        expect(processor.isAmpLoadedAt(5));
+        auto broken = *processor.getPresetManager().getPreset(0);
+        broken.blockPrograms = "a~5~1~3~1~0~0~broken-amp";
+        juce::MemoryBlock cipher(16, true);
+        expect(processor.getProfileCatalog().storeCipher("broken-amp", "Broken", ProfileCatalog::Kind::Amp,
+                                                         cipher, 0, 0.0f, false));
+        expect(processor.getPresetManager().savePreset(broken, &error), error);
+        expect(processor.missingCaptures(broken).empty());
+        expect(processor.applyPreset(0, &error));
+        expect(error.isNotEmpty(), "An unreadable capture must produce a warning.");
+        expect(!processor.isAmpLoadedAt(5), "The failed block must not play the previous amp.");
+        expectEquals(processor.getActiveAmpProfileId(), juce::String("broken-amp"),
+                     "The reference must survive so the preset can be repaired.");
+
+        if (!processor.isSpectraLoaded()) {
+            expect(error.containsIgnoreCase("engine"), error);
+        }
+
         const auto savedFile = presets.findChildFiles(juce::File::findFiles, false, "*.spectrapreset")[0];
         const auto json = savedFile.loadFileAsString();
         expect(json.contains("ampProfileId"));

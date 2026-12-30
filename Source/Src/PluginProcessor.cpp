@@ -3113,7 +3113,7 @@ bool ProfilerAudioProcessor::beginIrCapture(juce::String* errorMessage) {
     }
     if (!_spectra.isLoaded()) {
         if (errorMessage != nullptr) {
-            *errorMessage = tr("SpectraDsp is not loaded.");
+            *errorMessage = tr("The Spectra engine is unavailable. Reinstall Spectra and restart it.");
         }
         return false;
     }
@@ -3411,7 +3411,7 @@ bool ProfilerAudioProcessor::applyProfile(int profileIndex, juce::String* errorM
 
     const auto* profile = _profileManager.getProfile(profileIndex);
     const auto values = _profileManager.getProfileValues(profileIndex);
-    applyProfileFileValues(values);
+    applyProfileFileValues(values, errorMessage);
 
     _appliedProfileId = profile != nullptr ? profile->id : juce::String{};
     return true;
@@ -3432,35 +3432,33 @@ void ProfilerAudioProcessor::syncLoadedFilesWithCurrentProfile() {
     _appliedProfileId = profile->id;
 }
 
-void ProfilerAudioProcessor::applyProfileFileValues(const juce::NamedValueSet& values) {
-    if (const auto* irPath = values.getVarPointer("irPath")) {
-        const auto irPathText = irPath->toString().trim();
-        const auto irFile = juce::File(irPathText);
-        if (irPathText.isEmpty()) {
-            unloadIRFile();
-        } else if (irFile.existsAsFile()) {
-            loadIRFile(irFile);
-        } else {
-            unloadIRFile();
-            _currentIRFile = irFile;
-        }
-    } else {
+void ProfilerAudioProcessor::applyProfileFileValues(const juce::NamedValueSet& values, juce::String* warning) {
+    juce::StringArray failed;
+    const auto irPath = values["irPath"].toString().trim();
+    if (irPath.isEmpty() || !loadIRFile(juce::File(irPath))) {
         unloadIRFile();
+        if (irPath.isNotEmpty()) {
+            _currentIRFile = juce::File(irPath);
+            failed.add(_currentIRFile.getFileName());
+        }
     }
 
-    if (const auto* ampPath = values.getVarPointer("ampPath")) {
-        const auto ampPathText = ampPath->toString().trim();
-        const auto ampFile = juce::File(ampPathText);
-        if (ampPathText.isEmpty()) {
-            unloadAmpFile();
-        } else if (ampFile.existsAsFile()) {
-            loadAmpFile(ampFile);
+    const auto ampPath = values["ampPath"].toString().trim();
+    if (ampPath.isEmpty() || !loadAmpFile(juce::File(ampPath))) {
+        const auto slot = targetSlot(SignalChain::Stage::Amp);
+        if (slot >= 0) {
+            clearAmpSlot(slot);
         } else {
             unloadAmpFile();
-            _currentAmpFile = ampFile;
         }
-    } else {
-        unloadAmpFile();
+        if (ampPath.isNotEmpty()) {
+            _currentAmpFile = juce::File(ampPath);
+            failed.add(_currentAmpFile.getFileName());
+        }
+    }
+    if (warning != nullptr) {
+        *warning = failed.isEmpty() ? juce::String{}
+                                    : tr("Could not load {0}. Check the files and reload the profile.", {failed.joinIntoString(", ")});
     }
 }
 
@@ -3746,7 +3744,7 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
     _liveCab.store(-1, std::memory_order_relaxed);
 
     if (snapshot.blockPrograms.isNotEmpty()) {
-        readBlockPrograms(snapshot.blockPrograms);
+        readBlockPrograms(snapshot.blockPrograms, &profileError);
     } else {
         if (snapshot.ampProfileId.isNotEmpty()) {
             if (!loadCatalogProfile(ProfileCatalog::Kind::Amp, snapshot.ampProfileId, &profileError)) {
@@ -3791,11 +3789,15 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
         for (const auto& capture : missing) {
             titles.add(capture.title.isNotEmpty() ? capture.title : tr("an unknown capture"));
         }
-        profileError = snapshot.readOnly ? tr("This factory preset needs {0}. It downloads with the factory content.",
-                                              {titles.joinIntoString(", ")})
-                                         : tr("This preset needs {0}. Get it on the marketplace.", {titles.joinIntoString(", ")});
+        const auto missingMessage = snapshot.readOnly
+                                        ? tr("This factory preset needs {0}. It downloads with the factory content.",
+                                             {titles.joinIntoString(", ")})
+                                        : tr("This preset needs {0}. Get it on the marketplace.", {titles.joinIntoString(", ")});
+        const auto downloadMessage = tr("Download this profile from your library.");
+        profileError = profileError.isEmpty() || profileError == downloadMessage ? missingMessage
+                                                                                 : missingMessage + " " + profileError;
     }
-    if (profileError.isNotEmpty() && errorMessage != nullptr) {
+    if (errorMessage != nullptr) {
         *errorMessage = profileError;
     }
     return true;
@@ -3855,6 +3857,13 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
         return false;
     }
 
+    if (!_spectra.isLoaded()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = tr("The Spectra engine is unavailable. Reinstall Spectra and restart it.");
+        }
+        return false;
+    }
+
     // Après un redémarrage, la session enregistrée suffit à rouvrir le moteur, sans internet.
     Marketplace::Session session;
     if (Marketplace::loadSession(Marketplace::defaultSessionFile(), session)) {
@@ -3902,9 +3911,8 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
 
     if (!loaded) {
         if (errorMessage != nullptr) {
-            *errorMessage = kind == ProfileCatalog::Kind::Amp     ? tr("Could not decrypt this amp profile.")
-                            : kind == ProfileCatalog::Kind::Pedal ? tr("Could not decrypt this pedal profile.")
-                                                                  : tr("Could not decrypt this IR profile.");
+            *errorMessage = opened ? tr("Invalid profile data. Download the profile again from your library.")
+                                   : tr("Could not open this profile. Check your account and download it again.");
         }
         return false;
     }
