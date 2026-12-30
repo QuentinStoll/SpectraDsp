@@ -4,6 +4,8 @@ This policy covers the public SpectraDSP plugin, standalone application, Marketp
 
 ## Maintainers and responsibilities
 
+The founding team maintains SpectraDSP: [QuentinStoll](https://github.com/QuentinStoll), [LaurntZhang](https://github.com/LaurntZhang), [RychlewL](https://github.com/RychlewL), and [LeCentenaire](https://github.com/LeCentenaire). These four maintainers are the founding team members referred to in the contribution and approval rules below.
+
 | Role | Responsibilities |
 |---|---|
 | Repository owner | Maintains repository settings and access, designates maintainers and release coordinators, and resolves disagreements that maintainers cannot settle. |
