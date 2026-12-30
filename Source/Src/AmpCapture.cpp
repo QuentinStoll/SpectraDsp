@@ -158,7 +158,7 @@ bool loadReamp(const juce::File& file, std::vector<float>& samples, juce::String
         setError(errorMessage, tr("Could not read {0}.", {file.getFileName()}));
         return false;
     }
-    if (std::abs(reader->sampleRate - kSampleRate) > 0.5) {
+    if (!std::isfinite(reader->sampleRate) || std::abs(reader->sampleRate - kSampleRate) > 0.5) {
         setError(errorMessage, tr("The reamp file must be 48 kHz."));
         return false;
     }
@@ -169,7 +169,10 @@ bool loadReamp(const juce::File& file, std::vector<float>& samples, juce::String
 
     const auto frames = static_cast<int>(reader->lengthInSamples);
     juce::AudioBuffer<float> buffer(1, frames);
-    if (!reader->read(&buffer, 0, frames, 0, true, false)) {
+    if (reader->numChannels == 0 || !reader->read(&buffer, 0, frames, 0, true, false) ||
+        !std::all_of(buffer.getReadPointer(0), buffer.getReadPointer(0) + frames, [](float sample) {
+            return std::isfinite(sample);
+        })) {
         setError(errorMessage, tr("Could not decode {0}.", {file.getFileName()}));
         return false;
     }
