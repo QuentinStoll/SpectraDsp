@@ -48,6 +48,7 @@ struct Listener {
     virtual ~Listener() = default;
     virtual void stageLooper(Action action) = 0;
     virtual void stageTap(double seconds) = 0;
+    virtual void stageParameter(int) noexcept {}
 };
 
 struct Event {

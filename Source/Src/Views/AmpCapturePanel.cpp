@@ -694,6 +694,7 @@ void AmpCapturePanel::finish() {
 }
 
 void AmpCapturePanel::trainingStarted(const juce::String& jobId, const juce::String& name) {
+    _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Capture uploaded. Training requested.");
     _cloudJobId = jobId;
     _cloudTitle = name;
     _polling = true;
@@ -718,6 +719,7 @@ void AmpCapturePanel::uploadClone(std::shared_ptr<std::vector<float>> recorded,
     _mode = Mode::None;
     refreshButtons();
     setStatus(tr("Saving the take, then uploading it..."));
+    _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Saving and uploading the capture.");
 
     auto stem = name.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ").trim();
     const auto folder = capturesFolder().getChildFile(
@@ -731,6 +733,7 @@ void AmpCapturePanel::uploadClone(std::shared_ptr<std::vector<float>> recorded,
         auto fail = [safeThis](juce::String message) {
             juce::MessageManager::callAsync([safeThis, message]() {
                 if (safeThis != nullptr) {
+                    safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Capture save or upload failed.");
                     safeThis->showResult(message);
                 }
             });
@@ -744,6 +747,7 @@ void AmpCapturePanel::uploadClone(std::shared_ptr<std::vector<float>> recorded,
         juce::MessageManager::callAsync([safeThis, folder]() {
             if (safeThis != nullptr) {
                 safeThis->_lastFolder = folder;
+                safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Capture saved locally.");
                 safeThis->refreshButtons();
             }
         });
@@ -856,6 +860,7 @@ void AmpCapturePanel::pollCloud() {
             }
             safeThis->_pollBusy = false;
             if (ready) {
+                safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Trained capture downloaded.");
                 safeThis->_polling = false;
                 safeThis->stopTimer();
                 // Ampli comme pédale : le clone rejoint le catalogue local et se rouvre hors ligne.
@@ -883,6 +888,7 @@ void AmpCapturePanel::pollCloud() {
                 return;
             }
             if (state == "failed" || state == "error") {
+                safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Capture training or download failed.");
                 safeThis->_polling = false;
                 safeThis->stopTimer();
                 safeThis->setStatus(message.isNotEmpty() ? message : tr("Training failed."));

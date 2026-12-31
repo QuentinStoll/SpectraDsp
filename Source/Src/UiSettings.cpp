@@ -1,5 +1,7 @@
 #include "UiSettings.h"
 
+#include <atomic>
+
 #include "SettingsPath.h"
 
 namespace {
@@ -8,6 +10,9 @@ const juce::Identifier troubleshootingSettingId{"troubleshootingSetting"};
 const juce::Identifier hardwareInfoSettingId{"hardwareInfoSetting"};
 const juce::Identifier neuralQualitySettingId{"neuralQualitySetting"};
 const juce::Identifier languageSettingId{"languageSetting"};
+std::atomic<unsigned> logRevision{1};
+std::atomic<bool> troubleshootingSaveFailed{false};
+std::atomic<bool> hardwareInfoSaveFailed{false};
 
 constexpr int defaultToggleSetting = 1;
 constexpr int firstToggleSetting = 1;
@@ -36,7 +41,7 @@ juce::DynamicObject loadUiSettingsObject() {
     return settingsObject;
 }
 
-void saveUiSettingsObject(const juce::DynamicObject& settingsObject) {
+bool saveUiSettingsObject(const juce::DynamicObject& settingsObject) {
     juce::String json = "{";
     bool firstProperty = true;
 
@@ -60,7 +65,7 @@ void saveUiSettingsObject(const juce::DynamicObject& settingsObject) {
     appendProperty(languageSettingId);
 
     json << "}";
-    getUiSettingsFile().replaceWithText(json);
+    return getUiSettingsFile().replaceWithText(json);
 }
 
 int normaliseToggleSetting(int settingId) {
@@ -95,6 +100,8 @@ void saveLanguageSetting(int settingId) {
 }
 
 int loadTroubleshootingSetting() {
+    if (troubleshootingSaveFailed.load())
+        return defaultToggleSetting;
     const auto settingsObject = loadUiSettingsObject();
     return normaliseToggleSetting(
         loadIntSetting(settingsObject, troubleshootingSettingId, defaultToggleSetting));
@@ -104,10 +111,13 @@ void saveTroubleshootingSetting(int settingId) {
     auto settingsObject = loadUiSettingsObject();
     settingsObject.setProperty(troubleshootingSettingId,
                                normaliseToggleSetting(settingId));
-    saveUiSettingsObject(settingsObject);
+    troubleshootingSaveFailed = !saveUiSettingsObject(settingsObject);
+    ++logRevision;
 }
 
 int loadHardwareInfoSetting() {
+    if (hardwareInfoSaveFailed.load())
+        return defaultToggleSetting;
     const auto settingsObject = loadUiSettingsObject();
     return normaliseToggleSetting(
         loadIntSetting(settingsObject, hardwareInfoSettingId, defaultToggleSetting));
@@ -117,7 +127,12 @@ void saveHardwareInfoSetting(int settingId) {
     auto settingsObject = loadUiSettingsObject();
     settingsObject.setProperty(hardwareInfoSettingId,
                                normaliseToggleSetting(settingId));
-    saveUiSettingsObject(settingsObject);
+    hardwareInfoSaveFailed = !saveUiSettingsObject(settingsObject);
+    ++logRevision;
+}
+
+unsigned loggingRevision() noexcept {
+    return logRevision.load();
 }
 
 int normaliseNeuralQualitySetting(int settingId) {

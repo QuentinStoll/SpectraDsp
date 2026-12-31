@@ -30,6 +30,8 @@ class Session final {
 };
 
 // Do nothing when logs are off. Never call these from the audio thread.
+Log::LogLevel level();
+void write(Log::LogLevel level, Log::LogCategory category, const juce::String& message);
 void info(Log::LogCategory category, const juce::String& message);
 void warn(Log::LogCategory category, const juce::String& message);
 void error(Log::LogCategory category, const juce::String& message);

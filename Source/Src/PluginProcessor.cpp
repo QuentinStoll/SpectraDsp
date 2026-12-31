@@ -21,7 +21,6 @@
 #include "AmpCapture.h"
 #include "Diagnostics.h"
 #include "Fx/FxCatalog.h"
-#include "SettingsPath.h"
 #if !(defined(PROFILER_HEADLESS_TESTS) && PROFILER_HEADLESS_TESTS)
 #include "PluginEditor.h"
 #endif
@@ -296,9 +295,8 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     // Les tests construisent le processeur sans hôte : ils gardent les textes anglais.
     if (wrapperType != wrapperType_Undefined) {
         Localisation::apply(Localisation::saved());
-        _logSession = std::make_unique<Diagnostics::Session>(getWrapperTypeDescription(wrapperType));
     }
-
+    _logSession = std::make_unique<Diagnostics::Session>(getWrapperTypeDescription(wrapperType));
     _masterParam = _apvts.getRawParameterValue("master");
     _gainParam = _apvts.getRawParameterValue("gain");
     _noiseParam = _apvts.getRawParameterValue("noise");
@@ -309,8 +307,6 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
     _tempoParam = _apvts.getRawParameterValue("tempo");
     _tempoHostParam = _apvts.getRawParameterValue("tempoHost");
     _midiMap.load(midiMapFile());
-    // Scenes, setlist steps and program changes posted by the audio thread.
-    startTimerHz(100);
 
     for (int band = 0; band < EqBands::count; ++band) {
         _eqGainParams[static_cast<size_t>(band)] = _apvts.getRawParameterValue(EqBands::specs[band].gainId);
@@ -350,11 +346,15 @@ ProfilerAudioProcessor::ProfilerAudioProcessor(juce::File profileDirectory,
         mix.setCurrentAndTargetValue(1.0f);
     }
     _spectra.open();
+    _applicationLog.flush(_spectra.isLoaded());
+    // Handle stage events and pending diagnostics on the message thread.
+    startTimerHz(100);
 }
 
 ProfilerAudioProcessor::~ProfilerAudioProcessor() {
     stopTimer();
     stopBranchWorker();
+    _applicationLog.flush(_spectra.isLoaded(), true);
 }
 
 //==============================================================================
@@ -406,10 +406,7 @@ void ProfilerAudioProcessor::changeProgramName(int /*index*/, const juce::String
 //==============================================================================
 void ProfilerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     ZoneScopedN("Prepare audio");
-    Diagnostics::info(Log::LogCategory::Dsp, "Audio ready: " + juce::String(sampleRate, 0) + " Hz, blocks of " +
-                                                 juce::String(samplesPerBlock) + " samples, " +
-                                                 juce::String(getTotalNumInputChannels()) + " in, " +
-                                                 juce::String(getTotalNumOutputChannels()) + " out");
+    _applicationLog.audioReady(sampleRate, samplesPerBlock, getTotalNumInputChannels(), getTotalNumOutputChannels());
     for (auto* scratch : {&_dryLeft, &_returnLeft, &_returnRight, &_sendLeft, &_sendRight}) {
         scratch->assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0f);
     }
@@ -941,6 +938,7 @@ juce::ValueTree ProfilerAudioProcessor::scenesTree() {
 
 void ProfilerAudioProcessor::storeScene(int index) {
     if (index < 0 || index >= kSceneCount) {
+        logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Scene save rejected: invalid slot.");
         return;
     }
     auto scenes = scenesTree();
@@ -962,6 +960,7 @@ void ProfilerAudioProcessor::storeScene(int index) {
     scene.setProperty(kSceneRouteId, (int)_routeBypass.load(), nullptr);
     scenes.appendChild(scene, nullptr);
     _currentScene.store(index);
+    logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Scene " + juce::String(index + 1) + " saved.");
     _stageBroadcaster.sendChangeMessage();
 }
 
@@ -977,6 +976,7 @@ bool ProfilerAudioProcessor::isSceneStored(int index) const {
 
 bool ProfilerAudioProcessor::recallScene(int index) {
     if (index < 0 || index >= kSceneCount) {
+        logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Scene recall rejected: invalid slot.");
         return false;
     }
     const auto scenes = _apvts.state.getChildWithName(kScenesId);
@@ -987,6 +987,7 @@ bool ProfilerAudioProcessor::recallScene(int index) {
         }
     }
     if (!scene.isValid()) {
+        logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Scene " + juce::String(index + 1) + " is empty.");
         return false;
     }
     // Only what differs moves; the effects glide to their new values.
@@ -1029,6 +1030,7 @@ bool ProfilerAudioProcessor::recallScene(int index) {
     }
     _currentScene.store(index);
     _stageBroadcaster.sendChangeMessage();
+    logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Scene " + juce::String(index + 1) + " recalled.");
     return true;
 }
 
@@ -1085,28 +1087,47 @@ juce::File ProfilerAudioProcessor::midiMapFile() const {
     return _presetManager.storageDirectory().getSiblingFile("midi-map.xml");
 }
 
+void ProfilerAudioProcessor::logAction(Log::LogLevel level, Log::LogCategory category, const juce::String& message) const {
+    _applicationLog.action(level, category, message);
+}
+
 void ProfilerAudioProcessor::saveMidiMap() const {
-    _midiMap.save(midiMapFile());
+    if (_midiMap.save(midiMapFile()))
+        logAction(Log::LogLevel::Info, Log::LogCategory::Io, "MIDI mapping saved.");
+    else
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, "MIDI mapping save failed. Check write permissions.");
 }
 
 void ProfilerAudioProcessor::setOutputRouting(int routing) {
     const int value = juce::jlimit(0, 3, routing);
-    _outputRouting.store(value);
+    const auto previous = _outputRouting.exchange(value);
     _apvts.state.setProperty("outputRouting", value, nullptr);
+    if (previous != value) {
+        constexpr const char* modes[] = {"stereo", "mono + DI", "mono + FX send", "stereo + FX send"};
+        logAction(Log::LogLevel::Info, Log::LogCategory::Ui, juce::String("Output routing: ") + modes[previous] + " -> " + modes[value]);
+    }
+}
+
+void ProfilerAudioProcessor::stageParameter(int index) noexcept {
+    _applicationLog.midiParameter(index);
 }
 
 void ProfilerAudioProcessor::stageLooper(StageControl::Action action) {
     switch (action) {
         case StageControl::Action::LooperMain:
+            _applicationLog.record(Log::Event::MidiLooperMain);
             _fx.looperCommandNow(FxDsp::LooperCommand::RecordPlayDub);
             break;
         case StageControl::Action::LooperStop:
+            _applicationLog.record(Log::Event::MidiLooperStop);
             _fx.looperCommandNow(FxDsp::LooperCommand::Stop);
             break;
         case StageControl::Action::LooperUndo:
+            _applicationLog.record(Log::Event::MidiLooperUndo);
             _fx.looperCommandNow(FxDsp::LooperCommand::Undo);
             break;
         case StageControl::Action::LooperClear:
+            _applicationLog.record(Log::Event::MidiLooperClear);
             _fx.looperCommandNow(FxDsp::LooperCommand::Clear);
             break;
         default:
@@ -1118,6 +1139,7 @@ void ProfilerAudioProcessor::stageTap(double seconds) {
     const double bpm = _midiTap.tap(seconds);
     if (bpm > 0.0) {
         if (auto* parameter = _apvts.getParameter("tempo")) {
+            _applicationLog.record(Log::Event::MidiTempo);
             parameter->setValueNotifyingHost(parameter->convertTo0to1((float)bpm));
         }
     }
@@ -1132,25 +1154,34 @@ void ProfilerAudioProcessor::handleStageEvents() {
     while (_midiMap.nextEvent(event)) {
         switch (event.action) {
             case StageControl::Action::Scene:
+                logAction(Log::LogLevel::Info, Log::LogCategory::Host, "MIDI scene recall requested.");
                 recallScene(event.value);
                 break;
             case StageControl::Action::PresetNext:
+                logAction(Log::LogLevel::Info, Log::LogCategory::Host, "MIDI next preset requested.");
                 stepSetlist(1);
                 break;
             case StageControl::Action::PresetPrevious:
+                logAction(Log::LogLevel::Info, Log::LogCategory::Host, "MIDI previous preset requested.");
                 stepSetlist(-1);
                 break;
             case StageControl::Action::Program:
+                logAction(Log::LogLevel::Info, Log::LogCategory::Host, "MIDI program change: " + juce::String(event.value));
                 loadProgram(event.value);
                 break;
             default:
                 break;
         }
     }
+    _applicationLog.flush(_spectra.isLoaded());
 }
 
 void ProfilerAudioProcessor::looperCommand(FxDsp::LooperCommand command) {
     _fx.looperCommand(command);
+    constexpr const char* commands[] = {"record/play/overdub", "stop", "play", "undo", "clear"};
+    const auto index = static_cast<int>(command) - 1;
+    if (index >= 0 && index < static_cast<int>(std::size(commands)))
+        logAction(Log::LogLevel::Info, Log::LogCategory::Ui, juce::String("Looper: ") + commands[index]);
 }
 
 void ProfilerAudioProcessor::readLooper(FxDsp::LooperSnapshot& snapshot) const noexcept {
@@ -1324,12 +1355,15 @@ void ProfilerAudioProcessor::setForkGraph(const SignalChain::ForkGraph& graph) {
 void ProfilerAudioProcessor::replacePathBStage(int visualIndex, SignalChain::Stage stage) {
     auto graph = getForkGraph();
     const auto stored = SignalChain::isEffectStage(stage) ? stage : SignalChain::Stage::Empty;
-    if (SignalChain::forkLaneStage(graph, visualIndex) == stored) {
+    const auto previous = SignalChain::forkLaneStage(graph, visualIndex);
+    if (previous == stored) {
         return;
     }
     if (!SignalChain::setForkLaneStage(graph, visualIndex, stored)) {
+        logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Block placement rejected: no parallel route at this position.");
         return;
     }
+    logSlotChange(SignalChain::pathBSlotForIndex(visualIndex), previous, stored);
     if (visualIndex >= 0 && visualIndex < SignalChain::ParallelRoute::pathBCount) {
         const auto mask = static_cast<std::uint8_t>(_routeBypass.load(std::memory_order_relaxed) & ~(1u << visualIndex));
         _routeBypass.store(mask, std::memory_order_relaxed);
@@ -1360,10 +1394,51 @@ void ProfilerAudioProcessor::setChainLayout(const SignalChain::Layout& layout) {
     syncAmpCopies();
 }
 
+namespace {
+juce::String blockPosition(SignalChain::BlockRef ref) {
+    return juce::String(ref.laneB ? "B" : "A") + juce::String(SignalChain::movableForFork(ref.row, ref.column) + 1);
+}
+
+SignalChain::BlockRef mainBlock(int index) {
+    return {false, SignalChain::forkRowForMovable(index), SignalChain::forkColumnForMovable(index)};
+}
+
+SignalChain::BlockRef pathBlock(const SignalChain::ForkGraph& graph, int index) {
+    for (const auto& fork : graph.forks) {
+        if (index < fork.columnCount())
+            return {true, fork.row, fork.splitGap + index, fork.id};
+        index -= fork.columnCount();
+    }
+    return {true, -1, -1};
+}
+}  // namespace
+
+void ProfilerAudioProcessor::logBlockMove(SignalChain::Stage stage, SignalChain::BlockRef from, SignalChain::BlockRef to, bool swapped) {
+    logAction(Log::LogLevel::Info, Log::LogCategory::Ui, juce::String(swapped ? "Swapped " : "Moved ") + Fx::captionFor(stage) + " from " + blockPosition(from) + " to " + blockPosition(to));
+}
+
+void ProfilerAudioProcessor::logSlotChange(int slot, SignalChain::Stage before, SignalChain::Stage after) {
+    if (before == after)
+        return;
+    const auto pathB = SignalChain::pathBIndexForSlot(slot);
+    const auto position = blockPosition(pathB >= 0 ? pathBlock(getForkGraph(), pathB)
+                                                   : mainBlock(SignalChain::movableIndexForSlot(slot)));
+    juce::String message;
+    if (before == SignalChain::Stage::Empty)
+        message = juce::String("Added ") + Fx::captionFor(after) + " at " + position;
+    else if (after == SignalChain::Stage::Empty)
+        message = juce::String("Removed ") + Fx::captionFor(before) + " from " + position;
+    else
+        message = juce::String("Replaced ") + Fx::captionFor(before) + " with " + Fx::captionFor(after) + " at " + position;
+    logAction(Log::LogLevel::Info, Log::LogCategory::Ui, message);
+}
+
 void ProfilerAudioProcessor::swapChainSlots(int fromSlot, int toSlot) {
     const int fromBit = SignalChain::movableIndexForSlot(fromSlot);
     const int toBit = SignalChain::movableIndexForSlot(toSlot);
     if (fromBit < 0 || toBit < 0 || fromBit == toBit) {
+        if (fromBit < 0 || toBit < 0)
+            logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Block move rejected: invalid slot.");
         return;
     }
 
@@ -1383,12 +1458,18 @@ void ProfilerAudioProcessor::swapChainSlots(int fromSlot, int toSlot) {
     _slotBypassMask.store(mask, std::memory_order_relaxed);
 
     auto layout = getChainLayout();
+    const auto source = layout.atSlot(fromSlot);
+    const auto destination = layout.atSlot(toSlot);
     layout.moveSlot(fromSlot, toSlot);
     storeChainLayout(layout);
     writeChainLayout(_apvts.state, layout.packed(), layout.packedExtra());
     writeChainBypass(_apvts.state, mask);
     swapSlotPrograms(fromSlot, toSlot);
     syncAmpCopies();
+    if (source != SignalChain::Stage::Empty)
+        logBlockMove(source, mainBlock(fromBit), mainBlock(toBit), destination != SignalChain::Stage::Empty);
+    else if (destination != SignalChain::Stage::Empty)
+        logBlockMove(destination, mainBlock(toBit), mainBlock(fromBit), false);
 }
 
 bool ProfilerAudioProcessor::isChainSlotBypassed(int chainSlot) const noexcept {
@@ -1405,6 +1486,12 @@ bool ProfilerAudioProcessor::isChainSlotBypassed(int chainSlot) const noexcept {
 
 void ProfilerAudioProcessor::setChainSlotBypassed(int chainSlot, bool bypassed) {
     const auto pathB = SignalChain::pathBIndexForSlot(chainSlot);
+    if (isChainSlotBypassed(chainSlot) != bypassed) {
+        const auto graph = pathB >= 0 ? getForkGraph() : SignalChain::ForkGraph{};
+        const auto stage = pathB >= 0 ? SignalChain::forkLaneStage(graph, pathB) : getChainLayout().atSlot(chainSlot);
+        if (stage != SignalChain::Stage::Empty)
+            logAction(Log::LogLevel::Info, Log::LogCategory::Ui, juce::String(bypassed ? "Bypassed " : "Enabled ") + Fx::captionFor(stage) + " at " + blockPosition(pathB >= 0 ? pathBlock(graph, pathB) : mainBlock(SignalChain::movableIndexForSlot(chainSlot))));
+    }
     if (pathB >= 0) {
         auto mask = _routeBypass.load(std::memory_order_relaxed);
         if (bypassed) {
@@ -1444,6 +1531,7 @@ void ProfilerAudioProcessor::clearChainSlot(int slot) {
         return;
     }
     auto layout = getChainLayout();
+    logSlotChange(slot, layout.atSlot(slot), SignalChain::Stage::Empty);
     layout.clear(slot);
     setChainLayout(layout);
 }
@@ -1453,6 +1541,7 @@ void ProfilerAudioProcessor::clearAllChainBlocks() {
     layout.clearAll();
     setChainLayout(layout);
     clearParallelRoute();
+    logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Cleared all chain blocks.");
 }
 
 void ProfilerAudioProcessor::setEqBypassed(bool bypassed) {
@@ -1492,15 +1581,21 @@ void ProfilerAudioProcessor::syncAmpCopies(bool force) {
 void ProfilerAudioProcessor::resetChainLayout() {
     setChainLayout({});
     clearParallelRoute();
+    logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Reset signal chain.");
 }
 
 void ProfilerAudioProcessor::placeChainStage(SignalChain::Stage stage, int slot) {
     const auto pathB = SignalChain::pathBIndexForSlot(slot);
+    if (!SignalChain::isEffectStage(stage) || (!SignalChain::isMovableSlot(slot) && pathB < 0)) {
+        logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Block placement rejected: invalid block or slot.");
+        return;
+    }
     if (pathB >= 0) {
         replacePathBStage(pathB, stage);
         return;
     }
     auto layout = getChainLayout();
+    logSlotChange(slot, layout.atSlot(slot), stage);
     layout.place(stage, slot);
     setChainLayout(layout);
 }
@@ -2262,6 +2357,7 @@ void ProfilerAudioProcessor::processParallel(const SignalChain::Layout& layout,
             throw;
         }
         if (!_branchWorker->waitJob()) {
+            _applicationLog.record(Log::Event::BranchFailed);
             juce::FloatVectorOperations::clear(leftB.data(), numSamples);
             juce::FloatVectorOperations::clear(rightB.data(), numSamples);
         }
@@ -2414,6 +2510,7 @@ void ProfilerAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
 
 void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
     if (data == nullptr || sizeInBytes <= 0 || sizeInBytes > 4 * 1024 * 1024) {
+        _applicationLog.record(Log::Event::InvalidState);
         return;
     }
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
@@ -2427,6 +2524,7 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
                     const auto& range = parameter->getNormalisableRange();
                     if (text.isEmpty() || !cursor.isEmpty() || !std::isfinite(value) ||
                         value < range.start || value > range.end) {
+                        _applicationLog.record(Log::Event::InvalidState);
                         return;
                     }
                 }
@@ -2442,8 +2540,11 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
             _apvts.replaceState(std::move(tree));
             readBlockPrograms(blockPrograms);
             _currentScene.store(-1);
+            _applicationLog.record(Log::Event::StateRestored);
+            return;
         }
     }
+    _applicationLog.record(Log::Event::InvalidState);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ProfilerAudioProcessor::createParameterLayout() {
@@ -2593,11 +2694,13 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
 bool ProfilerAudioProcessor::loadIrFromMemory(const void* data, size_t size) {
     ZoneScopedN("Load cabinet IR");
     if (data == nullptr || size == 0) {
+        _applicationLog.record(Log::Event::IrRejected);
         return false;
     }
 
     const int slot = targetSlot(SignalChain::Stage::Cab);
     if (!loadIrAtSlot(slot, data, size)) {
+        _applicationLog.record(Log::Event::IrRejected);
         return false;
     }
 
@@ -2618,24 +2721,27 @@ bool ProfilerAudioProcessor::loadIrFromMemory(const void* data, size_t size) {
 }
 
 bool ProfilerAudioProcessor::loadIRFile(const juce::File& file) {
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Loading IR file.");
     if (!file.existsAsFile() || file.getSize() > static_cast<juce::int64>(kMaxIrBytes)) {
+        _applicationLog.action(Log::Event::IrUnreadable);
         return false;
     }
 
     juce::MemoryBlock bytes;
     if (!file.loadFileAsData(bytes)) {
+        _applicationLog.action(Log::Event::IrUnreadable);
         return false;
     }
 
     const auto loaded = loadIrFromMemory(bytes.getData(), bytes.getSize());
     bytes.fillWith(0);
     if (!loaded) {
-        Diagnostics::error(Log::LogCategory::Io, "Cabinet IR refused: " + file.getFullPathName());
+        _applicationLog.action(Log::Event::IrInvalid);
         return false;
     }
 
-    Diagnostics::info(Log::LogCategory::Io, "Cabinet IR loaded: " + file.getFullPathName());
     _currentIRFile = file;
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "IR file loaded: " + file.getFullPathName());
     const int slot = targetSlot(SignalChain::Stage::Cab);
     if (slot >= 0 && !claimsSharedEngine(SignalChain::Stage::Cab, slot)) {
         _slotMeta[static_cast<size_t>(slot)].irId.clear();
@@ -2657,6 +2763,8 @@ bool ProfilerAudioProcessor::loadProtectedIr(const void* data, size_t size) {
 }
 
 void ProfilerAudioProcessor::unloadIRFile() {
+    if (isIRLoaded())
+        logAction(Log::LogLevel::Info, Log::LogCategory::Io, "IR unloaded.");
     const int slot = targetSlot(SignalChain::Stage::Cab);
     if (slot >= 0) {
         clearCabSlot(slot);
@@ -2746,8 +2854,7 @@ std::unique_ptr<RTNeural::Model<float>> ProfilerAudioProcessor::parseAmpModel(co
             metadata->outputGain = juce::Decibels::decibelsToGain(static_cast<float>(outputGain));
         }
         loadedAmp = RTNeural::json_parser::parseJson<float>(parsed);
-    } catch (const std::exception& e) {
-        juce::Logger::writeToLog("RTNeural Load Error: " + juce::String(e.what()));
+    } catch (const std::exception&) {
         loadedAmp.reset();
     }
     std::fill(bytes.begin(), bytes.end(), '\0');
@@ -2757,7 +2864,6 @@ std::unique_ptr<RTNeural::Model<float>> ProfilerAudioProcessor::parseAmpModel(co
     }
 
     if (!isCompatibleAmpModel(*loadedAmp)) {
-        juce::Logger::writeToLog("RTNeural Load Error: expected a mono-input model with at least one output.");
         return nullptr;
     }
 
@@ -2894,7 +3000,10 @@ juce::String ProfilerAudioProcessor::pedalFidelityNote() const {
 }
 
 bool ProfilerAudioProcessor::loadAmpFromMemory(const void* data, size_t size) {
-    return installAmpPayload(data, size, {});
+    const bool loaded = installAmpPayload(data, size, {});
+    if (!loaded)
+        _applicationLog.record(Log::Event::ModelRejected);
+    return loaded;
 }
 
 bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) {
@@ -2902,6 +3011,7 @@ bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) 
     const int slot = targetSlot(SignalChain::Stage::Pedal);
     const bool shared = claimsSharedEngine(SignalChain::Stage::Pedal, slot);
     if (data == nullptr || size == 0 || size > SpectraAmp::kMaxModelBytes) {
+        _applicationLog.record(Log::Event::PedalRejected);
         return false;
     }
 
@@ -2914,12 +3024,7 @@ bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) 
     }
 
     if (engine->load(data, size) != SpectraAmp::LoadStatus::Loaded) {
-        if (shared) {
-            _pedalFidelity.clear();
-        } else {
-            _slotMeta[static_cast<size_t>(slot)].pedalNote.clear();
-        }
-        Diagnostics::error(Log::LogCategory::Io, "Pedal model refused, " + juce::String((juce::int64)size) + " bytes");
+        _applicationLog.record(Log::Event::PedalRejected);
         return false;
     }
 
@@ -2940,6 +3045,8 @@ bool ProfilerAudioProcessor::loadPedalFromMemory(const void* data, size_t size) 
 }
 
 void ProfilerAudioProcessor::unloadPedal() {
+    if (isPedalModelLoaded())
+        logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Pedal model unloaded.");
     const int slot = targetSlot(SignalChain::Stage::Pedal);
     if (slot >= 0) {
         clearPedalSlot(slot);
@@ -3018,12 +3125,15 @@ void ProfilerAudioProcessor::ensurePedalInChain() {
 }
 
 bool ProfilerAudioProcessor::loadAmpFile(const juce::File& file) {
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Loading amp model.");
     if (!file.existsAsFile() || file.getSize() > SpectraAmp::kMaxModelBytes) {
+        _applicationLog.action(Log::Event::AmpUnreadable);
         return false;
     }
 
     juce::MemoryBlock bytes;
     if (!file.loadFileAsData(bytes)) {
+        _applicationLog.action(Log::Event::AmpUnreadable);
         return false;
     }
 
@@ -3032,9 +3142,9 @@ bool ProfilerAudioProcessor::loadAmpFile(const juce::File& file) {
     if (loaded) {
         _activeAmpProfileId.clear();
         setAmpCondition(AmpCondition::kOff, 0.0f);
-        Diagnostics::info(Log::LogCategory::Io, "Amp model loaded: " + file.getFullPathName());
+        logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Amp model loaded: " + file.getFullPathName());
     } else {
-        Diagnostics::error(Log::LogCategory::Io, "Amp model refused: " + file.getFullPathName());
+        _applicationLog.action(Log::Event::AmpInvalid);
     }
     return loaded;
 }
@@ -3096,38 +3206,29 @@ void ProfilerAudioProcessor::lockSpectraSession() {
 }
 
 bool ProfilerAudioProcessor::beginIrCapture(juce::String* errorMessage) {
+    const auto fail = [this, errorMessage](const juce::String& message, const char* reason) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, juce::String("IR capture could not start: ") + reason);
+        if (errorMessage != nullptr)
+            *errorMessage = message;
+        return false;
+    };
     const auto sampleRate = getSampleRate();
     std::size_t recordFrames = 0;
     std::vector<float> sweep;
     if (_irCapture.state.load(std::memory_order_acquire) == static_cast<int>(IrCaptureState::Recording)) {
-        if (errorMessage != nullptr) {
-            *errorMessage = tr("A capture is already running.");
-        }
-        return false;
+        return fail(tr("A capture is already running."), "another capture is running.");
     }
     if (wrapperType != juce::AudioProcessor::wrapperType_Standalone) {
-        if (errorMessage != nullptr) {
-            *errorMessage = tr("IR capture runs in the standalone.");
-        }
-        return false;
+        return fail(tr("IR capture runs in the standalone."), "use the standalone application.");
     }
     if (!_spectra.isLoaded()) {
-        if (errorMessage != nullptr) {
-            *errorMessage = tr("The Spectra engine is unavailable. Reinstall Spectra and restart it.");
-        }
-        return false;
+        return fail(tr("The Spectra engine is unavailable. Reinstall Spectra and restart it."), "engine unavailable.");
     }
     if (sampleRate < 8000.0) {
-        if (errorMessage != nullptr) {
-            *errorMessage = tr("The audio device is not running.");
-        }
-        return false;
+        return fail(tr("The audio device is not running."), "audio device unavailable.");
     }
     if (!_spectra.prepareIrSweep(sampleRate, sweep, recordFrames) || sweep.empty() || recordFrames < sweep.size()) {
-        if (errorMessage != nullptr) {
-            *errorMessage = tr("Could not prepare the sweep.");
-        }
-        return false;
+        return fail(tr("Could not prepare the sweep."), "sweep preparation failed.");
     }
 
     _irCapture.state.store(static_cast<int>(IrCaptureState::Idle), std::memory_order_release);
@@ -3137,6 +3238,7 @@ bool ProfilerAudioProcessor::beginIrCapture(juce::String* errorMessage) {
     _irCapture.sampleRate = sampleRate;
     _irCapture.index.store(0, std::memory_order_relaxed);
     _irCapture.state.store(static_cast<int>(IrCaptureState::Recording), std::memory_order_release);
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "IR capture started.");
     return true;
 }
 
@@ -3162,6 +3264,7 @@ bool ProfilerAudioProcessor::sealIrCapture(juce::MemoryBlock& sealed, std::array
     _irCapture.sweepFrames = 0;
     _irCapture.state.store(static_cast<int>(IrCaptureState::Idle), std::memory_order_release);
     if (!sealedOk) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, "IR capture sealing failed.");
         key.fill(0);
         sealed.reset();
         if (errorMessage != nullptr) {
@@ -3169,6 +3272,7 @@ bool ProfilerAudioProcessor::sealIrCapture(juce::MemoryBlock& sealed, std::array
         }
         return false;
     }
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "IR capture sealed.");
     return true;
 }
 
@@ -3233,7 +3337,8 @@ bool ProfilerAudioProcessor::renderIrCapture(juce::AudioBuffer<float>& buffer) {
 }
 
 bool ProfilerAudioProcessor::beginAmpCapture(std::vector<float> send, juce::String* errorMessage) {
-    const auto fail = [errorMessage](const juce::String& message) {
+    const auto fail = [this, errorMessage](const juce::String& message, const char* reason) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, juce::String("Amp/pedal capture could not start: ") + reason);
         if (errorMessage != nullptr) {
             *errorMessage = message;
         }
@@ -3243,16 +3348,16 @@ bool ProfilerAudioProcessor::beginAmpCapture(std::vector<float> send, juce::Stri
     releaseStoppedAmpCapture();
     if (_ampCapture.state.load(std::memory_order_acquire) != static_cast<int>(AmpCaptureState::Idle) ||
         _irCapture.state.load(std::memory_order_acquire) == static_cast<int>(IrCaptureState::Recording)) {
-        return fail(tr("A capture is already running."));
+        return fail(tr("A capture is already running."), "another capture is running.");
     }
     if (wrapperType != juce::AudioProcessor::wrapperType_Standalone) {
-        return fail(tr("Capture runs in the standalone."));
+        return fail(tr("Capture runs in the standalone."), "use the standalone application.");
     }
     if (std::abs(getSampleRate() - AmpCapture::kSampleRate) > 0.5) {
-        return fail(tr("Set the audio device to 48 kHz."));
+        return fail(tr("Set the audio device to 48 kHz."), "set the device to 48 kHz.");
     }
     if (send.empty()) {
-        return fail(tr("The reamp signal is empty."));
+        return fail(tr("The reamp signal is empty."), "empty reamp signal.");
     }
 
     const auto recordFrames = send.size() + static_cast<std::size_t>(AmpCapture::kTailFrames);
@@ -3260,6 +3365,7 @@ bool ProfilerAudioProcessor::beginAmpCapture(std::vector<float> send, juce::Stri
     _ampCapture.recorded.assign(recordFrames, 0.0f);
     _ampCapture.index.store(0, std::memory_order_relaxed);
     _ampCapture.state.store(static_cast<int>(AmpCaptureState::Recording), std::memory_order_release);
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Amp/pedal capture started.");
     return true;
 }
 
@@ -3289,13 +3395,15 @@ bool ProfilerAudioProcessor::takeAmpCapture(std::vector<float>& sent, std::vecto
     _ampCapture.send.clear();
     _ampCapture.recorded.clear();
     _ampCapture.state.store(static_cast<int>(AmpCaptureState::Idle), std::memory_order_release);
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Amp/pedal capture completed.");
     return true;
 }
 
 void ProfilerAudioProcessor::stopAmpCapture() {
     auto expected = static_cast<int>(AmpCaptureState::Recording);
-    _ampCapture.state.compare_exchange_strong(expected, static_cast<int>(AmpCaptureState::Stopping),
-                                              std::memory_order_acq_rel);
+    if (_ampCapture.state.compare_exchange_strong(expected, static_cast<int>(AmpCaptureState::Stopping),
+                                                  std::memory_order_acq_rel))
+        _applicationLog.record(Log::Event::CaptureStopped);
 }
 
 bool ProfilerAudioProcessor::releaseStoppedAmpCapture() {
@@ -3353,6 +3461,8 @@ bool ProfilerAudioProcessor::renderAmpCapture(juce::AudioBuffer<float>& buffer) 
 }
 
 void ProfilerAudioProcessor::unloadAmpFile() {
+    if (isAmpModelLoaded())
+        logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Amp model unloaded.");
     {
         const juce::ScopedLock ampLock(_ampModelLock);
         _ampLoaded = false;
@@ -3405,7 +3515,9 @@ juce::File ProfilerAudioProcessor::getCurrentAmpFile() const {
 }
 
 bool ProfilerAudioProcessor::applyProfile(int profileIndex, juce::String* errorMessage) {
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Loading local profile.");
     if (!_profileManager.applyProfile(profileIndex, errorMessage)) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Local profile could not be applied.");
         return false;
     }
 
@@ -3414,6 +3526,7 @@ bool ProfilerAudioProcessor::applyProfile(int profileIndex, juce::String* errorM
     applyProfileFileValues(values, errorMessage);
 
     _appliedProfileId = profile != nullptr ? profile->id : juce::String{};
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Local profile settings applied.");
     return true;
 }
 
@@ -3623,10 +3736,12 @@ void ProfilerAudioProcessor::applyPresetDocument(const Preset& preset) {
 bool ProfilerAudioProcessor::saveCurrentPreset(const juce::String& name, juce::String* errorMessage) {
     auto preset = capturePreset(name);
     if (!_presetManager.savePreset(preset, errorMessage)) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset save failed.");
         return false;
     }
 
     _presetManager.setCurrentPresetId(preset.id);
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset saved.");
     return true;
 }
 
@@ -3655,10 +3770,12 @@ bool ProfilerAudioProcessor::overwritePresetWithCurrentChain(int presetIndex, ju
     preset.sourceKind = target->sourceKind;
     preset.sourceId = target->sourceId;
     if (!_presetManager.savePreset(preset, errorMessage)) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset overwrite failed.");
         return false;
     }
 
     _presetManager.setCurrentPresetId(preset.id);
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset overwritten.");
     return true;
 }
 
@@ -3691,7 +3808,10 @@ bool ProfilerAudioProcessor::resetPresetToEmpty(int presetIndex, juce::String* e
     SignalChain::Layout empty;
     empty.clearAll();
     preset.chainLayout = empty.packed();
-    return _presetManager.savePreset(preset, errorMessage);
+    const bool saved = _presetManager.savePreset(preset, errorMessage);
+    logAction(saved ? Log::LogLevel::Info : Log::LogLevel::Error, Log::LogCategory::Io,
+              saved ? "Preset reset to an empty chain." : "Preset reset failed.");
+    return saved;
 }
 
 bool ProfilerAudioProcessor::presetMatchesCurrentChain(int presetIndex) const {
@@ -3726,8 +3846,10 @@ bool ProfilerAudioProcessor::presetMatchesCurrentChain(int presetIndex) const {
 }
 
 bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMessage) {
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Loading preset.");
     const auto* preset = _presetManager.getPreset(presetIndex);
     if (preset == nullptr) {
+        _applicationLog.action(Log::Event::PresetMissing);
         if (errorMessage != nullptr) {
             *errorMessage = tr("Preset not found.");
         }
@@ -3800,6 +3922,7 @@ bool ProfilerAudioProcessor::applyPreset(int presetIndex, juce::String* errorMes
     if (errorMessage != nullptr) {
         *errorMessage = profileError;
     }
+    _applicationLog.action(profileError.isEmpty() ? Log::Event::PresetLoaded : Log::Event::PresetPartial);
     return true;
 }
 
@@ -3818,6 +3941,7 @@ bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
                             (std::memcmp(bytes, "RIFF", 4) == 0 || std::memcmp(bytes, "FORM", 4) == 0 ||
                              bytes[0] == '{' || bytes[0] == '[');
     if (plainAudio) {
+        logAction(Log::LogLevel::Warning, Log::LogCategory::Io, "Profile import rejected: expected a protected profile.");
         if (errorMessage != nullptr) {
             *errorMessage = tr("Marketplace profiles must stay encrypted.");
         }
@@ -3825,11 +3949,13 @@ bool ProfilerAudioProcessor::storeEncryptedProfile(ProfileCatalog::Kind kind,
     }
 
     if (!_profileCatalog.storeCipher(id, title, kind, cipher, conditionProfile, conditionAmount, local, errorMessage, factory)) {
+        logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Profile storage failed.");
         return false;
     }
     if (SpectraEngine::isProfileKey(key.getSize())) {
         _profileCatalog.rememberKey(id, kind, key);
     }
+    logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Profile stored in the Library.");
     return true;
 }
 
@@ -3850,7 +3976,16 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
                                                 const juce::String& id,
                                                 juce::String* errorMessage) {
     juce::MemoryBlock cipher;
+    // Host restoration passes no warning sink. Keep that path on the atomic diagnostics.
+    const auto report = [this, errorMessage](Log::Event event) {
+        if (errorMessage != nullptr)
+            _applicationLog.action(event);
+        else
+            _applicationLog.record(event);
+    };
+    report(Log::Event::ProfileLoading);
     if (!_profileCatalog.readCipher(id, kind, cipher)) {
+        report(Log::Event::ProfileMissing);
         if (errorMessage != nullptr) {
             *errorMessage = tr("Download this profile from your library.");
         }
@@ -3858,6 +3993,7 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
     }
 
     if (!_spectra.isLoaded()) {
+        report(Log::Event::EngineUnavailable);
         if (errorMessage != nullptr) {
             *errorMessage = tr("The Spectra engine is unavailable. Reinstall Spectra and restart it.");
         }
@@ -3910,6 +4046,7 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
     cipher.fillWith(0);
 
     if (!loaded) {
+        report(opened ? Log::Event::ProfileInvalid : Log::Event::ProfileOpenFailed);
         if (errorMessage != nullptr) {
             *errorMessage = opened ? tr("Invalid profile data. Download the profile again from your library.")
                                    : tr("Could not open this profile. Check your account and download it again.");
@@ -3943,6 +4080,7 @@ bool ProfilerAudioProcessor::loadCatalogProfile(ProfileCatalog::Kind kind,
             _activeIrProfileId = id;
         }
     }
+    report(Log::Event::ProfileLoaded);
     return true;
 }
 

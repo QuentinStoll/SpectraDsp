@@ -351,6 +351,7 @@ void ProfilerAudioProcessorEditor::buildViews() {
         const auto column = SignalChain::forkColumnForMovable(movableIndex);
         const auto preview = SignalChain::previewDrop(layout, graph, row, column, true);
         if (preview.kind == SignalChain::DropKind::Forbidden) {
+            _audioProcessor.logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Block move rejected: invalid route.");
             return;
         }
         if (preview.kind == SignalChain::DropKind::NewFork) {
@@ -364,6 +365,7 @@ void ProfilerAudioProcessorEditor::buildViews() {
             }
             _audioProcessor.setChainLayout(layout);
             _audioProcessor.setForkGraph(graph);
+            _audioProcessor.logBlockMove(stage, {false, row, column}, preview.target, false);
             refreshChainView();
             return;
         }
@@ -371,10 +373,12 @@ void ProfilerAudioProcessorEditor::buildViews() {
         from.row = row;
         from.column = column;
         if (!SignalChain::moveBlock(layout, graph, from, preview.target)) {
+            _audioProcessor.logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Block move rejected.");
             return;
         }
         _audioProcessor.setChainLayout(layout);
         _audioProcessor.setForkGraph(graph);
+        _audioProcessor.logBlockMove(stage, from, preview.target, preview.swap);
         refreshChainView();
     };
     _ui->signalChain.onPathBReturned = [this](int pathBIndex, int chainSlot) {
@@ -405,22 +409,25 @@ void ProfilerAudioProcessorEditor::buildViews() {
         const auto movable = SignalChain::movableIndexForSlot(chainSlot);
         to.row = SignalChain::forkRowForMovable(movable);
         to.column = SignalChain::forkColumnForMovable(movable);
+        const auto stage = SignalChain::stageAt(layout, graph, from);
+        const auto swapped = layout.atSlot(chainSlot) != SignalChain::Stage::Empty;
         if (!SignalChain::moveBlock(layout, graph, from, to)) {
             return;
         }
         _audioProcessor.setChainLayout(layout);
         _audioProcessor.setForkGraph(graph);
+        _audioProcessor.logBlockMove(stage, from, to, swapped);
         refreshChainView();
     };
     _ui->signalChain.onRouteDrop = [this](SignalChain::BlockRef from, const SignalChain::DropPreview& preview) {
         auto layout = _audioProcessor.getChainLayout();
         auto graph = _audioProcessor.getForkGraph();
+        const auto stage = SignalChain::stageAt(layout, graph, from);
         if (preview.kind == SignalChain::DropKind::NewFork) {
             int createdId = 0;
             if (!SignalChain::createBifurcation(graph, preview.target.row, preview.splitGap, preview.mergeGap, &createdId)) {
                 return;
             }
-            const auto stage = SignalChain::stageAt(layout, graph, from);
             SignalChain::writeStage(layout, graph, from, SignalChain::Stage::Empty);
             if (auto* fork = SignalChain::findForkAt(graph, preview.target.row, preview.target.column)) {
                 fork->laneB[0] = stage;
@@ -434,6 +441,7 @@ void ProfilerAudioProcessorEditor::buildViews() {
         }
         _audioProcessor.setChainLayout(layout);
         _audioProcessor.setForkGraph(graph);
+        _audioProcessor.logBlockMove(stage, from, preview.target, preview.swap);
         refreshChainView();
     };
     _ui->signalChain.onEditRouteMix = [this](int forkId) { showRouteMix(forkId); };
@@ -449,6 +457,7 @@ void ProfilerAudioProcessorEditor::buildViews() {
         auto graph = _audioProcessor.getForkGraph();
         if (SignalChain::removeFork(graph, forkId)) {
             _audioProcessor.setForkGraph(graph);
+            _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Parallel route removed.");
         }
         refreshChainView();
         showEditPanel(_ui->signalChain.getSelectedBlock());
@@ -460,11 +469,12 @@ void ProfilerAudioProcessorEditor::buildViews() {
     };
     _ui->signalChain.onForkEdgeMoved = [this](int forkId, bool isSplit, int gap) {
         auto graph = _audioProcessor.getForkGraph();
-        if (isSplit) {
-            SignalChain::moveSplit(graph, forkId, gap);
-        } else {
-            SignalChain::moveMerge(graph, forkId, gap);
-        }
+        const auto moved = isSplit ? SignalChain::moveSplit(graph, forkId, gap) : SignalChain::moveMerge(graph, forkId, gap);
+        if (moved)
+            _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui,
+                                      juce::String(isSplit ? "Split" : "Merge") + " moved to gap " + juce::String(gap));
+        else
+            _audioProcessor.logAction(Log::LogLevel::Warning, Log::LogCategory::Ui, "Route boundary move rejected.");
         _audioProcessor.setForkGraph(graph);
         refreshChainView();
     };
@@ -1029,6 +1039,8 @@ void ProfilerAudioProcessorEditor::checkForAppUpdate(bool userRequested) {
     if (!userRequested && !AppUpdate::isInstalledRelease()) {
         return;
     }
+    if (userRequested)
+        _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Checking for updates.");
     if (_updateAlive == nullptr) {
         _updateAlive = std::make_shared<std::atomic<bool>>(true);
     }
@@ -1050,6 +1062,9 @@ void ProfilerAudioProcessorEditor::checkForAppUpdate(bool userRequested) {
 void ProfilerAudioProcessorEditor::presentAppUpdate(const AppUpdate::Offer& offer, bool userRequested) {
     if (!offer.available) {
         if (userRequested) {
+            const bool current = offer.message == tr("Spectra is up to date.");
+            _audioProcessor.logAction(current ? Log::LogLevel::Info : Log::LogLevel::Warning, Log::LogCategory::Io,
+                                      current ? "Spectra is up to date." : "Update check failed.");
             showStatus(offer.message, offer.message == tr("Spectra is up to date."));
         }
         return;
@@ -1066,11 +1081,13 @@ void ProfilerAudioProcessorEditor::presentAppUpdate(const AppUpdate::Offer& offe
         applyAppUpdate(offer);
     };
     _ui->updateOffer.onLater = [this, offer]() {
+        _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Update postponed.");
         AppUpdate::rememberSkippedTag(offer.latestTag);
         _ui->updateOffer.dismiss();
     };
     resized();
     _ui->updateOffer.showOffer(offer.latestTag, offer.changes);
+    _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Update available.");
 }
 
 void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer) {
@@ -1082,6 +1099,7 @@ void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer)
     _ui->notificationBanner.onDismissed = nullptr;
     _ui->notificationBanner.clearAction();
     _ui->notificationBanner.showMessage(tr("Downloading Spectra..."), NotificationBanner::Type::Info, 0);
+    _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Downloading update installer.");
     resized();
 
     const auto standalone = _audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
@@ -1109,16 +1127,19 @@ void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer)
                 return;
             }
             if (!downloaded) {
+                safeThis->_audioProcessor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Update download failed.");
                 safeThis->_updateInProgress = false;
                 safeThis->showStatus(error, false);
                 return;
             }
             juce::String launchError;
             if (!AppUpdate::launchInstaller(dest, &launchError)) {
+                safeThis->_audioProcessor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Installer launch failed.");
                 safeThis->_updateInProgress = false;
                 safeThis->showStatus(launchError, false);
                 return;
             }
+            safeThis->_audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Update installer launched.");
             if (standalone) {
                 juce::JUCEApplicationBase::quit();
                 return;
@@ -1132,9 +1153,11 @@ void ProfilerAudioProcessorEditor::applyAppUpdate(const AppUpdate::Offer& offer)
 void ProfilerAudioProcessorEditor::exportProfil(const juce::NamedValueSet& values, const juce::File& destinationFile) {
     juce::String errorMessage;
     if (_audioProcessor.getProfileManager().exportProfile(values, destinationFile, &errorMessage)) {
+        _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Profile exported.");
         showStudio();
         showStatus(tr("Profile exported successfully"), true);
     } else {
+        _audioProcessor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Profile export failed.");
         showStatus(errorMessage, false);
     }
 }
@@ -1142,9 +1165,11 @@ void ProfilerAudioProcessorEditor::exportProfil(const juce::NamedValueSet& value
 void ProfilerAudioProcessorEditor::createProfil(const juce::NamedValueSet& values) {
     juce::String errorMessage;
     if (_audioProcessor.getProfileManager().createProfile(values, &errorMessage)) {
+        _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Profile created.");
         showStudio();
         showStatus(tr("Profile created successfully"), true);
     } else {
+        _audioProcessor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Profile creation failed.");
         showStatus(errorMessage, false);
     }
 }
@@ -1212,6 +1237,7 @@ void ProfilerAudioProcessorEditor::parameterChanged(const juce::String& paramete
 void ProfilerAudioProcessorEditor::timerCallback() {
     FrameMarkNamed("Interface");
     ZoneScopedN("Interface update");
+    _ui->settingsView.refreshLoggingSettings();
     _ui->signalChain.setIoMeterLevels(_audioProcessor.getRmsLevelInput(), _audioProcessor.getRmsLevelOutput());
     updateChainStatus();
     if (_hostChromePasses < kHostChromeRetryLimit) {

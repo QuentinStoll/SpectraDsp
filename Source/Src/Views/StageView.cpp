@@ -184,6 +184,7 @@ StageView::StageView(ProfilerAudioProcessor& processor)
             auto ids = presets.getSetlist();
             ids.add(id);
             presets.setSetlist(ids);
+            _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Added current preset to the setlist.");
             _setlist.updateContent();
             _setlist.selectRow(ids.size() - 1);
         }
@@ -196,6 +197,7 @@ StageView::StageView(ProfilerAudioProcessor& processor)
         if (row >= 0 && row < ids.size()) {
             ids.remove(row);
             presets.setSetlist(ids);
+            _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Removed a preset from the setlist.");
             _setlist.updateContent();
         }
     };
@@ -222,10 +224,12 @@ StageView::StageView(ProfilerAudioProcessor& processor)
         auto& map = _processor.getMidiMap();
         if (map.isLearning()) {
             map.cancelLearn();
+            _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "MIDI learn cancelled.");
         } else {
             const int index = _targets.getSelectedId() - 1;
             if (index >= 0 && index < (int)_targetList.size()) {
                 map.armLearn(_targetList[(size_t)index].mapping);
+                _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "MIDI learn started.");
             }
         }
         refresh();
@@ -236,9 +240,12 @@ StageView::StageView(ProfilerAudioProcessor& processor)
         auto& map = _processor.getMidiMap();
         if (map.calibratingIndex() >= 0) {
             map.stopCalibration();
+            _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "MIDI calibration finished.");
             _processor.saveMidiMap();
         } else {
             map.startCalibration(_mappings.getSelectedRow());
+            if (map.calibratingIndex() >= 0)
+                _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "MIDI calibration started.");
         }
         _mappings.repaint();
         refresh();
@@ -246,6 +253,7 @@ StageView::StageView(ProfilerAudioProcessor& processor)
     _unmapButton.setButtonText(tr("Remove"));
     _unmapButton.onClick = [this] {
         _processor.getMidiMap().remove(_mappings.getSelectedRow());
+        _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "MIDI mapping removed.");
         _processor.saveMidiMap();
         _mappings.updateContent();
         _mappings.repaint();
@@ -391,6 +399,7 @@ void StageView::moveSetlistEntry(int delta) {
     }
     ids.move(row, to);
     presets.setSetlist(ids);
+    _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Setlist entry moved.");
     _setlist.updateContent();
     _setlist.selectRow(to);
 }
