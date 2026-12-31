@@ -203,6 +203,7 @@ Profiles use the `.profilerprofile` extension and live in the Spectra applicatio
 | [Source/Include](Source/Include) | Shared interfaces, settings paths, and styling definitions. |
 | [cmake](cmake) | Dependency fetching, build presets, and compiler configuration. |
 | [Tests](Tests) | Automated checks for audio processing, profiles, settings, logging, marketplace, and UI components. |
+| [Application logging](docs/application-logging.md) | Enable troubleshooting logs, locate a session file, and interpret failures. |
 
 Audio from the host or standalone device passes through input trim and the noise gate before entering the [configurable signal chain](Source/Include/SignalChainLayout.h). The processor runs the blocks in series or across parallel paths, then applies master volume and output trim before returning the audio. UI controls and recalled profiles update the processor's parameter state. Settings and profiles are stored locally. Account tones come from spectradsp.com.
 
