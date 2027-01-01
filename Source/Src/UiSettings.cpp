@@ -65,7 +65,8 @@ bool saveUiSettingsObject(const juce::DynamicObject& settingsObject) {
     appendProperty(languageSettingId);
 
     json << "}";
-    return getUiSettingsFile().replaceWithText(json);
+    const auto file = getUiSettingsFile();
+    return !file.isDirectory() && file.replaceWithText(json);
 }
 
 int normaliseToggleSetting(int settingId) {

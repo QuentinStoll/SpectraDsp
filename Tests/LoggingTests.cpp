@@ -320,6 +320,12 @@ class LoggingUnitTests : public juce::UnitTest {
                     const auto previous = settings.loadFileAsString();
                     expect(settings.deleteFile());
                     expect(settings.createDirectory().wasOk());
+                    // JUCE can replace an empty directory on Linux when its rename falls back to copying.
+                    const auto blocker = settings.getChildFile("keep.txt");
+                    expect(blocker.replaceWithText("Keep this directory"));
+                    UiSettings::saveTroubleshootingSetting(1);
+                    expect(blocker.loadFileAsString() == "Keep this directory");
+                    expect(blocker.deleteFile());
                     expect(settings.deleteFile());
                     expect(settings.replaceWithText(previous));
                     expectEquals(UiSettings::loadTroubleshootingSetting(), 1);
