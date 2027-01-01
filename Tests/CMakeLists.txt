@@ -274,6 +274,7 @@ add_profiler_amp_capture_test(ReplicateAndOutput "amp capture checks the replica
 add_profiler_amp_capture_test(EndDrift "amp capture separates a clock slip from a tone change")
 add_profiler_amp_capture_test(BundledSignalHash "amp capture hashes the bundled signal")
 add_profiler_amp_capture_test(HissResidual "amp capture accepts a hiss residual and rejects a tone change")
+add_profiler_amp_capture_test(UnavailableDevice "amp capture retries after the audio device becomes available")
 add_profiler_amp_capture_test(StandaloneLoopback "amp capture records a standalone loopback")
 
 function(add_profiler_profile_processor_integration_test test_name case_name)
