@@ -27,7 +27,25 @@ $qaCases = 'Preset\.RestoreChain|ProfileProcessorIntegration\.AppliedProfileAffe
 ctest --test-dir build -C Release --output-on-failure -R "^ProfilerTests\.($qaCases)$"
 ```
 
-Packaged-build checks with a DAW, a real audio device, and a live Marketplace account still need results in the release checklist. The automated checks above support [QA-07](https://github.com/QuentinStoll/SpectraDsp/issues/203) and [QA-12](https://github.com/QuentinStoll/SpectraDsp/issues/208).
+Packaged-build checks with a DAW, a real audio device, and a live Marketplace account still need results in the release checklist. The automated checks above support [QA-07](https://github.com/QuentinStoll/SpectraDsp/issues/203).
+
+### QA-12 resilience scenarios
+
+The [QA-12 checks](https://github.com/QuentinStoll/SpectraDsp/issues/208) reuse the cases above. The malformed profile contains only `{`. The missing-file test checks that both the amp and IR stay unloaded after rejection.
+
+`AmpCapture.UnavailableDevice` starts standalone capture before JUCE supplies a sample rate. The request failed with a 48 kHz hint and left the session idle. After preparation at 48 kHz, the first block advanced capture and stopping released the session. This simulates startup without an audio callback. A physical disconnect during capture requires a separate hardware check.
+
+On 2 January 2027, Windows x64 Release, **all 9 selected cases passed** on `323416e` with the QA-12 test added. Build `ProfilerTests` in a configured build directory and run the selection above with the additional device case.
+
+```powershell
+cmake --build build/qa12-build --config Release --target ProfilerTests
+$qaCases = 'Preset\.RestoreChain|ProfileProcessorIntegration\.AppliedProfileAffectsAudio|ProfileManager\.RejectInvalidProfileJson|AudioProcessor\.RejectMissingAssetFiles|AmpCapture\.SilentReturn|AmpCapture\.StandaloneLoopback|AmpCapture\.UnavailableDevice|Marketplace\.Login|Marketplace\.Library'
+ctest --test-dir build/qa12-build -C Release --output-on-failure -R "^ProfilerTests\.($qaCases)$"
+```
+
+The full CTest run passed 120 of 124 cases. `Logging.ConfigAndFileOutput`, `UiSettings.Persistence`, `UiSettings.InvalidJson` and `Diagnostics.LogFollowsSettings` also failed when rerun serially. All four passed separately on the [QA-13 branch](https://github.com/QuentinStoll/SpectraDsp/pull/276) at `3ee9f5b`.
+
+The [QA-11 branch](https://github.com/QuentinStoll/SpectraDsp/pull/264) at `32ecc77` passed four additional checks on the same platform. `ProfileProcessorIntegration.TracksProfileAssetPaths` verified that recalling a corrupt model clears the old amp and reports the failed path. `AudioProcessor.InvalidModelReplacement` verified that direct replacement preserves the active amp. `Preset.MissingCaptures` reported the missing capture title and `Marketplace.Library` passed its session recovery checks.
 
 ## Regression evidence
 
