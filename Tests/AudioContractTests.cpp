@@ -608,8 +608,13 @@ class AudioContractUnitTests : public juce::UnitTest {
         const double audio = (double)count / kSampleRate;
         const double ratio = elapsed / audio;
         expect(samplesFinite(buffer), label + " realtime render should stay finite.");
+#if defined(PROFILER_ENABLE_COVERAGE)
+        // Coverage instrumentation changes wall-clock timing. Enforce the budget in normal builds.
+        logMessage(label + " elapsed/audio " + juce::String(ratio, 4) + " (coverage build)");
+#else
         expect(elapsed < 2.0 && ratio < 1.0,
                label + " elapsed/audio " + juce::String(ratio, 4) + " elapsed " + juce::String(elapsed, 4));
+#endif
         return ratio;
     }
 
