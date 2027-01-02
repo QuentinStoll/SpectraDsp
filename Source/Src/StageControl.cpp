@@ -274,13 +274,16 @@ void MidiMap::handleController(int channel, int controller, int value, double se
         if (entry.action == Action::Parameter) {
             if (entry.onOff) {
                 if (entry.toggle && pressed) {
+                    listener.stageParameter(entry.parameter->getParameterIndex());
                     entry.parameter->setValueNotifyingHost(entry.parameter->getValue() < 0.5f ? 1.0f : 0.0f);
                 } else if (!entry.toggle && (value >= kPressed) != (previous >= kPressed)) {
+                    listener.stageParameter(entry.parameter->getParameterIndex());
                     entry.parameter->setValueNotifyingHost(value >= kPressed ? 1.0f : 0.0f);
                 }
                 continue;
             }
             const float travel = juce::jlimit(0.0f, 1.0f, (float)(value - entry.inLow) / (float)(entry.inHigh - entry.inLow));
+            listener.stageParameter(entry.parameter->getParameterIndex());
             entry.parameter->setValueNotifyingHost(entry.outLow + travel * (entry.outHigh - entry.outLow));
             continue;
         }

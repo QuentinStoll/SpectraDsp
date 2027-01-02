@@ -119,7 +119,17 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
         });
     };
 
-    _accountPanel.onStateChanged = [this]() { refreshMarketplace(); };
+    _accountPanel.onStateChanged = [this, previous = _accountPanel.getLibraryState()]() mutable {
+        const auto current = _accountPanel.getLibraryState();
+        if (previous != current) {
+            if (current == MarketplaceAccountPanel::LibraryState::Failed)
+                _audioProcessor.logAction(Log::LogLevel::Warning, Log::LogCategory::Io, "Library refresh failed. Check connectivity.");
+            else if (current == MarketplaceAccountPanel::LibraryState::Ready)
+                _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Library ready.");
+            previous = current;
+        }
+        refreshMarketplace();
+    };
     _accountPanel.onLibraryChanged = [this](const std::vector<Marketplace::LibraryItem>& items) {
         auto listings = listingsFromAccount(items);
         auto& catalog = _audioProcessor.getProfileCatalog();
@@ -132,6 +142,7 @@ ProfilView::ProfilView(ProfilerAudioProcessor& p)
         catalog.syncAccount(listings);
     };
     _accountPanel.onSessionEnded = [this]() {
+        _audioProcessor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Library session ended.");
         _audioProcessor.getProfileCatalog().forgetAccountKeys();
     };
     _accountPanel.onMissingKeys = [this]() {
