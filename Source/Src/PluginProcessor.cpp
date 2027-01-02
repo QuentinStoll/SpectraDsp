@@ -2516,16 +2516,19 @@ void ProfilerAudioProcessor::setStateInformation(const void* data, int sizeInByt
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
         if (xml->hasTagName(_apvts.state.getType())) {
             auto tree = juce::ValueTree::fromXml(*xml);
-            for (const auto& child : tree) {
+            for (auto child : tree) {
                 if (auto* parameter = _apvts.getParameter(child.getProperty("id").toString())) {
                     const auto text = child.getProperty("value").toString().trim();
                     auto cursor = text.getCharPointer();
                     const auto value = juce::CharacterFunctions::readDoubleValue(cursor);
                     const auto& range = parameter->getNormalisableRange();
                     if (text.isEmpty() || !cursor.isEmpty() || !std::isfinite(value) ||
-                        value < range.start || value > range.end) {
-                        _applicationLog.record(Log::Event::InvalidState);
-                        return;
+                        std::abs(value) > std::numeric_limits<float>::max()) {
+                        child.setProperty("value", parameter->convertFrom0to1(parameter->getValue()), nullptr);
+                    } else {
+                        // XML round trips can put a double just outside a float endpoint.
+                        const auto physical = static_cast<float>(value);
+                        child.setProperty("value", juce::jlimit(range.start, range.end, physical), nullptr);
                     }
                 }
             }
@@ -2827,6 +2830,12 @@ std::unique_ptr<RTNeural::Model<float>> ProfilerAudioProcessor::parseAmpModel(co
                 return nullptr;
             }
             const auto& weights = layer.at("weights");
+            if (layer.at("type") == "activation") {
+                if (!weights.is_array() || !weights.empty() || outputs != inputs) {
+                    return nullptr;
+                }
+                continue;
+            }
             if (!weights.is_array() || !validWeights(validWeights, weights, 0)) {
                 return nullptr;
             }
@@ -3712,11 +3721,15 @@ void ProfilerAudioProcessor::applyPresetDocument(const Preset& preset) {
         if (auto* parameter = _apvts.getParameter(id)) {
             const auto numeric = static_cast<double>(value);
             const auto& range = parameter->getNormalisableRange();
-            if (!(numeric >= range.start && numeric <= range.end)) {
+            if (!(std::abs(numeric) <= std::numeric_limits<float>::max())) {
+                continue;
+            }
+            const auto physical = static_cast<float>(numeric);
+            if (physical < range.start || physical > range.end) {
                 continue;
             }
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(numeric)));
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(physical));
             parameter->endChangeGesture();
         }
     }

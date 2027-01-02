@@ -50,4 +50,4 @@ For example, `[Info] [Ui] Moved AMP from A1 to A3` records a completed move. `[I
 
 See [application error handling](error-handling.md) for recovery steps.
 
-The JUCE timer writes queued actions and pending audio diagnostics on the message thread. It groups repeated audio events of the same kind between timer calls. The timestamp reflects the write time. Audio rendering performs no log formatting, file access or waiting for the logger. If more than 256 actions arrive between timer calls, the log reports the number omitted.
+Actions on the message thread are written immediately. For example, `Loading amp model.` is written before Spectra reads the model file. Earlier actions from worker threads are written first. The JUCE timer drains any remaining worker actions and groups repeated audio diagnostics of the same kind. The timestamp reflects the write time. Audio rendering performs no log formatting, file access or waiting for the logger. If the 256-entry worker queue fills up, the log reports how many actions were omitted.

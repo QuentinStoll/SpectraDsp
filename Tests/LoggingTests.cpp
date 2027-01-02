@@ -1,5 +1,7 @@
 #include <JuceHeader.h>
 
+#include <thread>
+
 #include "Diagnostics.h"
 #include "Logging.h"
 #include "PluginProcessor.h"
@@ -122,6 +124,11 @@ class LoggingUnitTests : public juce::UnitTest {
                 break;
             const auto file = files[0];
             const auto before = file.loadFileAsString();
+            std::thread worker([&processor] {
+                processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Worker action.");
+            });
+            worker.join();
+            expect(file.loadFileAsString() == before, "Worker actions must wait for the message thread");
             processor.placeChainStage(SignalChain::Stage::Amp, 1);
             processor.swapChainSlots(1, 3);
             processor.toggleChainSlotBypass(3);
@@ -151,7 +158,11 @@ class LoggingUnitTests : public juce::UnitTest {
             auto* mute = processor._apvts.getParameter("isMute");
             mute->setValueNotifyingHost(1.0f);
             processor._apvts.getParameter("master")->setValueNotifyingHost(0.0f);
-            expect(file.loadFileAsString() == before, "Actions must wait for the message thread");
+            const auto immediate = file.loadFileAsString();
+            expect(immediate.contains("Worker action."));
+            expect(immediate.indexOf("Worker action.") < immediate.indexOf("Added AMP at A1"));
+            expect(immediate.contains("Loading preset."));
+            expect(!immediate.contains("Mute on"), "Parameter changes must wait for the timer");
             processor.handleStageEvents();
             mute->setValueNotifyingHost(0.0f);
             processor.handleStageEvents();
@@ -212,6 +223,10 @@ class LoggingUnitTests : public juce::UnitTest {
         {
             ProfilerAudioProcessor processor;
             processor.storeScene(0);
+            std::thread worker([&processor] {
+                processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Pending worker action.");
+            });
+            worker.join();
             UiSettings::saveTroubleshootingSetting(1);
             processor.handleStageEvents();
             UiSettings::saveTroubleshootingSetting(2);
@@ -221,7 +236,7 @@ class LoggingUnitTests : public juce::UnitTest {
             sessions.removeValuesIn(files);
             expectEquals(sessions.size(), 2);
             for (const auto& session : sessions)
-                expect(!session.loadFileAsString().contains("Scene 1 saved"));
+                expect(!session.loadFileAsString().contains("Pending worker action."));
         }
         files = logs.findChildFiles(juce::File::findFiles, false, "*.log");
         files.removeValuesIn(existing);
@@ -287,6 +302,10 @@ class LoggingUnitTests : public juce::UnitTest {
                 const auto invalid = logs.getChildFile(juce::Uuid().toDashedString() + ".json");
                 expect(invalid.replaceWithText("private-payload"));
                 expect(!processor.loadAmpFile(invalid));
+                const auto immediate = files[0].loadFileAsString();
+                expect(immediate.contains("Loading IR file."));
+                expect(immediate.contains("Loading amp model."), "Log the load before returning to the event loop");
+                expect(!immediate.contains("[Warning] [Host]"), "Host diagnostics must wait for the timer");
                 invalid.deleteFile();
                 expect(!processor.applyPreset(-1));
                 processor.handleStageEvents();

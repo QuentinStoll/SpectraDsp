@@ -116,7 +116,7 @@ class ApplicationLog {
     void record(Event event) noexcept;
     void midiParameter(int index) noexcept;
     void audioReady(double sampleRate, int blockSize, int inputs, int outputs) noexcept;
-    // For non-realtime actions only. The timer drains these in order.
+    // Non-realtime actions only. Write on the message thread and queue on other threads.
     void action(LogLevel level, LogCategory category, const juce::String& message) const;
     void action(Event event);
     void flush(bool engineAvailable, bool closing = false);

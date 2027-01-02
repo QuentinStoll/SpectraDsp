@@ -572,6 +572,20 @@ struct ApplicationLog::Activity final : juce::AudioProcessorParameter::Listener 
         }
     }
 
+    void flushActions() {
+        std::vector<Entry> pending;
+        int omitted;
+        {
+            const juce::ScopedLock guard(lock);
+            pending.swap(actions);
+            omitted = std::exchange(dropped, 0);
+        }
+        for (const auto& entry : pending)
+            Diagnostics::write(entry.level, entry.category, entry.message);
+        if (omitted > 0)
+            Diagnostics::warn(LogCategory::Perf, juce::String(omitted) + " actions omitted during a burst.");
+    }
+
     int count;
     std::atomic<bool> dirty{false};
     int mute = -1;
@@ -616,6 +630,12 @@ void ApplicationLog::midiParameter(int index) noexcept {
 void ApplicationLog::action(LogLevel level, LogCategory category, const juce::String& message) const {
     if (level < activity_->threshold.load(std::memory_order_relaxed))
         return;
+    // Record the operation before it can fail, preserving earlier worker messages.
+    if (const auto* manager = juce::MessageManager::getInstanceWithoutCreating(); manager && manager->isThisTheMessageThread()) {
+        activity_->flushActions();
+        Diagnostics::write(level, category, message);
+        return;
+    }
     const juce::ScopedLock lock(activity_->lock);
     if (level < activity_->threshold.load(std::memory_order_relaxed))
         return;
@@ -672,17 +692,7 @@ void ApplicationLog::flush(bool engineAvailable, bool closing) {
                                                 " samples, " + juce::String(activity_->inputs.load()) + " in, " +
                                                 juce::String(activity_->outputs.load()) + " out");
     }
-    std::vector<Activity::Entry> actions;
-    int dropped = 0;
-    {
-        const juce::ScopedLock lock(activity_->lock);
-        actions.swap(activity_->actions);
-        dropped = std::exchange(activity_->dropped, 0);
-    }
-    for (const auto& entry : actions)
-        Diagnostics::write(entry.level, entry.category, entry.message);
-    if (dropped > 0)
-        Diagnostics::warn(LogCategory::Perf, juce::String(dropped) + " actions omitted during a burst.");
+    activity_->flushActions();
     activity_->flushParameters(closing);
     const auto events = pending_.exchange(0, std::memory_order_relaxed);
     for (size_t i = 0; i < std::size(diagnostics); ++i) {
