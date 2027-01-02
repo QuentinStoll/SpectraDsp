@@ -4,7 +4,30 @@ This log supports the [testing policy](testing-strategy.md) and the evidence req
 
 ## Coverage
 
-The [Coverage job on PR #229](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47529797101/job/145704297091) on 5 December 2026 confirmed **72.34% line coverage (6,039 of 8,347 measured lines)** at commit `64bf999`, 2.34 percentage points above the 70% floor. The job passed the threshold and reported 76 CTest cases and 95 full-runner cases with zero failures. The [coverage artifact from that run](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47529797101/artifacts/15937008896) contains the file breakdown. The per-file counts and combined coverage for the critical files listed in the [policy](testing-strategy.md#coverage-targets) still need to be recorded for [QA-08](https://github.com/QuentinStoll/SpectraDsp/issues/204).
+### Full runner on 2 January 2027
+
+Windows x64 Debug, OpenCppCoverage 0.9.9.0, local changes based on `761c04c`. All 135 registered CTest cases passed. The instrumented `ProfilerTests --quiet` run passed 89,451 checks across 175 cases. The global result includes headers and 27 of the 81 production C++ files. All eight critical files were measured. Five met the 90% per-file target.
+
+| Scope | Covered lines | Measured lines | Coverage |
+| --- | ---: | ---: | ---: |
+| Global | 10,947 | 12,965 | 84.43% |
+| Critical files combined | 4,797 | 5,908 | 81.19% |
+| PluginProcessor.cpp | 2,016 | 2,788 | 72.31% |
+| SpectraAmp.cpp | 272 | 336 | 80.95% |
+| FxRack.cpp | 528 | 555 | 95.14% |
+| AmpCapture.cpp | 289 | 339 | 85.25% |
+| ProfileManager.cpp | 380 | 410 | 92.68% |
+| PresetManager.cpp | 515 | 542 | 95.02% |
+| MarketplaceClient.cpp | 629 | 758 | 82.98% |
+| SpectraEngine.cpp | 168 | 180 | 93.33% |
+
+The global result passed the 70% gate. Reproduce with `install.bat test --coverage` and inspect `coverage.xml` or `html/index.html` under the build's coverage directory. The local build used embedded MSVC debug information (`/Z7`). The earlier December CI report preceded full-runner instrumentation and used a different revision.
+
+To isolate the effect of the new tests, two targeted runs used the same Debug binary before the last three cases were added. The ten existing Marketplace and engine cases covered 48 of 180 engine lines and 447 of 758 client lines. Adding the runtime, IR capture, unavailable engine, session recovery, amp training and training credits cases raised those counts to 168 and 560 respectively. The full run above also includes the invalid-response, profile recovery and preset lifecycle cases.
+
+### Earlier CI runs
+
+The [Coverage job on PR #229](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47529797101/job/145704297091) on 5 December 2026 confirmed **72.34% line coverage (6,039 of 8,347 measured lines)** at commit `64bf999`, 2.34 percentage points above the 70% floor. The job passed the threshold and reported 76 CTest cases and 95 full-runner cases with zero failures. The [coverage artifact from that run](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47529797101/artifacts/15937008896) contains the file breakdown. The January measurement above includes the critical file breakdown requested by [QA-08](https://github.com/QuentinStoll/SpectraDsp/issues/204).
 
 The [Main run on 5 December 2026](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47530084997) also published a [coverage artifact](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47530084997/artifacts/15937985403). Its [Coverage job](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47530084997/job/145705351042) failed at `ProfilerTests.AudioContract.StagesStayRealtime` while running instrumented tests, before CMake evaluated the line threshold.
 
@@ -47,6 +70,28 @@ The full CTest run passed 120 of 124 cases. `Logging.ConfigAndFileOutput`, `UiSe
 
 The [QA-11 branch](https://github.com/QuentinStoll/SpectraDsp/pull/264) at `32ecc77` passed four additional checks on the same platform. `ProfileProcessorIntegration.TracksProfileAssetPaths` verified that recalling a corrupt model clears the old amp and reports the failed path. `AudioProcessor.InvalidModelReplacement` verified that direct replacement preserves the active amp. `Preset.MissingCaptures` reported the missing capture title and `Marketplace.Library` passed its session recovery checks.
 
+### Critical component checks on 2 January 2027
+
+Windows x64 Release, local changes based on `761c04c`. All 135 registered CTest cases passed. The full runner passed 90,076 checks across 175 cases in 22 suites. The four settings and logging failures above passed after isolating test settings under the build directory and checking the actual file open result.
+
+| CTest case | Failure reproduced before the fix | Verified after the fix |
+| --- | --- | --- |
+| `ProfilerTests.SpectraEngine.Unavailable` | Unavailable engine calls left earlier model, IR and sweep outputs in memory. | Failed calls leave empty buffers and zero recording frames. |
+| `ProfilerTests.Marketplace.SessionRecovery` | A failed refresh reported an expired session even for a network outage, HTTP 503 or malformed response. A service error could echo a token. A retry after token rotation and HTTP 503 reloaded the old credentials. | The client distinguishes service failures from rejection, uses local error messages and persists the renewed session for the next request. |
+| `ProfilerTests.Marketplace.AmpTraining` | An incomplete ready response, missing key or incorrect JSON field type could report success. | The client rejects these responses. The capture panel treats an unexpected response as a terminal error. |
+
+The `SpectraEngine.Runtime` and `SpectraEngine.IrCapture` tests load explicit test modules with a compatible or incompatible ABI. The fixture copies test bytes to exercise loading, buffer ownership and failure handling. The real runtime and an authorized account are required for live asset checks. Marketplace tests use scripted HTTP responses.
+
+The `ProfileManager.ImportRecovery` test checks that malformed imports preserve the selected profile and that a legacy profile still loads. `Preset.Lifecycle` checks identity across duplication, rename, restart and deletion. `Marketplace.InvalidResponses` checks invalid login, library and capture responses and failed downloads.
+
+Run the Release checks from the repository root with a configured Windows build at `build`.
+
+```powershell
+cmake --build build --config Release --target ProfilerTests
+ctest --test-dir build -C Release --output-on-failure
+.\build\Tests\Release\ProfilerTests.exe --quiet
+```
+
 ## Regression evidence
 
 The guide asks for three regressions caught by tests. For each, save the date, symptoms, failing test and run, and the passing run after the fix. The historical fixes below have targeted regression tests. Collect a failing pre-fix run or reproduce the failure on the old behavior before counting them as observed detections for [QA-09](https://github.com/QuentinStoll/SpectraDsp/issues/205).
@@ -66,5 +111,5 @@ On 5 November 2026, `ProfilerTests.AudioProcessor.ParameterDefaults` detected a 
 | Guide evidence | Available and outstanding |
 | --- | --- |
 | CI history and a defective change prevented from merging | The [Actions history](https://github.com/QuentinStoll/SpectraDsp/actions) includes failures before merge. On 24 October 2026, PR #155 corrected a [CMake configuration failure on macOS](https://github.com/QuentinStoll/SpectraDsp/actions/runs/40118351684/job/120944369148) and [passed CI](https://github.com/QuentinStoll/SpectraDsp/actions/runs/40118974510) before merging. The public [Main ruleset](https://github.com/QuentinStoll/SpectraDsp/rules/10912410) requires a PR, an approval, and resolved review threads. It lists no required CI checks. The public [branch metadata](https://api.github.com/repos/QuentinStoll/SpectraDsp/branches/Main) also reports status-check enforcement off. Configure required checks and capture proof of automatic merge blocking under [QA-03](https://github.com/QuentinStoll/SpectraDsp/issues/199). |
-| Static analysis and technical debt | The CI workflow defines `clang-format` and a Linux `clang-tidy` step. [Code quality checks](code-quality.md) records the configuration and rule choices for [QA-04](https://github.com/QuentinStoll/SpectraDsp/issues/200). The [QA-05 initial baseline](code-quality-baseline.md) documents three successful analyses on 18 December 2026: before merging Main at `5a0aaad` (42,014 warnings, 80 translation units), after merging at `dd98876` (49,368 warnings, 87 translation units), and after critical fixes at `0d75c22` (49,360 warnings, 87 translation units). All three reported 0 errors. The fixes removed 12 targeted warning occurrences, with a net reduction of eight warnings. Track remediation under [QA-15](https://github.com/QuentinStoll/SpectraDsp/issues/211) and compare the final metrics under [QA-16](https://github.com/QuentinStoll/SpectraDsp/issues/212). |
-| Review history and compliance dossier | Three November reviews contain substantive comments from the same reviewer. They cover [pedal capture and formatting in #219](https://github.com/QuentinStoll/SpectraDsp/pull/219#pullrequestreview-6072746770), the [upload token in #220](https://github.com/QuentinStoll/SpectraDsp/pull/220#pullrequestreview-6073986621), and the [signed download token in #221](https://github.com/QuentinStoll/SpectraDsp/pull/221#pullrequestreview-6075881526). Collect at least two more reviews, show participation across team members, and link a review that led to a patch within the assessment period under [QA-14](https://github.com/QuentinStoll/SpectraDsp/issues/210). An earlier [review request and follow-up commit in #110](https://github.com/QuentinStoll/SpectraDsp/pull/110#discussion_r3563924503) show the expected trace. Use this log for [QA-17](https://github.com/QuentinStoll/SpectraDsp/issues/213). |
+| Static analysis and technical debt | The CI workflow defines `clang-format` and a Linux `clang-tidy` step. [Code quality checks](code-quality.md) records the configuration and rule choices for [QA-04](https://github.com/QuentinStoll/SpectraDsp/issues/200). The [QA-05 initial baseline](code-quality-baseline.md) documents three successful analyses on 18 December 2026: before merging Main at `5a0aaad` (42,014 warnings, 80 translation units), after merging at `dd98876` (49,368 warnings, 87 translation units), and after critical fixes at `0d75c22` (49,360 warnings, 87 translation units). All three reported 0 errors. The fixes removed 12 targeted warning occurrences, with a net reduction of eight warnings. The [technical debt register](technical-debt.md) records priorities, estimates and deferrals for [QA-15](https://github.com/QuentinStoll/SpectraDsp/issues/211) and links to the final comparison under [QA-16](https://github.com/QuentinStoll/SpectraDsp/issues/212). |
+| Review history and compliance dossier | The [QA-14 review record](code-review-evidence.md#tech-5-assessment-period) links the three November reviews, their merge times and the historical correction on PR #121. Confirm reviewer identities and collect the remaining in-period evidence for [QA-14](https://github.com/QuentinStoll/SpectraDsp/issues/210) and [QA-17](https://github.com/QuentinStoll/SpectraDsp/issues/213). |
