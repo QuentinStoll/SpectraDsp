@@ -4,25 +4,46 @@ on:
   pull_request:
     types: [opened, edited, synchronize]
 
+permissions:
+  pull-requests: read
+
 jobs:
   check-branch-name:
     runs-on: ubuntu-latest
     steps:
-      - name: Check branch name
-        run: |
-          BRANCH_NAME="${{ github.head_ref }}"
-          BASE_BRANCH="${{ github.base_ref }}"
-          REGEX="^(feature|fix|docs|chore|feat|poc)/[a-z0-9._-]+$"
+      - name: Check branch name and pull request stack
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const branch = pr.head.ref;
+            const pattern = /^(feature|fix|docs|chore|feat|poc)\/[a-z0-9._-]+$/;
+            if (!pattern.test(branch)) {
+              throw new Error(`Invalid branch name '${branch}'.`);
+            }
 
-          if [[ "$BASE_BRANCH" != "main" && "$BASE_BRANCH" != "Main" ]]; then
-            echo "❌ Error: Pull requests must target main. Base was '$BASE_BRANCH'."
-            exit 1
-          fi
-
-          if [[ ! $BRANCH_NAME =~ $REGEX ]]; then
-            echo "❌ Error: Invalid branch name '$BRANCH_NAME'."
-            echo "Use feature/, fix/, docs/, or chore/, then a short lowercase description."
-            echo "Examples: feature/profile-export, fix/amp-loading"
-            exit 1
-          fi
-          echo "✅ Branch name is valid."
+            const repository = context.payload.repository.full_name;
+            const visited = new Set([pr.number]);
+            const chain = [`#${pr.number}`];
+            let base = pr.base.ref;
+            while (base !== "Main" && base !== "main") {
+              const parents = await github.paginate(github.rest.pulls.list, {
+                ...context.repo,
+                state: "open",
+                head: `${context.repo.owner}:${base}`,
+              });
+              const matches = parents.filter(parent =>
+                parent.head.repo?.full_name === repository && parent.head.ref === base
+              );
+              if (matches.length !== 1) {
+                throw new Error(`Expected one open parent PR for '${base}' in ${repository}, found ${matches.length}.`);
+              }
+              const parent = matches[0];
+              if (visited.has(parent.number)) {
+                throw new Error(`Cycle in pull request stack at #${parent.number}.`);
+              }
+              visited.add(parent.number);
+              chain.push(`#${parent.number}`);
+              base = parent.base.ref;
+            }
+            core.info(`Valid target chain: ${[...chain, base].join(" -> ")}`);

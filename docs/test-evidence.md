@@ -4,6 +4,23 @@ This log supports the [testing policy](testing-strategy.md) and the evidence req
 
 ## Coverage
 
+The local [QA-08](https://github.com/QuentinStoll/SpectraDsp/issues/204) run on 29 December 2026 used Windows x64 Debug, OpenCppCoverage 0.9.9.0 and the changes based on `857571e` from [PR #258](https://github.com/QuentinStoll/SpectraDsp/pull/258). The instrumented run passed 186 CTest entries, including the full suite with 89,487 checks. It skipped `NamCloneQuality` because the model was missing. [PR #260](https://github.com/QuentinStoll/SpectraDsp/pull/260) supplies a replacement fixture.
+
+The global result passed the 70% gate. The report measured 25 of 78 production `.cpp` files and included headers in the global count. All eight critical files were measured. Two met the [90% per-file target](testing-strategy.md#coverage-targets).
+
+| Scope | Covered lines | Measured lines | Coverage |
+| --- | ---: | ---: | ---: |
+| Global | 10,483 | 12,738 | 82.29% |
+| Critical files combined | 4,469 | 5,892 | 75.84% |
+| PluginProcessor.cpp | 2,017 | 2,784 | 72.44% |
+| SpectraAmp.cpp | 285 | 336 | 84.82% |
+| FxRack.cpp | 528 | 555 | 95.13% |
+| AmpCapture.cpp | 317 | 339 | 93.51% |
+| ProfileManager.cpp | 328 | 410 | 80.00% |
+| PresetManager.cpp | 468 | 542 | 86.34% |
+| MarketplaceClient.cpp | 480 | 750 | 64.00% |
+| SpectraEngine.cpp | 46 | 176 | 26.13% |
+
 The [Coverage job on PR #229](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47529797101/job/145704297091) on 5 December 2026 confirmed **72.34% line coverage (6,039 of 8,347 measured lines)** at commit `64bf999`, 2.34 percentage points above the 70% floor. The job passed the threshold and reported 76 CTest cases and 95 full-runner cases with zero failures. The [coverage artifact from that run](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47529797101/artifacts/15937008896) contains the file breakdown. The per-file counts and combined coverage for the critical files listed in the [policy](testing-strategy.md#coverage-targets) still need to be recorded for [QA-08](https://github.com/QuentinStoll/SpectraDsp/issues/204).
 
 The [Main run on 5 December 2026](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47530084997) also published a [coverage artifact](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47530084997/artifacts/15937985403). Its [Coverage job](https://github.com/QuentinStoll/SpectraDsp/actions/runs/47530084997/job/145705351042) failed at `ProfilerTests.AudioContract.StagesStayRealtime` while running instrumented tests, before CMake evaluated the line threshold.
