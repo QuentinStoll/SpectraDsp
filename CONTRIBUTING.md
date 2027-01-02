@@ -87,7 +87,7 @@ After the prefix, use only lowercase letters, digits, hyphens, underscores, or d
 
 The pull request title still uses [Conventional Commits](#write-commit-messages) (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`). The branch prefix `feature/` and the title prefix `feat:` are the same kind of change.
 
-The [branch-name workflow](.github/workflows/check-branch.yml) accepts `Main` and `main` as base branch names. Target `Main` in this repository. The check also accepts legacy `feat/` and `poc/` branch prefixes. Use `feature/` for new feature work.
+Target `Main` for standalone pull requests. For a stack, target the branch of the preceding pull request. The [branch-name workflow](.github/workflows/check-branch.yml) follows the open pull requests in this repository to `Main` or `main`. Each intermediate branch must have exactly one open parent pull request. After a parent merges, retarget its child to the parent's base if GitHub has not already done so. The check also accepts legacy `feat/` and `poc/` prefixes. Use `feature/` for new feature work.
 
 ## Make and validate changes
 
