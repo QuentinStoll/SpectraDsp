@@ -17,6 +17,11 @@ permissions:
 
 env:
   BUILD_DIR: build
+  JUCE_PACKAGES: >-
+    pkg-config libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev
+    libxcomposite-dev libfreetype6-dev libfontconfig1-dev libasound2-dev
+    libcurl4-openssl-dev libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+    libglib2.0-dev mesa-common-dev libjack-jackd2-dev libdbus-1-dev
 
 jobs:
   check-trigger:
@@ -121,24 +126,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libx11-dev \
-            libxrandr-dev \
-            libxinerama-dev \
-            libxcursor-dev \
-            libxcomposite-dev \
-            libfreetype6-dev \
-            libfontconfig1-dev \
-            libasound2-dev \
-            libcurl4-openssl-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libglib2.0-dev \
-            mesa-common-dev \
-            libjack-jackd2-dev \
-            libdbus-1-dev
+          sudo apt-get install -y $JUCE_PACKAGES
 
       - name: Run tests (Windows)
         if: runner.os == 'Windows'
@@ -330,6 +318,75 @@ jobs:
             build/coverage/coverage.xml
             build/coverage/html/
 
+  clang-tidy:
+    name: Clang-tidy (linux-x64)
+    needs: format
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Select C++ files
+        id: scope
+        env:
+          BASE_SHA: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/Main' && (github.event.pull_request.base.sha || github.event.before) || '' }}
+        run: |
+          pattern=$(python3 scripts/clang_tidy_scope.py "$BASE_SHA")
+          if [[ -z "$pattern" ]]; then
+            echo "No C++ or build configuration changes."
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$pattern" > "$RUNNER_TEMP/clang-tidy-pattern"
+
+      - name: Install dependencies
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $JUCE_PACKAGES clang-tidy-18 ninja-build
+
+      - name: Generate compilation database and JUCE headers
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G Ninja -DPRESET_NAME=default
+          cmake --build "$BUILD_DIR" --target \
+            Source/Profiler_artefacts/JuceLibraryCode/JuceHeader.h \
+            Source/juce_binarydata_ProfilerAssets/JuceLibraryCode/BinaryData.h
+
+      - name: Lint and analyze C++
+        id: clang_tidy
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          report="$RUNNER_TEMP/clang-tidy.log"
+          pattern=$(cat "$RUNNER_TEMP/clang-tidy-pattern")
+          status=0
+          (
+            clang-tidy-18 --config-file=.clang-tidy --verify-config &&
+            run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -config-file .clang-tidy \
+              -p "$BUILD_DIR" -j 2 -quiet "$pattern"
+          ) > "$report" 2>&1 || status=$?
+          awk '
+            /: warning: / { warnings++ }
+            /: (fatal )?error: / { errors++; if (errors <= 20) print }
+            END { printf "clang-tidy diagnostics: %d warnings, %d errors\n", warnings, errors }
+          ' "$report"
+          if [ "$status" -ne 0 ]; then
+            tail -n 50 "$report"
+          fi
+          exit "$status"
+
+      - name: Upload clang-tidy report
+        if: always() && (steps.clang_tidy.outcome == 'success' || steps.clang_tidy.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-tidy-report
+          path: ${{ runner.temp }}/clang-tidy.log
+          if-no-files-found: error
+          retention-days: 14
+
   build:
     name: Build (${{ matrix.name }})
     needs: format
@@ -392,29 +449,11 @@ jobs:
             python scripts/fetch_spectra_dsp.py --dest "$RUNNER_TEMP/spectra" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install JUCE dependencies and clang-tidy
+      - name: Install JUCE dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            clang-tidy-18 \
-            pkg-config \
-            libx11-dev \
-            libxrandr-dev \
-            libxinerama-dev \
-            libxcursor-dev \
-            libxcomposite-dev \
-            libfreetype6-dev \
-            libfontconfig1-dev \
-            libasound2-dev \
-            libcurl4-openssl-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libglib2.0-dev \
-            mesa-common-dev \
-            libjack-jackd2-dev \
-            libdbus-1-dev
+          sudo apt-get install -y $JUCE_PACKAGES
 
       - name: Build project (Windows)
         if: runner.os == 'Windows'
@@ -428,36 +467,6 @@ jobs:
         run: |
           chmod +x ./install.sh
           ./install.sh build
-
-      - name: Lint and analyze C++ (Linux)
-        id: clang_tidy
-        if: runner.os == 'Linux'
-        run: |
-          report="$RUNNER_TEMP/clang-tidy.log"
-          status=0
-          (
-            clang-tidy-18 --config-file=.clang-tidy --verify-config &&
-            run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -config-file .clang-tidy \
-              -p "$BUILD_DIR" -j 2 -quiet "^${PWD}/(Source|Tests)/"
-          ) > "$report" 2>&1 || status=$?
-          awk '
-            /: warning: / { warnings++ }
-            /: (fatal )?error: / { errors++; if (errors <= 20) print }
-            END { printf "clang-tidy diagnostics: %d warnings, %d errors\n", warnings, errors }
-          ' "$report"
-          if [ "$status" -ne 0 ]; then
-            tail -n 50 "$report"
-          fi
-          exit "$status"
-
-      - name: Upload clang-tidy report
-        if: always() && runner.os == 'Linux' && (steps.clang_tidy.outcome == 'success' || steps.clang_tidy.outcome == 'failure')
-        uses: actions/upload-artifact@v4
-        with:
-          name: clang-tidy-report
-          path: ${{ runner.temp }}/clang-tidy.log
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Stage SpectraDsp into plugin bundles
         if: steps.spectra.outputs.library != ''

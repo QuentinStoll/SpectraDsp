@@ -1,6 +1,8 @@
 # C++ code quality
 
-The [CI workflow](../.github/workflows/CI.yml) checks formatting in `Source/` and `Tests/`, builds the application and tests with C++20, and runs clang-tidy 18 in the Linux build job. clang-tidy uses the CMake compilation database for project translation units in both directories, including their build flags, definitions, and generated JUCE headers. Diagnostics from headers are limited to `Source/Include/` and `Tests/` so the report focuses on code maintained here.
+The [CI workflow](../.github/workflows/CI.yml) checks formatting in `Source/` and `Tests/` and builds the application and tests with C++20. After formatting, the Linux clang-tidy 18 job runs in parallel with the builds and tests. It generates the CMake compilation database and JUCE headers for analysis. The release job can publish once its own prerequisites pass, while analysis continues.
+
+On pull requests and working branch pushes, [file selection](../scripts/clang_tidy_scope.py) compares the checked-out revision with the PR base or the previous push revision. It analyzes changed C++ source files and skips analysis for documentation-only changes. Header or build configuration changes trigger a full scan because they can affect multiple translation units. Pushes to `Main`, manual runs and unavailable comparison bases also trigger a full scan.
 
 ## Rules
 
@@ -16,7 +18,7 @@ The [clang-format configuration](../.clang-format) uses Google style with four-s
 
 `-*` resets the default check list so the project opts into the families in the table. Platform- and framework-specific families such as `android-*`, `mpi-*` and `abseil-*` target APIs outside the build. Style suites such as `llvm-*` and `fuchsia-*` would add separate conventions alongside the project's Google style. Suites such as `cert-*`, `cppcoreguidelines-*`, and `hicpp-*` overlap with the selected rules and introduce separate standards. List the exact enabled checks with `clang-tidy-18 --config-file=.clang-tidy --list-checks`. See the [LLVM check list](https://releases.llvm.org/18.1.8/tools/clang/tools/extra/docs/clang-tidy/checks/list.html) for individual rules.
 
-The Linux CI job prints diagnostic counts and uploads the complete `clang-tidy-report` artifact for triage under [QA-05](https://github.com/QuentinStoll/SpectraDsp/issues/201). Counts include repeated diagnostics from headers shared by translation units. `WarningsAsErrors` is empty so existing warnings can be reviewed and addressed incrementally. An analyzer failure or a C++ compilation error fails the job. C++ type checking comes from the compiler during application and test builds and from Clang when parsing the same translation units for analysis.
+The analysis job prints diagnostic counts and uploads `clang-tidy-report` for triage under [QA-05](https://github.com/QuentinStoll/SpectraDsp/issues/201). Compare only full scans with the baseline. Counts include repeated diagnostics from headers shared by translation units. Header diagnostics are limited to `Source/Include/` and `Tests/`. `WarningsAsErrors` is empty so existing warnings can be reviewed and addressed incrementally. An analyzer failure or a C++ compilation error fails the job. C++ type checking comes from the compiler during application and test builds and from Clang when parsing the selected translation units.
 
 The [initial code quality baseline](code-quality-baseline.md), measured on 18 December 2026, records 42,014 warnings before merging Main (`5a0aaad`), 49,368 after the merge (`dd98876`), and 49,360 after critical fixes (`0d75c22`). All three analyses reported 0 errors. The report includes each revision, scope and prioritized findings for future comparisons.
 
