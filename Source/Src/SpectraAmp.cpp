@@ -17,7 +17,7 @@
 #include "SpectraRateAdapter.h"
 
 namespace {
-constexpr std::size_t kMaxModelBytes = 32u * 1024u * 1024u;
+constexpr std::size_t kMaxModelBytes = std::size_t{32} * 1024 * 1024;
 // NAM's default "Input Calibration Level": a 0 dBFS peak sine is 12 dBu RMS.
 constexpr double kReferenceDbu = 12.0;
 // NAM's "Normalized" output mode: every model with a stored loudness plays at -18 dB.

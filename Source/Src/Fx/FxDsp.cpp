@@ -303,7 +303,7 @@ void PitchTracker::analyse(float& periodSamples, float& confidence) {
     int best = minLag;
     float bestValue = 1.0f;
     for (int tau = 1; tau <= maxLag; ++tau) {
-        const float shifted = squares[(size_t)(tau + window)] - squares[(size_t)tau];
+        const float shifted = squares[static_cast<size_t>(tau) + window] - squares[(size_t)tau];
         const float sum = juce::jmax(0.0f, energy + shifted - 2.0f * spectrum[(size_t)tau] * scale);
         running += sum;
         const float value = running > 1.0e-9f ? sum * (float)tau / running : 1.0f;
@@ -326,7 +326,7 @@ void PitchTracker::analyse(float& periodSamples, float& confidence) {
     if (best > 1 && best < maxLag) {
         const float s0 = difference[(size_t)(best - 1)];
         const float s1 = difference[(size_t)best];
-        const float s2 = difference[(size_t)(best + 1)];
+        const float s2 = difference[static_cast<size_t>(best) + 1];
         const float denom = s0 - 2.0f * s1 + s2;
         if (std::abs(denom) > 1.0e-8f) {
             refined = (float)best + 0.5f * (s0 - s2) / denom;
@@ -2376,7 +2376,7 @@ void Tuner::analysePoly(Voice& voice, float reference, int tuning, Fx::TunerSnap
         loudest = juce::jmax(loudest, voice.fftData[(size_t)k]);
     }
     if (loudest < 1.0e-3f || std::sqrt(voice.level) < kQuietRms) {
-        hold(voice, (float)(size / 4) / (float)sampleRate, snapshot);
+        hold(voice, static_cast<float>(size) / 4.0f / static_cast<float>(sampleRate), snapshot);
         snapshot.mode = 1;
         return;
     }

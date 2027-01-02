@@ -421,3 +421,5 @@ add_profiler_new_fx_test(Looper "looper records, plays without a seam, overdubs 
 add_profiler_new_fx_test(Layout "layouts with the new blocks survive a save")
 add_profiler_new_fx_test(EveryMode "every mode of the new blocks plays clean")
 add_profiler_new_fx_test(FxLoop "the FX loop sends, returns and blends")
+
+add_test(NAME ProfilerTests.FxPedal.ModelBounds COMMAND ProfilerTests --case "drive model indices stay in range")

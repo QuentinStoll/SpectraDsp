@@ -622,7 +622,8 @@ bool PresetManager::importPresetText(const juce::String& text,
 }
 
 bool PresetManager::importPresetFile(const juce::File& source, juce::String* newPresetId, juce::String* errorMessage) {
-    if (!source.existsAsFile() || source.getSize() > 4 * 1024 * 1024) {
+    constexpr juce::int64 maxPresetBytes = 4LL * 1024 * 1024;
+    if (!source.existsAsFile() || source.getSize() > maxPresetBytes) {
         setError(errorMessage, tr("Unsupported preset file: {0}", {source.getFileName()}));
         return false;
     }

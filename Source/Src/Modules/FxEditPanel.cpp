@@ -377,7 +377,8 @@ void FxEditPanel::resized() {
 
 void FxEditPanel::timerCallback() {
     if (_stage != SignalChain::Stage::Tuner) {
-        if (!FxVisualDisplay::hasVisual(_stage)) {
+        const auto* module = Fx::moduleFor(_stage);
+        if (module == nullptr || !FxVisualDisplay::hasVisual(_stage)) {
             stopTimer();
             return;
         }
@@ -389,7 +390,8 @@ void FxEditPanel::timerCallback() {
         if (_stage == SignalChain::Stage::Looper || (usesTempo(_stage) && ++_actionTick % 6 == 0)) {
             refreshActions();
         }
-        const bool bypassed = _bypass.getToggleState() || !_processor._apvts.getRawParameterValue(Fx::moduleFor(_stage)->bypassId())->load();
+        const auto* enabled = _processor._apvts.getRawParameterValue(module->bypassId());
+        const bool bypassed = _bypass.getToggleState() || enabled == nullptr || enabled->load() <= 0.5f;
         _visual.setBypassed(bypassed);
         _visual.repaint();
         return;

@@ -1466,7 +1466,7 @@ bool ProfilerAudioProcessor::loadIrIntoConvolvers(const void* data, size_t size)
         return false;
     }
 
-    constexpr juce::int64 kMaxIrSamples = 48000 * 30;
+    constexpr juce::int64 kMaxIrSamples = 48000LL * 30;
     if (reader->lengthInSamples > kMaxIrSamples) {
         return false;
     }
@@ -2754,7 +2754,7 @@ bool ProfilerAudioProcessor::publishAmpModel(std::unique_ptr<RTNeural::Model<flo
 }
 
 juce::String ProfilerAudioProcessor::fidelityNoteFromModel(const void* data, size_t size) {
-    if (data == nullptr || size < 2 || size > 32 * 1024 * 1024) {
+    if (data == nullptr || size < 2 || size > size_t{32} * 1024 * 1024) {
         return {};
     }
     const auto* bytes = static_cast<const char*>(data);

@@ -1837,7 +1837,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         constexpr int blockSize = 256;
         constexpr int blocks = 160;
         const int lag = adapter.latencySamples();
-        std::vector<float> input(static_cast<std::size_t>(blockSize * blocks), 0.0f);
+        std::vector<float> input(static_cast<std::size_t>(blockSize) * blocks, 0.0f);
         std::vector<float> output(input.size(), 0.0f);
         const auto identity = [](const float* in, float* out, int frames) {
             std::memcpy(out, in, sizeof(float) * static_cast<std::size_t>(frames));
@@ -1848,7 +1848,8 @@ class AudioProcessorUnitTests : public juce::UnitTest {
                 const auto phase = juce::MathConstants<double>::twoPi * 1000.0 * index / hostRate;
                 input[static_cast<std::size_t>(index)] = 0.25f * static_cast<float>(std::sin(phase));
             }
-            adapter.process(input.data() + block * blockSize, output.data() + block * blockSize, blockSize, identity);
+            const auto offset = static_cast<std::size_t>(block) * blockSize;
+            adapter.process(input.data() + offset, output.data() + offset, blockSize, identity);
         }
 
         const auto score = [&](int delay) {

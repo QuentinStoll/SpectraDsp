@@ -252,8 +252,7 @@ juce::URL issueUrl(const juce::String& report) {
 }
 
 void crashNow() {
-    volatile int* nowhere = nullptr;
-    *nowhere = 1;
+    // Both the Windows handler and JUCE's signal handler handle SIGABRT.
     std::abort();
 }
 

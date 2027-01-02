@@ -941,7 +941,8 @@ WindowsHttpResult windowsExchange(const juce::String& method,
     size_t sent = 0;
     while (sent < size) {
         DWORD written = 0;
-        const auto chunk = (DWORD)std::min<size_t>(64 * 1024, size - sent);
+        constexpr size_t chunkBytes = size_t{64} * 1024;
+        const auto chunk = static_cast<DWORD>(std::min<size_t>(chunkBytes, size - sent));
         if (!InternetWriteFile(request.handle, bytes + sent, chunk, &written) || written == 0) {
             result.failure = tr("The storage transfer was interrupted.");
             HttpEndRequestW(request.handle, nullptr, 0, 0);

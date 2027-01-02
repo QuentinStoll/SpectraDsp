@@ -165,7 +165,7 @@ inline void SpectraRateAdapter::prepare(double hostRate, double modelRate, int m
     _down.setup(modelRate, hostRate, _maxModelFrames);
     _modelIn.assign(static_cast<std::size_t>(_maxModelFrames), 0.0f);
     _modelOut.assign(static_cast<std::size_t>(_maxModelFrames), 0.0f);
-    _pending.assign(static_cast<std::size_t>(_maxHost) * 8 + kRadius * 4, 0.0f);
+    _pending.assign(static_cast<std::size_t>(_maxHost) * 8 + static_cast<std::size_t>(kRadius) * 4, 0.0f);
     clearQueues();
     warm();
     _latency = measureLatency();

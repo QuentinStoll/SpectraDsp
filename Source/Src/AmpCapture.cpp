@@ -162,7 +162,8 @@ bool loadReamp(const juce::File& file, std::vector<float>& samples, juce::String
         setError(errorMessage, tr("The reamp file must be 48 kHz."));
         return false;
     }
-    if (reader->lengthInSamples < kRoundTripFrames || reader->lengthInSamples > kStandardFrames * 2) {
+    constexpr auto maxFrames = static_cast<juce::int64>(kStandardFrames) * 2;
+    if (reader->lengthInSamples < kRoundTripFrames || reader->lengthInSamples > maxFrames) {
         setError(errorMessage, tr("This is not NAM's standard input.wav."));
         return false;
     }
