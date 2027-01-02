@@ -1,5 +1,6 @@
 #include "StageControl.h"
 
+#include <cmath>
 #include <thread>
 
 namespace StageControl {
@@ -107,7 +108,8 @@ void MidiMap::publish() {
     auto& table = _tables[(size_t)target];
     table.count = 0;
     for (const auto& mapping : _mappings) {
-        if (mapping.controller < 0 || table.count >= kCapacity) {
+        if (mapping.controller < 0 || mapping.controller > 127 || mapping.channel < 0 || mapping.channel > 16 ||
+            !std::isfinite(mapping.outLow) || !std::isfinite(mapping.outHigh) || table.count >= kCapacity) {
             continue;
         }
         Compiled compiled;
@@ -115,10 +117,10 @@ void MidiMap::publish() {
         compiled.controller = mapping.controller;
         compiled.action = mapping.action;
         compiled.scene = mapping.scene;
-        compiled.inLow = juce::jmin(mapping.inLow, mapping.inHigh - 1);
-        compiled.inHigh = juce::jmax(mapping.inHigh, compiled.inLow + 1);
-        compiled.outLow = mapping.outLow;
-        compiled.outHigh = mapping.outHigh;
+        compiled.inHigh = juce::jlimit(1, 127, mapping.inHigh);
+        compiled.inLow = juce::jlimit(0, compiled.inHigh - 1, mapping.inLow);
+        compiled.outLow = juce::jlimit(0.0f, 1.0f, mapping.outLow);
+        compiled.outHigh = juce::jlimit(0.0f, 1.0f, mapping.outHigh);
         if (mapping.action == Action::Parameter) {
             compiled.parameter = _apvts.getParameter(mapping.parameterId);
             if (compiled.parameter == nullptr) {

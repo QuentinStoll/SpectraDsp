@@ -482,7 +482,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     void stopBranchWorker();
     void syncAmpCopies(bool force = false);
     void setEqBypassed(bool bypassed);
-    bool loadIrIntoConvolvers(const void* data, size_t size);
+    static constexpr size_t kMaxIrBytes = 64u * 1024u * 1024u;
     void updateReportedLatency();
     struct AmpModelMetadata {
         int inputSkip = 0;
@@ -566,7 +566,6 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     // You can adjust the type according to your model architecture (LSTM, Dense, Conv, etc.)
     std::unique_ptr<RTNeural::Model<float>> _neuralAmp;
     std::vector<std::unique_ptr<RTNeural::Model<float>>> _ampCopies;
-    juce::MemoryBlock _ampModelBytes;
     SpectraAmp _spectraAmp;
     SpectraAmp _spectraPedal;
     juce::String _ampFidelity;

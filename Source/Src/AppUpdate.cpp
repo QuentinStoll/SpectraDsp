@@ -23,11 +23,14 @@ ReleaseId parseReleaseId(const juce::String& tag) {
         body = body.substring(1);
     }
 
+    if (body.isEmpty() || !body.containsOnly("0123456789.-")) {
+        return id;
+    }
     int count = 0;
     juce::String digits;
     const auto push = [&]() {
-        if (digits.isEmpty() || count >= 4) {
-            digits.clear();
+        if (digits.isEmpty() || digits.length() > 9 || count >= 4) {
+            count = -1;
             return;
         }
         id.part[count++] = digits.getIntValue();
@@ -40,6 +43,9 @@ ReleaseId parseReleaseId(const juce::String& tag) {
             digits += character;
         } else {
             push();
+            if (count < 0) {
+                return id;
+            }
         }
     }
     push();
@@ -52,10 +58,23 @@ ReleaseId parseReleaseId(const juce::String& tag) {
 juce::String jsonString(const juce::var& object, const juce::Identifier& key) {
     if (auto* dynamicObject = object.getDynamicObject()) {
         if (dynamicObject->hasProperty(key)) {
-            return dynamicObject->getProperty(key).toString();
+            const auto value = dynamicObject->getProperty(key);
+            return value.isString() ? value.toString() : juce::String{};
         }
     }
     return {};
+}
+
+constexpr auto releaseBase = "https://github.com/QuentinStoll/SpectraDsp/releases/download/";
+
+bool validInstallerUrl(const juce::String& url, const juce::String& name) {
+    if (!url.startsWith(releaseBase)) {
+        return false;
+    }
+    const auto path = url.substring(juce::String(releaseBase).length());
+    const auto tag = path.upToFirstOccurrenceOf("/", false, false);
+    return parseReleaseId(tag).valid && path == tag + "/" + name && name.isNotEmpty() &&
+           !name.containsAnyOf("/\\?#");
 }
 
 juce::String displayTag(const juce::String& tag) {
@@ -103,7 +122,14 @@ juce::String httpGet(const juce::String& url, const juce::String& extraHeaders, 
                              .withHttpRequestCmd("GET")
                              .withStatusCode(statusCode);
     if (auto stream = request.createInputStream(options)) {
-        return stream->readEntireStreamAsString();
+        constexpr int maxReleaseBytes = 2 * 1024 * 1024;
+        juce::MemoryBlock body;
+        const auto length = stream->getTotalLength();
+        const auto received = stream->readIntoMemoryBlock(body, maxReleaseBytes + 1);
+        if (received > maxReleaseBytes || (length >= 0 && length != static_cast<juce::int64>(received))) {
+            return {};
+        }
+        return body.toString();
     }
     return {};
 }
@@ -191,7 +217,10 @@ Offer parseLatestJson(const juce::String& json,
     if (auto* assets = parsed.getProperty("assets", {}).getArray()) {
         for (const auto& asset : *assets) {
             if (jsonString(asset, "name") == installerName) {
-                offer.installerUrl = jsonString(asset, "browser_download_url");
+                const auto url = jsonString(asset, "browser_download_url");
+                if (validInstallerUrl(url, installerName) && url == releaseBase + offer.latestTag + "/" + installerName) {
+                    offer.installerUrl = url;
+                }
                 break;
             }
         }
@@ -246,6 +275,12 @@ bool downloadInstaller(const juce::String& url,
                        const juce::File& destination,
                        juce::String* error,
                        const std::function<void(float)>& onProgress) {
+    if (!validInstallerUrl(url, expectedInstallerName())) {
+        if (error != nullptr) {
+            *error = tr("Could not download the installer.");
+        }
+        return false;
+    }
     int status = 0;
     juce::URL request(url);
     const auto options = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
@@ -254,16 +289,16 @@ bool downloadInstaller(const juce::String& url,
                              .withHttpRequestCmd("GET")
                              .withStatusCode(&status);
     auto stream = request.createInputStream(options);
-    if (stream == nullptr || (status != 0 && status != 200)) {
+    if (stream == nullptr || status != 200) {
         if (error != nullptr) {
             *error = tr("Could not download the installer.");
         }
         return false;
     }
 
-    destination.deleteFile();
     destination.getParentDirectory().createDirectory();
-    auto out = destination.createOutputStream();
+    juce::TemporaryFile temporary(destination);
+    auto out = temporary.getFile().createOutputStream();
     if (out == nullptr) {
         if (error != nullptr) {
             *error = tr("Could not write the installer to disk.");
@@ -279,7 +314,7 @@ bool downloadInstaller(const juce::String& url,
         if (read <= 0) {
             break;
         }
-        if (!out->write(buffer, static_cast<size_t>(read))) {
+        if (written + read > 512 * 1024 * 1024 || !out->write(buffer, static_cast<size_t>(read))) {
             if (error != nullptr) {
                 *error = tr("Could not write the installer to disk.");
             }
@@ -290,8 +325,11 @@ bool downloadInstaller(const juce::String& url,
             onProgress(static_cast<float>(written) / static_cast<float>(total));
         }
     }
+    out->flush();
+    const bool success = out->getStatus().wasOk();
     out.reset();
-    if (written <= 0 || !destination.existsAsFile()) {
+    if (!success || written <= 0 || (total >= 0 && written != total) ||
+        !temporary.overwriteTargetFileWithTemporary()) {
         if (error != nullptr) {
             *error = tr("The downloaded installer was empty.");
         }
