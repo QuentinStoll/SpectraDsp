@@ -92,6 +92,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
             testSpectraNeuralAmp();
         });
 
+        runCase("reject invalid audio models and host parameters", [this] { testInvalidInputs(); });
         runCase("invalid model replacement keeps the active amp", [this] {
             testInvalidModelReplacement();
         });
@@ -347,6 +348,21 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         expectClose(getParameterValue(restored, "midFreq"), 750.0f, "restored midFreq");
         expectClose(getParameterValue(restored, "isMute"), 1.0f, "restored isMute");
         expectClose(getParameterValue(restored, "isEqEnabled"), 0.0f, "restored isEqEnabled");
+
+        for (const float endpoint : {0.0f, 1.0f}) {
+            for (auto* parameter : source.getParameters()) {
+                parameter->setValueNotifyingHost(endpoint);
+            }
+            source.getStateInformation(state);
+            restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+            for (auto* parameter : source.getParameters()) {
+                const auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
+                if (ranged != nullptr) {
+                    const auto id = ranged->getParameterID();
+                    expectClose(getParameterValue(restored, id), getParameterValue(source, id), "restored " + id);
+                }
+            }
+        }
     }
 
     void testChainLayoutRoundTrip() {
@@ -1785,6 +1801,52 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         expect(processor.getCurrentAmpFile() == juce::File{});
     }
 
+    void testInvalidInputs() {
+        ProfilerAudioProcessor processor;
+        const auto wav = makeDelayedImpulseWav(10);
+        expect(processor.loadIrFromMemory(wav.getData(), wav.getSize()));
+        const auto invalidWav = makeDelayedImpulseWav(10, true);
+        expect(!processor.loadIrFromMemory(invalidWav.getData(), invalidWav.getSize()));
+        expect(!processor.loadIrFromMemory("bad", 3));
+        expect(processor.isIRLoaded());
+        processor.clearAllChainBlocks();
+        expect(!processor.loadIrFromMemory("bad", 3));
+        expect(processor.loadIrFromMemory(wav.getData(), wav.getSize()));
+
+        const char invalid[] = R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1e100],"sample_rate":48000})";
+        expect(!processor.loadAmpFromMemory(invalid, sizeof(invalid) - 1));
+        expect(!processor.loadPedalFromMemory(invalid, sizeof(invalid) - 1));
+
+        setParameterValue(processor, "gain", 4.0f);
+        auto state = processor._apvts.copyState();
+        state.getChildWithProperty("id", "gain").setProperty("value", "1e100", nullptr);
+        state.getChildWithProperty("id", "tempo").setProperty("value", "999", nullptr);
+        state.getChildWithProperty("id", "master").setProperty("value", "25", nullptr);
+        juce::MemoryBlock bytes;
+        juce::AudioProcessor::copyXmlToBinary(*state.createXml(), bytes);
+        processor.setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+        expectClose(getParameterValue(processor, "gain"), 4.0f, "Invalid value must preserve gain");
+        expectClose(getParameterValue(processor, "tempo"), 300.0f, "Out-of-range tempo must be clamped");
+        expectClose(getParameterValue(processor, "master"), 25.0f, "Valid parameters must still be restored");
+        processor.storeScene(0);
+        auto scene = processor._apvts.state.getChildWithName("Scenes").getChild(0);
+        scene.setProperty("gain", 2.0, nullptr);
+        expect(processor.recallScene(0));
+        expectClose(getParameterValue(processor, "gain"), 4.0f, "Invalid scene value must be ignored");
+
+        const char invalidGain[] = R"({"in_shape":[null,null,1],"in_gain":1e100,"layers":[{"type":"dense","activation":"","shape":[null,null,1],"weights":[[[1.0]],[0.0]]}]})";
+        expect(!processor.loadAmpFromMemory(invalidGain, sizeof(invalidGain) - 1));
+
+        const char activationModel[] =
+            R"({"in_shape":[null,null,1],"layers":[)"
+            R"({"type":"dense","activation":"","shape":[null,null,1],"weights":[[[1.0]],[0.0]]},)"
+            R"({"type":"activation","activation":"tanh","shape":[null,null,1],"weights":[]}]})";
+        expect(processor.loadAmpFromMemory(activationModel, sizeof(activationModel) - 1),
+               "A standalone activation has no weights");
+        const auto emptyDense = juce::String(activationModel).replace("[[[1.0]],[0.0]]", "[]");
+        expect(!processor.loadAmpFromMemory(emptyDense.toRawUTF8(), emptyDense.getNumBytesAsUTF8()));
+    }
+
     void testInvalidModelReplacement() {
         SpectraAmp amp;
         amp.prepare(48000.0, 64);
@@ -1796,6 +1858,8 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         float output = 0.0f;
         expect(amp.render(0, &input, &output, 1), "The active model should render a single frame.");
         expectClose(output, 0.2f, "Previous model output");
+        amp.setInstanceCount(2);
+        expect(amp.render(1, &input, &output, 1), "The previous model must still support new instances.");
         amp.clear();
         expect(!amp.isLoaded(), "Clearing the amp should unload the model.");
         expect(!amp.render(0, &input, &output, 1), "An unloaded amp should leave the signal dry.");
@@ -2017,7 +2081,7 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         expect(adapter.underruns() == 0, "The sinc adapter should not underrun over a one-second tone.");
     }
 
-    juce::MemoryBlock makeDelayedImpulseWav(int delaySamples) {
+    juce::MemoryBlock makeDelayedImpulseWav(int delaySamples, bool nonFinite = false) {
         std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::MemoryOutputStream>();
         auto* rawStream = static_cast<juce::MemoryOutputStream*>(stream.get());
         juce::WavAudioFormat format;
@@ -2025,14 +2089,14 @@ class AudioProcessorUnitTests : public juce::UnitTest {
                                              juce::AudioFormatWriterOptions{}
                                                  .withSampleRate(48000.0)
                                                  .withNumChannels(1)
-                                                 .withBitsPerSample(16));
+                                                 .withBitsPerSample(nonFinite ? 32 : 16));
         if (writer == nullptr) {
             return {};
         }
 
         juce::AudioBuffer<float> samples(1, delaySamples + 32);
         samples.clear();
-        samples.setSample(0, 0, 0.25f);
+        samples.setSample(0, 0, nonFinite ? std::numeric_limits<float>::quiet_NaN() : 0.25f);
         samples.setSample(0, delaySamples, 1.0f);
         const auto wrote = writer->writeFromAudioSampleBuffer(samples, 0, samples.getNumSamples());
         writer->flush();

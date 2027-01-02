@@ -17,7 +17,6 @@
 #include "SpectraRateAdapter.h"
 
 namespace {
-constexpr std::size_t kMaxModelBytes = 32u * 1024u * 1024u;
 // NAM's default "Input Calibration Level": a 0 dBFS peak sine is 12 dBu RMS.
 constexpr double kReferenceDbu = 12.0;
 // NAM's "Normalized" output mode: every model with a stored loudness plays at -18 dB.
@@ -118,30 +117,23 @@ SpectraAmp::LoadStatus SpectraAmp::load(const void* data, std::size_t size) {
     }
 
     std::string text(static_cast<const char*>(data), size);
-    _source = std::move(text);
-    _sizeCache.valid = false;
     std::unique_ptr<SpectraNeuralModel> probed;
-    const auto status = SpectraNeuralModel::load(_source, probed);
+    const auto status = SpectraNeuralModel::load(text, probed);
     probed.reset();
     if (status == SpectraNeuralModel::LoadStatus::NotNeural) {
-        _source.clear();
         return LoadStatus::NotNeural;
     }
     if (status != SpectraNeuralModel::LoadStatus::Loaded) {
-        _source.clear();
         return LoadStatus::Invalid;
     }
 
+    auto previous = std::exchange(_source, std::move(text));
+    const auto previousCache = _sizeCache;
+    _sizeCache.valid = false;
     auto engine = build(1);
-    if (engine == nullptr) {
-        _source.clear();
-        return LoadStatus::Invalid;
-    }
-
-    if (!publish(std::move(engine))) {
-        if (!isLoaded()) {
-            _source.clear();
-        }
+    if (engine == nullptr || !publish(std::move(engine))) {
+        _source = std::move(previous);
+        _sizeCache = previousCache;
         return LoadStatus::Invalid;
     }
     return LoadStatus::Loaded;

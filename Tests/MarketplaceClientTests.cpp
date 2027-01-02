@@ -63,6 +63,7 @@ class MarketplaceClientTests : public juce::UnitTest {
         : juce::UnitTest("MarketplaceClient", "Profiler") {}
 
     void runTest() override {
+        runCase("marketplace rejects malformed responses", [this] { testMalformedResponses(); });
         runCase("marketplace login", [this] { testLogin(); });
         runCase("marketplace mfa", [this] { testMfa(); });
         runCase("marketplace library", [this] { testLibrary(); });
@@ -192,6 +193,26 @@ class MarketplaceClientTests : public juce::UnitTest {
 
         beginTest(name);
         fn();
+    }
+
+    void testMalformedResponses() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://spectradsp.com");
+        transport->statusCode = 200;
+        for (const auto* body : {R"({"accessToken":123})", R"({"accessToken":"token\nHeader: value"})"}) {
+            transport->responseBody = body;
+            expect(client.login("user", "password").status == Marketplace::Status::Unexpected);
+        }
+        transport->responseBody = R"({"library":[{"id":"ok"},{}]})";
+        const auto library = client.fetchLibrary("token");
+        expect(library.status == Marketplace::Status::Unexpected && library.items.empty());
+        transport->responseBody = R"({"balance":1e30})";
+        expect(client.fetchTrainingCredits("token").status == Marketplace::Status::Unexpected);
+        transport->responseBody = "{}";
+        expect(client.ampStatus("token", "job").status == Marketplace::Status::Unexpected);
+        transport->responseBody.clear();
+        expect(client.download("https://cdn.test/model", "token").status == Marketplace::Status::Unexpected);
+        expect(client.downloadPreset("preset").status == Marketplace::Status::Unexpected);
     }
 
     void testLogin() {

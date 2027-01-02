@@ -11,6 +11,8 @@ class SpectraNeuralModel;
 // realtime instance and the sample-rate adapter around it.
 class SpectraAmp {
    public:
+    static constexpr std::size_t kMaxModelBytes = 32u * 1024u * 1024u;
+
     enum class LoadStatus {
         NotNeural,
         Loaded,
