@@ -23,24 +23,26 @@ jobs:
     name: Check CI trigger
     runs-on: ubuntu-24.04
     permissions:
-      pull-requests: read
+      actions: read
     outputs:
-      skip: ${{ steps.pull-request.outputs.skip }}
+      skip: ${{ steps.pr-run.outputs.skip }}
     steps:
-      - name: Check for an open pull request
-        id: pull-request
+      - name: Check for a pull request run for this commit
+        id: pr-run
         if: github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/Main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-            -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq 'length'); then
+          # An open PR can lack a run, for example when it has merge conflicts.
+          if count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs" \
+            -f event=pull_request -f head_sha="$GITHUB_SHA" \
+            --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")] | length'); then
             if [[ "$count" -gt 0 ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "CI is handled by the open pull request."
+              echo "A pull request run already covers $GITHUB_SHA."
             fi
           else
-            echo "::warning::Could not check for open pull requests; running CI."
+            echo "::warning::Could not check for pull request runs; running CI."
           fi
 
   format:
