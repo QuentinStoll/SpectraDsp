@@ -915,7 +915,7 @@ juce::String ProfilerAudioProcessor::encodeBlockPrograms() const {
     return records.joinIntoString(";");
 }
 
-void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
+void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded, juce::String* warning) {
     if (encoded.isEmpty()) {
         return;
     }
@@ -957,8 +957,10 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
             audio.pedalModel.store(fieldFloat(6, "pedalModel"), std::memory_order_relaxed);
             const auto id = fields[7];
             storeLiveSlot(SignalChain::Stage::Pedal, slot);
-            if (id.isNotEmpty()) {
-                loadCatalogProfile(ProfileCatalog::Kind::Pedal, id, nullptr);
+            if (id.isNotEmpty() && !loadCatalogProfile(ProfileCatalog::Kind::Pedal, id, warning)) {
+                const bool shared = claimsSharedEngine(SignalChain::Stage::Pedal, slot);
+                clearPedalSlot(slot);
+                (shared ? _activePedalProfileId : _slotMeta[static_cast<size_t>(slot)].pedalId) = id;
             }
             audio.pedalOn.store(fieldFloat(2, "isPedalEnabled"), std::memory_order_relaxed);
             audio.pedalDrive.store(fieldFloat(3, "pedalDrive"), std::memory_order_relaxed);
@@ -973,8 +975,10 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
             audio.conditionAmount.store(fieldFloat(6, "conditionAmount"), std::memory_order_relaxed);
             const auto id = fields[7];
             storeLiveSlot(SignalChain::Stage::Amp, slot);
-            if (id.isNotEmpty()) {
-                loadCatalogProfile(ProfileCatalog::Kind::Amp, id, nullptr);
+            if (id.isNotEmpty() && !loadCatalogProfile(ProfileCatalog::Kind::Amp, id, warning)) {
+                const bool shared = claimsSharedEngine(SignalChain::Stage::Amp, slot);
+                clearAmpSlot(slot);
+                (shared ? _activeAmpProfileId : _slotMeta[static_cast<size_t>(slot)].ampId) = id;
             }
             audio.ampOn.store(fieldFloat(2, "isAmpEnabled"), std::memory_order_relaxed);
             audio.ampGain.store(fieldFloat(3, "gain"), std::memory_order_relaxed);
@@ -993,8 +997,10 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
             audio.cabLowCut.store(fieldFloat(3, "cabLowCut"), std::memory_order_relaxed);
             const auto id = fields[4];
             storeLiveSlot(SignalChain::Stage::Cab, slot);
-            if (id.isNotEmpty()) {
-                loadCatalogProfile(ProfileCatalog::Kind::Ir, id, nullptr);
+            if (id.isNotEmpty() && !loadCatalogProfile(ProfileCatalog::Kind::Ir, id, warning)) {
+                const bool shared = claimsSharedEngine(SignalChain::Stage::Cab, slot);
+                clearCabSlot(slot);
+                (shared ? _activeIrProfileId : _slotMeta[static_cast<size_t>(slot)].irId) = id;
             }
             audio.cabOn.store(fieldFloat(2, "isCabEnabled"), std::memory_order_relaxed);
             audio.cabLowCut.store(fieldFloat(3, "cabLowCut"), std::memory_order_relaxed);
@@ -1022,4 +1028,5 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
         pushStage(SignalChain::Stage::Cab, cab);
     }
     _eqCoeffsDirty = true;
+    updateReportedLatency();
 }

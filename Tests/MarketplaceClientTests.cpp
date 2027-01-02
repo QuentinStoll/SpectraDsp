@@ -379,6 +379,29 @@ class MarketplaceClientTests : public juce::UnitTest {
         Marketplace::Session session;
         session.accessToken = "expired-access";
         session.refreshToken = "refresh-secret";
+        const auto checkRefreshFailure = [&](int code, Marketplace::Status expected) {
+            transport->responses = {{401, {}}, {code, "{}"}};
+            const auto failed = client.loadLibrary(session);
+            expect(failed.status == expected, failed.message);
+            expect(failed.items.empty());
+            expect(failed.message.isNotEmpty());
+            if (expected != Marketplace::Status::Unauthorized) {
+                expect(failed.message.containsIgnoreCase("try again"), failed.message);
+            }
+            expectEquals(session.accessToken, juce::String("expired-access"));
+            expectEquals(session.refreshToken, juce::String("refresh-secret"));
+            expect(failed.message.containsIgnoreCase("sign in again") == (expected == Marketplace::Status::Unauthorized),
+                   failed.message);
+        };
+        checkRefreshFailure(0, Marketplace::Status::TransportError);
+        checkRefreshFailure(503, Marketplace::Status::Unavailable);
+        checkRefreshFailure(200, Marketplace::Status::Unexpected);
+        checkRefreshFailure(401, Marketplace::Status::Unauthorized);
+        transport->responses = {{401, {}}, {200, R"({"accessToken":"new-access","refreshToken":"new-refresh"})"}, {503, {}}};
+        expect(client.loadLibrary(session).status == Marketplace::Status::Unavailable);
+        expectEquals(session.refreshToken, juce::String("new-refresh"));
+        session.accessToken = "expired-access";
+        session.refreshToken = "refresh-secret";
         transport->responses = {
             {401, juce::String{}},
             {200, R"({"mfaRequired":false,"accessToken":"new-access","refreshToken":"new-refresh","expiresIn":3600,"user":{"id":"user-1","email":"a@profiler.audio"}})"},
