@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "PluginProcessor.h"
@@ -33,12 +35,6 @@ juce::String cleanId(juce::String id) {
     return id.replaceCharacters("~;", "  ").trim();
 }
 
-float fieldFloat(const juce::StringArray& fields, int index, float fallback) {
-    if (index < 0 || index >= fields.size()) {
-        return fallback;
-    }
-    return fields[index].getFloatValue();
-}
 }  // namespace
 
 int ProfilerAudioProcessor::firstChainSlot(SignalChain::Stage stage) const {
@@ -770,7 +766,6 @@ bool ProfilerAudioProcessor::installAmpAtSlot(int slot, const void* data, size_t
         return false;
     }
 
-    const auto note = fidelityNoteFromModel(data, size);
     if (_slotAmp[static_cast<size_t>(slot)] == nullptr) {
         _slotAmp[static_cast<size_t>(slot)] = std::make_unique<SpectraAmp>();
     }
@@ -781,20 +776,18 @@ bool ProfilerAudioProcessor::installAmpAtSlot(int slot, const void* data, size_t
         _slotNeural[static_cast<size_t>(slot)].reset();
         _slotAudio[static_cast<size_t>(slot)].ampNeural.store(false, std::memory_order_relaxed);
         suspendProcessing(false);
-        _slotMeta[static_cast<size_t>(slot)].ampNote = note;
+        _slotMeta[static_cast<size_t>(slot)].ampNote = fidelityNoteFromModel(data, size);
         prepareExtraEngine(engine, false);
         updateReportedLatency();
         return true;
     }
     if (status == SpectraAmp::LoadStatus::Invalid) {
-        _slotMeta[static_cast<size_t>(slot)].ampNote.clear();
         return false;
     }
 
     AmpModelMetadata metadata;
     auto loaded = parseAmpModel(data, size, &metadata);
     if (loaded == nullptr) {
-        _slotMeta[static_cast<size_t>(slot)].ampNote.clear();
         return false;
     }
 
@@ -806,13 +799,14 @@ bool ProfilerAudioProcessor::installAmpAtSlot(int slot, const void* data, size_t
     _slotAudio[static_cast<size_t>(slot)].ampOut.store(metadata.outputGain, std::memory_order_relaxed);
     _slotAudio[static_cast<size_t>(slot)].ampNeural.store(true, std::memory_order_release);
     suspendProcessing(false);
-    _slotMeta[static_cast<size_t>(slot)].ampNote = note;
+    _slotMeta[static_cast<size_t>(slot)].ampNote = fidelityNoteFromModel(data, size);
     updateReportedLatency();
     return true;
 }
 
 bool ProfilerAudioProcessor::loadIrAtSlot(int slot, const void* data, size_t size) {
-    if (slot < 0 || slot >= kSlotPrograms || data == nullptr || size == 0) {
+    // A parked IR must pass the same checks before its bytes can be retained.
+    if (slot < -1 || slot >= kSlotPrograms || data == nullptr || size == 0 || size > kMaxIrBytes) {
         return false;
     }
 
@@ -820,7 +814,8 @@ bool ProfilerAudioProcessor::loadIrAtSlot(int slot, const void* data, size_t siz
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(std::move(stream)));
-    if (reader == nullptr || reader->numChannels < 1 || reader->lengthInSamples <= 0 || !(reader->sampleRate > 0.0)) {
+    if (reader == nullptr || reader->numChannels < 1 || reader->lengthInSamples <= 0 ||
+        !(reader->sampleRate >= 8000.0 && reader->sampleRate <= 384000.0)) {
         return false;
     }
 
@@ -830,19 +825,24 @@ bool ProfilerAudioProcessor::loadIrAtSlot(int slot, const void* data, size_t siz
     }
 
     const int length = static_cast<int>(reader->lengthInSamples);
-    const int channels = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+    const int channels = reader->numChannels == 1 ? 1 : 2;
     juce::AudioBuffer<float> decoded(channels, length);
     if (!reader->read(decoded.getArrayOfWritePointers(), channels, 0, length)) {
         return false;
     }
 
-    const double rate = reader->sampleRate;
-    juce::AudioBuffer<float> impulse(decoded.getNumChannels(), decoded.getNumSamples());
-    for (int channel = 0; channel < decoded.getNumChannels(); ++channel) {
-        impulse.copyFrom(channel, 0, decoded, channel, 0, decoded.getNumSamples());
+    for (int channel = 0; channel < channels; ++channel) {
+        const auto* samples = decoded.getReadPointer(channel);
+        if (!std::all_of(samples, samples + length, [](float sample) { return std::isfinite(sample); })) {
+            return false;
+        }
     }
-    _cabConvolvers[static_cast<size_t>(slot)].loadImpulseResponse(std::move(impulse),
-                                                                  rate,
+    if (slot < 0) {
+        return true;
+    }
+
+    _cabConvolvers[static_cast<size_t>(slot)].loadImpulseResponse(std::move(decoded),
+                                                                  reader->sampleRate,
                                                                   juce::dsp::Convolution::Stereo::no,
                                                                   juce::dsp::Convolution::Trim::yes,
                                                                   juce::dsp::Convolution::Normalise::yes);
@@ -915,7 +915,7 @@ juce::String ProfilerAudioProcessor::encodeBlockPrograms() const {
     return records.joinIntoString(";");
 }
 
-void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
+void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded, juce::String* warning) {
     if (encoded.isEmpty()) {
         return;
     }
@@ -926,61 +926,84 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
         if (fields.size() < 3) {
             continue;
         }
+        if (fields[1].isEmpty() || !fields[1].containsOnly("0123456789") || fields[1].length() > 2) {
+            continue;
+        }
         const int slot = fields[1].getIntValue();
         if (slot < 0 || slot >= kSlotPrograms) {
             continue;
         }
         const auto kind = fields[0];
+        const auto fieldFloat = [&](int index, const char* id) {
+            const auto* parameter = _apvts.getParameter(id);
+            const auto& range = parameter->getNormalisableRange();
+            const auto text = fields[index].trim();
+            auto cursor = text.getCharPointer();
+            const auto value = juce::CharacterFunctions::readDoubleValue(cursor);
+            if (!text.isEmpty() && cursor.isEmpty() && std::abs(value) <= std::numeric_limits<float>::max()) {
+                const auto physical = static_cast<float>(value);
+                if (physical >= range.start && physical <= range.end) {
+                    return range.snapToLegalValue(physical);
+                }
+            }
+            return parameter->convertFrom0to1(parameter->getDefaultValue());
+        };
         auto& audio = _slotAudio[static_cast<size_t>(slot)];
         if (kind == "p" && stageAtSlot(slot) == SignalChain::Stage::Pedal && fields.size() >= 8) {
-            audio.pedalOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
-            audio.pedalDrive.store(fieldFloat(fields, 3, 4.0f), std::memory_order_relaxed);
-            audio.pedalTone.store(fieldFloat(fields, 4, 65.0f), std::memory_order_relaxed);
-            audio.pedalLevel.store(fieldFloat(fields, 5, 0.0f), std::memory_order_relaxed);
-            audio.pedalModel.store(fieldFloat(fields, 6, 0.0f), std::memory_order_relaxed);
+            audio.pedalOn.store(fieldFloat(2, "isPedalEnabled"), std::memory_order_relaxed);
+            audio.pedalDrive.store(fieldFloat(3, "pedalDrive"), std::memory_order_relaxed);
+            audio.pedalTone.store(fieldFloat(4, "pedalTone"), std::memory_order_relaxed);
+            audio.pedalLevel.store(fieldFloat(5, "pedalLevel"), std::memory_order_relaxed);
+            audio.pedalModel.store(fieldFloat(6, "pedalModel"), std::memory_order_relaxed);
             const auto id = fields[7];
             storeLiveSlot(SignalChain::Stage::Pedal, slot);
-            if (id.isNotEmpty()) {
-                loadCatalogProfile(ProfileCatalog::Kind::Pedal, id, nullptr);
+            if (id.isNotEmpty() && !loadCatalogProfile(ProfileCatalog::Kind::Pedal, id, warning)) {
+                const bool shared = claimsSharedEngine(SignalChain::Stage::Pedal, slot);
+                clearPedalSlot(slot);
+                (shared ? _activePedalProfileId : _slotMeta[static_cast<size_t>(slot)].pedalId) = id;
             }
-            audio.pedalOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
-            audio.pedalDrive.store(fieldFloat(fields, 3, 4.0f), std::memory_order_relaxed);
-            audio.pedalTone.store(fieldFloat(fields, 4, 65.0f), std::memory_order_relaxed);
-            audio.pedalLevel.store(fieldFloat(fields, 5, 0.0f), std::memory_order_relaxed);
-            audio.pedalModel.store(fieldFloat(fields, 6, 0.0f), std::memory_order_relaxed);
+            audio.pedalOn.store(fieldFloat(2, "isPedalEnabled"), std::memory_order_relaxed);
+            audio.pedalDrive.store(fieldFloat(3, "pedalDrive"), std::memory_order_relaxed);
+            audio.pedalTone.store(fieldFloat(4, "pedalTone"), std::memory_order_relaxed);
+            audio.pedalLevel.store(fieldFloat(5, "pedalLevel"), std::memory_order_relaxed);
+            audio.pedalModel.store(fieldFloat(6, "pedalModel"), std::memory_order_relaxed);
         } else if (kind == "a" && stageAtSlot(slot) == SignalChain::Stage::Amp && fields.size() >= 8) {
-            audio.ampOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
-            audio.ampGain.store(fieldFloat(fields, 3, 0.0f), std::memory_order_relaxed);
-            audio.ampMatch.store(fieldFloat(fields, 4, 1.0f), std::memory_order_relaxed);
-            audio.conditionProfile.store(fieldFloat(fields, 5, 0.0f), std::memory_order_relaxed);
-            audio.conditionAmount.store(fieldFloat(fields, 6, 0.0f), std::memory_order_relaxed);
+            audio.ampOn.store(fieldFloat(2, "isAmpEnabled"), std::memory_order_relaxed);
+            audio.ampGain.store(fieldFloat(3, "gain"), std::memory_order_relaxed);
+            audio.ampMatch.store(fieldFloat(4, "ampLevelMatch"), std::memory_order_relaxed);
+            audio.conditionProfile.store(fieldFloat(5, "conditionProfile"), std::memory_order_relaxed);
+            audio.conditionAmount.store(fieldFloat(6, "conditionAmount"), std::memory_order_relaxed);
             const auto id = fields[7];
             storeLiveSlot(SignalChain::Stage::Amp, slot);
-            if (id.isNotEmpty()) {
-                loadCatalogProfile(ProfileCatalog::Kind::Amp, id, nullptr);
+            if (id.isNotEmpty() && !loadCatalogProfile(ProfileCatalog::Kind::Amp, id, warning)) {
+                const bool shared = claimsSharedEngine(SignalChain::Stage::Amp, slot);
+                clearAmpSlot(slot);
+                (shared ? _activeAmpProfileId : _slotMeta[static_cast<size_t>(slot)].ampId) = id;
             }
-            audio.ampOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
-            audio.ampGain.store(fieldFloat(fields, 3, 0.0f), std::memory_order_relaxed);
-            audio.ampMatch.store(fieldFloat(fields, 4, 1.0f), std::memory_order_relaxed);
-            audio.conditionProfile.store(fieldFloat(fields, 5, 0.0f), std::memory_order_relaxed);
-            audio.conditionAmount.store(fieldFloat(fields, 6, 0.0f), std::memory_order_relaxed);
+            audio.ampOn.store(fieldFloat(2, "isAmpEnabled"), std::memory_order_relaxed);
+            audio.ampGain.store(fieldFloat(3, "gain"), std::memory_order_relaxed);
+            audio.ampMatch.store(fieldFloat(4, "ampLevelMatch"), std::memory_order_relaxed);
+            audio.conditionProfile.store(fieldFloat(5, "conditionProfile"), std::memory_order_relaxed);
+            audio.conditionAmount.store(fieldFloat(6, "conditionAmount"), std::memory_order_relaxed);
         } else if (kind == "e" && stageAtSlot(slot) == SignalChain::Stage::Eq && fields.size() >= 3 + EqBands::count * 2) {
-            audio.eqOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
+            audio.eqOn.store(fieldFloat(2, "isEqEnabled"), std::memory_order_relaxed);
             for (int band = 0; band < EqBands::count; ++band) {
-                audio.eqGain[band].store(fieldFloat(fields, 3 + band, EqBands::specs[band].defaultDb), std::memory_order_relaxed);
-                audio.eqFreq[band].store(fieldFloat(fields, 3 + EqBands::count + band, EqBands::specs[band].defaultHz),
+                audio.eqGain[band].store(fieldFloat(3 + band, EqBands::specs[band].gainId), std::memory_order_relaxed);
+                audio.eqFreq[band].store(fieldFloat(3 + EqBands::count + band, EqBands::specs[band].freqId),
                                          std::memory_order_relaxed);
             }
         } else if (kind == "c" && stageAtSlot(slot) == SignalChain::Stage::Cab && fields.size() >= 5) {
-            audio.cabOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
-            audio.cabLowCut.store(fieldFloat(fields, 3, 80.0f), std::memory_order_relaxed);
+            audio.cabOn.store(fieldFloat(2, "isCabEnabled"), std::memory_order_relaxed);
+            audio.cabLowCut.store(fieldFloat(3, "cabLowCut"), std::memory_order_relaxed);
             const auto id = fields[4];
             storeLiveSlot(SignalChain::Stage::Cab, slot);
-            if (id.isNotEmpty()) {
-                loadCatalogProfile(ProfileCatalog::Kind::Ir, id, nullptr);
+            if (id.isNotEmpty() && !loadCatalogProfile(ProfileCatalog::Kind::Ir, id, warning)) {
+                const bool shared = claimsSharedEngine(SignalChain::Stage::Cab, slot);
+                clearCabSlot(slot);
+                (shared ? _activeIrProfileId : _slotMeta[static_cast<size_t>(slot)].irId) = id;
             }
-            audio.cabOn.store(fieldFloat(fields, 2, 1.0f), std::memory_order_relaxed);
-            audio.cabLowCut.store(fieldFloat(fields, 3, 80.0f), std::memory_order_relaxed);
+            audio.cabOn.store(fieldFloat(2, "isCabEnabled"), std::memory_order_relaxed);
+            audio.cabLowCut.store(fieldFloat(3, "cabLowCut"), std::memory_order_relaxed);
         }
     }
 
@@ -1005,4 +1028,5 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
         pushStage(SignalChain::Stage::Cab, cab);
     }
     _eqCoeffsDirty = true;
+    updateReportedLatency();
 }

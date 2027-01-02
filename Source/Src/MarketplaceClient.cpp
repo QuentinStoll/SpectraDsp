@@ -1,5 +1,7 @@
 #include "MarketplaceClient.h"
 
+#include <cmath>
+#include <limits>
 #include <mutex>
 
 #include "KeyVault.h"
@@ -9,6 +11,7 @@
 #if JUCE_WINDOWS
 #include <windows.h>
 #undef interface
+#undef max
 #include <wininet.h>
 #endif
 
@@ -27,6 +30,7 @@ WindowsHttpResult windowsExchange(const juce::String& method,
                                   size_t size);
 #endif
 namespace {
+constexpr int kMaxResponseBytes = 64 * 1024 * 1024;
 constexpr const char* kSessionLabel = "marketplace-session";
 
 class UrlHttpTransport : public HttpTransport {
@@ -73,7 +77,12 @@ class UrlHttpTransport : public HttpTransport {
             }
         }
         if (auto stream = requestUrl.createInputStream(options)) {
-            stream->readIntoMemoryBlock(response.body);
+            const auto length = stream->getTotalLength();
+            const auto received = stream->readIntoMemoryBlock(response.body, kMaxResponseBytes + 1);
+            if (received > kMaxResponseBytes || (length >= 0 && length != static_cast<juce::int64>(received))) {
+                response.body.reset();
+                return response;
+            }
         }
         response.statusCode = statusCode;
         return response;
@@ -81,7 +90,12 @@ class UrlHttpTransport : public HttpTransport {
 };
 
 juce::String bodyAsString(const juce::MemoryBlock& body) {
-    return juce::String::fromUTF8(static_cast<const char*>(body.getData()), static_cast<int>(body.getSize()));
+    if (body.getSize() == 0 || body.getSize() > kMaxResponseBytes) {
+        return {};
+    }
+    const auto* data = static_cast<const char*>(body.getData());
+    const auto size = static_cast<int>(body.getSize());
+    return juce::CharPointer_UTF8::isValidString(data, size) ? juce::String::fromUTF8(data, size) : juce::String{};
 }
 
 juce::String jsonString(const juce::var& object, const juce::Identifier& key) {
@@ -102,7 +116,10 @@ float jsonFloat(const juce::var& object, const juce::Identifier& key, float fall
         if (dynamicObject->hasProperty(key)) {
             const auto value = dynamicObject->getProperty(key);
             if (value.isDouble() || value.isInt() || value.isInt64()) {
-                return static_cast<float>(static_cast<double>(value));
+                const auto number = static_cast<double>(value);
+                if (std::abs(number) <= std::numeric_limits<float>::max()) {
+                    return static_cast<float>(number);
+                }
             }
         }
     }
@@ -112,11 +129,22 @@ float jsonFloat(const juce::var& object, const juce::Identifier& key, float fall
 bool jsonBool(const juce::var& object, const juce::Identifier& key, bool fallback) {
     if (auto* dynamicObject = object.getDynamicObject()) {
         if (dynamicObject->hasProperty(key)) {
-            return static_cast<bool>(dynamicObject->getProperty(key));
+            const auto value = dynamicObject->getProperty(key);
+            return value.isBool() ? static_cast<bool>(value) : fallback;
         }
     }
 
     return fallback;
+}
+
+int nonNegativeInteger(const juce::var& value) {
+    if (value.isInt() || value.isInt64() || value.isDouble()) {
+        const double number = value;
+        if (number >= 0 && number <= std::numeric_limits<int>::max() && number == std::floor(number)) {
+            return static_cast<int>(number);
+        }
+    }
+    return -1;
 }
 
 Status statusFromCode(int statusCode, bool loginCall) {
@@ -149,9 +177,9 @@ juce::String messageFor(Status status, bool mfaCall) {
             return mfaCall ? tr("Enter the 6-digit code.")
                            : tr("The sign-in request is invalid.");
         case Status::Unavailable:
-            return tr("Sign-in is unavailable right now.");
+            return tr("The marketplace is unavailable. Try again later.");
         case Status::TransportError:
-            return tr("Could not reach spectradsp.com.");
+            return tr("Could not reach spectradsp.com. Check your connection and try again.");
         case Status::InsufficientCredits:
             return tr("No amp trainings left. Buy a pack at spectradsp.com/training.");
         case Status::Unexpected:
@@ -173,16 +201,19 @@ bool readSession(const juce::var& parsed, Session& session) {
     session.refreshToken = jsonString(parsed, "refreshToken");
     session.expiresIn = 0;
     if (auto* object = parsed.getDynamicObject()) {
-        session.expiresIn = static_cast<int>(object->getProperty("expiresIn"));
-    }
-
-    if (auto* object = parsed.getDynamicObject()) {
+        if (object->hasProperty("expiresIn")) {
+            session.expiresIn = nonNegativeInteger(object->getProperty("expiresIn"));
+            if (session.expiresIn < 0) {
+                return false;
+            }
+        }
         const auto user = object->getProperty("user");
         session.userId = jsonString(user, "id");
         session.email = jsonString(user, "email");
     }
 
-    return session.accessToken.isNotEmpty();
+    return session.accessToken.isNotEmpty() && !session.accessToken.containsAnyOf(" \t\r\n") &&
+           !session.refreshToken.containsAnyOf(" \t\r\n");
 }
 
 juce::String serverErrorMessage(const juce::MemoryBlock& body) {
@@ -217,7 +248,7 @@ LoginResult parseLoginBody(int statusCode, const juce::MemoryBlock& body, bool m
     if (result.status == Status::Success) {
         if (!readSession(parsed, result.session)) {
             result.status = Status::Unexpected;
-            result.message = tr("The sign-in response did not include a session.");
+            result.message = tr("The sign-in response did not include a session. Try again later.");
             result.session = {};
         }
         return result;
@@ -310,7 +341,7 @@ LoginResult Client::submitCode(const juce::String& factorId,
     } else if (result.status == Status::BadRequest) {
         result.message = tr("Enter the 6-digit code.");
     } else if (result.status == Status::Unavailable) {
-        result.message = tr("Sign-in is unavailable right now.");
+        result.message = messageFor(result.status, true);
     }
     return result;
 }
@@ -334,6 +365,8 @@ LoginResult Client::refresh(const juce::String& refreshToken) const {
         if (result.status == Status::Unauthorized || result.status == Status::MfaRequired) {
             result.status = Status::Unauthorized;
             result.message = tr("Your session has expired. Sign in again.");
+        } else if (result.status == Status::Unexpected) {
+            result.message = tr("Could not load your marketplace library. Refresh the library to try again.");
         } else {
             result.message = messageFor(result.status, false);
         }
@@ -358,9 +391,9 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     }
 
     if (result.status != Status::Success) {
-        result.message = result.status == Status::TransportError
-                             ? tr("Could not reach spectradsp.com.")
-                             : tr("Could not load your marketplace library.");
+        result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not load your marketplace library. Refresh the library to try again.");
         return result;
     }
 
@@ -376,7 +409,14 @@ LibraryResult Client::fetchLibrary(const juce::String& accessToken) const {
     const auto library = object->getProperty("library");
     if (auto* items = library.getArray()) {
         for (const auto& item : *items) {
-            result.items.push_back(parseItem(item));
+            auto entry = parseItem(item);
+            if (entry.id.trim().isEmpty()) {
+                result.items.clear();
+                result.status = Status::Unexpected;
+                result.message = tr("The library response was invalid.");
+                return result;
+            }
+            result.items.push_back(std::move(entry));
         }
         return result;
     }
@@ -443,6 +483,9 @@ DownloadResult Client::download(const juce::String& fileUrl, const juce::String&
     const auto token = sendBearerToken(absoluteUrl) ? accessToken : juce::String{};
     const auto response = _transport->send("GET", absoluteUrl, {}, token);
     result.status = statusFromCode(response.statusCode, false);
+    if (result.status == Status::Success && (response.body.getSize() == 0 || response.body.getSize() > kMaxResponseBytes)) {
+        result.status = Status::Unexpected;
+    }
     if (result.status == Status::Success) {
         result.body = response.body;
         return result;
@@ -450,8 +493,8 @@ DownloadResult Client::download(const juce::String& fileUrl, const juce::String&
 
     if (result.status == Status::Unauthorized) {
         result.message = tr("Your session has expired. Sign in again.");
-    } else if (result.status == Status::TransportError) {
-        result.message = tr("Could not reach spectradsp.com.");
+    } else if (result.status == Status::TransportError || result.status == Status::Unavailable) {
+        result.message = messageFor(result.status, false);
     } else {
         result.message = tr("Could not download this pack.");
     }
@@ -552,7 +595,10 @@ AmpStatusResult statusFrom(const HttpResponse& response, bool keyCall) {
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
     if (result.status != Status::Success) {
         const auto error = jsonString(parsed, "error");
-        result.message = error.isNotEmpty() ? error : tr("Could not read the amp clone.");
+        result.message = error.isNotEmpty() ? error
+                         : result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not read the amp clone.");
         return result;
     }
     result.state = jsonString(parsed, "status");
@@ -621,11 +667,15 @@ TrainingCreditsResult Client::fetchTrainingCredits(const juce::String& accessTok
 
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
     result.unlimited = jsonBool(parsed, "unlimited", false);
-    if (auto* object = parsed.getDynamicObject()) {
-        const auto balance = object->getProperty("balance");
-        if (!balance.isVoid() && (balance.isInt() || balance.isInt64() || balance.isDouble())) {
-            result.balance = juce::jmax(0, static_cast<int>(static_cast<double>(balance)));
-        }
+    const auto balance = parsed.getProperty("balance", {});
+    if (result.unlimited && balance.isVoid()) {
+        return result;
+    }
+    result.balance = nonNegativeInteger(balance);
+    if (result.balance < 0) {
+        result.balance = 0;
+        result.status = Status::Unexpected;
+        result.message = tr("Could not read the amp trainings left.");
     }
     return result;
 }
@@ -668,8 +718,9 @@ FactoryResult Client::fetchFactory() const {
     const auto response = _transport->send("GET", _apiBaseUrl + "/api/v1/plugin/factory", {}, {});
     result.status = statusFromCode(response.statusCode, false);
     if (result.status != Status::Success) {
-        result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                                                                 : tr("Could not load the factory content.");
+        result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not load the factory content.");
         return result;
     }
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
@@ -728,8 +779,9 @@ PresetListResult Client::listPresets(const juce::String& scope, const juce::Stri
     const auto response = _transport->send("GET", url, {}, {});
     result.status = statusFromCode(response.statusCode, false);
     if (result.status != Status::Success) {
-        result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                                                                 : tr("Could not load the presets.");
+        result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                             ? messageFor(result.status, false)
+                             : tr("Could not load the presets.");
         return result;
     }
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
@@ -759,7 +811,7 @@ PresetListResult Client::listPresets(const juce::String& scope, const juce::Stri
         preset.description = jsonString(item, "description");
         preset.authorName = jsonString(item, "authorName");
         preset.official = jsonBool(item, "isOfficial", false);
-        preset.downloads = static_cast<int>(item.getProperty("downloads", 0));
+        preset.downloads = juce::jmax(0, nonNegativeInteger(item.getProperty("downloads", 0)));
         preset.pageUrl = jsonString(item, "url");
         preset.tags = strings(item.getProperty("tags", {}), {});
         preset.chain = strings(item.getProperty("chain", {}), {});
@@ -787,12 +839,16 @@ DownloadResult Client::downloadPreset(const juce::String& presetId) const {
     const auto response = _transport->send(
         "GET", _apiBaseUrl + "/api/v1/presets/" + juce::URL::addEscapeChars(presetId, true) + "/file", {}, {});
     result.status = statusFromCode(response.statusCode, false);
+    if (result.status == Status::Success && (response.body.getSize() == 0 || response.body.getSize() > kMaxResponseBytes)) {
+        result.status = Status::Unexpected;
+    }
     if (result.status == Status::Success) {
         result.body = response.body;
         return result;
     }
-    result.message = result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                                                             : tr("Could not download this preset.");
+    result.message = result.status == Status::TransportError || result.status == Status::Unavailable
+                         ? messageFor(result.status, false)
+                         : tr("Could not download this preset.");
     return result;
 }
 
@@ -821,20 +877,33 @@ CaptureResult Client::publishPreset(const juce::String& accessToken,
         tagList.add(tag);
     }
     payload->setProperty("tags", tagList);
-    payload->setProperty("document", juce::JSON::parse(document));
+    const auto parsedDocument = juce::JSON::parse(document);
+    if (!parsedDocument.isObject()) {
+        result.status = Status::BadRequest;
+        result.message = tr("Could not share the preset.");
+        return result;
+    }
+    payload->setProperty("document", parsedDocument);
     const auto json = juce::JSON::toString(juce::var(payload.release()), true);
     const auto response = _transport->send("POST", _apiBaseUrl + "/api/v1/presets", json, accessToken);
     const auto parsed = juce::JSON::parse(bodyAsString(response.body));
     result.status = response.statusCode == 201 ? Status::Success : statusFromCode(response.statusCode, false);
     if (result.status == Status::Success) {
         result.id = jsonString(parsed, "id");
+        if (result.id.isEmpty()) {
+            result.status = Status::Unexpected;
+            result.message = tr("Could not share the preset.");
+        }
         return result;
     }
     const auto error = jsonString(parsed, "error");
-    result.message = result.status == Status::Unauthorized     ? tr("Your session has expired. Sign in again.")
-                     : result.status == Status::TransportError ? tr("Could not reach spectradsp.com.")
-                     : error.isNotEmpty()                      ? error
-                                                               : tr("Could not share the preset.");
+    if (result.status == Status::Unauthorized) {
+        result.message = tr("Your session has expired. Sign in again.");
+    } else if (result.status == Status::TransportError || result.status == Status::Unavailable) {
+        result.message = messageFor(result.status, false);
+    } else {
+        result.message = error.isNotEmpty() ? error : tr("Could not share the preset.");
+    }
     return result;
 }
 
@@ -966,7 +1035,13 @@ WindowsHttpResult windowsExchange(const juce::String& method,
     for (;;) {
         char chunk[65536];
         DWORD read = 0;
-        if (!InternetReadFile(request.handle, chunk, sizeof(chunk), &read) || read == 0) {
+        if (!InternetReadFile(request.handle, chunk, sizeof(chunk), &read) || result.body.getSize() + read > kMaxResponseBytes) {
+            result.body.reset();
+            result.statusCode = 0;
+            result.failure = tr("The storage transfer was interrupted.");
+            return result;
+        }
+        if (read == 0) {
             break;
         }
         result.body.append(chunk, read);
@@ -983,7 +1058,8 @@ WindowsHttpResult windowsExchange(const juce::String& method,
 #endif
 
 Status uploadSigned(const juce::String& signedUrl, const void* data, size_t size, juce::String* failure) {
-    if (signedUrl.isEmpty() || data == nullptr || size == 0) {
+    if (!signedUrl.startsWithIgnoreCase("https://") || juce::URL(signedUrl).getDomain().isEmpty() ||
+        signedUrl.containsAnyOf(" \r\n\t") || data == nullptr || size == 0) {
         noteUploadFailure(failure, tr("The capture upload was not prepared."));
         return Status::BadRequest;
     }
@@ -1033,7 +1109,8 @@ juce::String Client::resolveUrl(const juce::String& fileUrl) const {
         return {};
     }
 
-    if (trimmed.startsWithIgnoreCase("https://") || trimmed.startsWithIgnoreCase("http://")) {
+    if ((trimmed.startsWithIgnoreCase("https://") || trimmed.startsWithIgnoreCase("http://")) &&
+        !trimmed.containsAnyOf(" \r\n\t") && juce::URL(trimmed).getDomain().isNotEmpty()) {
         return trimmed;
     }
 

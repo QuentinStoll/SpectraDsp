@@ -63,6 +63,7 @@ class MarketplaceClientTests : public juce::UnitTest {
         : juce::UnitTest("MarketplaceClient", "Profiler") {}
 
     void runTest() override {
+        runCase("marketplace rejects malformed responses", [this] { testMalformedResponses(); });
         runCase("marketplace login", [this] { testLogin(); });
         runCase("marketplace mfa", [this] { testMfa(); });
         runCase("marketplace library", [this] { testLibrary(); });
@@ -201,6 +202,26 @@ class MarketplaceClientTests : public juce::UnitTest {
 
         beginTest(caseName);
         fn();
+    }
+
+    void testMalformedResponses() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://spectradsp.com");
+        transport->statusCode = 200;
+        for (const auto* body : {R"({"accessToken":123})", R"({"accessToken":"token\nHeader: value"})"}) {
+            transport->responseBody = body;
+            expect(client.login("user", "password").status == Marketplace::Status::Unexpected);
+        }
+        transport->responseBody = R"({"library":[{"id":"ok"},{}]})";
+        const auto library = client.fetchLibrary("token");
+        expect(library.status == Marketplace::Status::Unexpected && library.items.empty());
+        transport->responseBody = R"({"balance":1e30})";
+        expect(client.fetchTrainingCredits("token").status == Marketplace::Status::Unexpected);
+        transport->responseBody = "{}";
+        expect(client.ampStatus("token", "job").status == Marketplace::Status::Unexpected);
+        transport->responseBody.clear();
+        expect(client.download("https://cdn.test/model", "token").status == Marketplace::Status::Unexpected);
+        expect(client.downloadPreset("preset").status == Marketplace::Status::Unexpected);
     }
 
     void testLogin() {
@@ -371,6 +392,29 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(transport->bearerToken.isEmpty(), "The token never leaves unencrypted.");
 
         Marketplace::Session session;
+        session.accessToken = "expired-access";
+        session.refreshToken = "refresh-secret";
+        const auto checkRefreshFailure = [&](int code, Marketplace::Status expected) {
+            transport->responses = {{401, {}}, {code, "{}"}};
+            const auto failed = client.loadLibrary(session);
+            expect(failed.status == expected, failed.message);
+            expect(failed.items.empty());
+            expect(failed.message.isNotEmpty());
+            if (expected != Marketplace::Status::Unauthorized) {
+                expect(failed.message.containsIgnoreCase("try again"), failed.message);
+            }
+            expectEquals(session.accessToken, juce::String("expired-access"));
+            expectEquals(session.refreshToken, juce::String("refresh-secret"));
+            expect(failed.message.containsIgnoreCase("sign in again") == (expected == Marketplace::Status::Unauthorized),
+                   failed.message);
+        };
+        checkRefreshFailure(0, Marketplace::Status::TransportError);
+        checkRefreshFailure(503, Marketplace::Status::Unavailable);
+        checkRefreshFailure(200, Marketplace::Status::Unexpected);
+        checkRefreshFailure(401, Marketplace::Status::Unauthorized);
+        transport->responses = {{401, {}}, {200, R"({"accessToken":"new-access","refreshToken":"new-refresh"})"}, {503, {}}};
+        expect(client.loadLibrary(session).status == Marketplace::Status::Unavailable);
+        expectEquals(session.refreshToken, juce::String("new-refresh"));
         session.accessToken = "expired-access";
         session.refreshToken = "refresh-secret";
         transport->responses = {

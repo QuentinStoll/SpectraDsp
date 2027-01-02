@@ -1,5 +1,6 @@
 #include "StageControl.h"
 
+#include <cmath>
 #include <thread>
 
 namespace StageControl {
@@ -107,7 +108,8 @@ void MidiMap::publish() {
     auto& table = _tables[(size_t)target];
     table.count = 0;
     for (const auto& mapping : _mappings) {
-        if (mapping.controller < 0 || table.count >= kCapacity) {
+        if (mapping.controller < 0 || mapping.controller > 127 || mapping.channel < 0 || mapping.channel > 16 ||
+            !std::isfinite(mapping.outLow) || !std::isfinite(mapping.outHigh) || table.count >= kCapacity) {
             continue;
         }
         Compiled compiled;
@@ -115,10 +117,10 @@ void MidiMap::publish() {
         compiled.controller = mapping.controller;
         compiled.action = mapping.action;
         compiled.scene = mapping.scene;
-        compiled.inLow = juce::jmin(mapping.inLow, mapping.inHigh - 1);
-        compiled.inHigh = juce::jmax(mapping.inHigh, compiled.inLow + 1);
-        compiled.outLow = mapping.outLow;
-        compiled.outHigh = mapping.outHigh;
+        compiled.inHigh = juce::jlimit(1, 127, mapping.inHigh);
+        compiled.inLow = juce::jlimit(0, compiled.inHigh - 1, mapping.inLow);
+        compiled.outLow = juce::jlimit(0.0f, 1.0f, mapping.outLow);
+        compiled.outHigh = juce::jlimit(0.0f, 1.0f, mapping.outHigh);
         if (mapping.action == Action::Parameter) {
             compiled.parameter = _apvts.getParameter(mapping.parameterId);
             if (compiled.parameter == nullptr) {
@@ -272,13 +274,16 @@ void MidiMap::handleController(int channel, int controller, int value, double se
         if (entry.action == Action::Parameter) {
             if (entry.onOff) {
                 if (entry.toggle && pressed) {
+                    listener.stageParameter(entry.parameter->getParameterIndex());
                     entry.parameter->setValueNotifyingHost(entry.parameter->getValue() < 0.5f ? 1.0f : 0.0f);
                 } else if (!entry.toggle && (value >= kPressed) != (previous >= kPressed)) {
+                    listener.stageParameter(entry.parameter->getParameterIndex());
                     entry.parameter->setValueNotifyingHost(value >= kPressed ? 1.0f : 0.0f);
                 }
                 continue;
             }
             const float travel = juce::jlimit(0.0f, 1.0f, (float)(value - entry.inLow) / (float)(entry.inHigh - entry.inLow));
+            listener.stageParameter(entry.parameter->getParameterIndex());
             entry.parameter->setValueNotifyingHost(entry.outLow + travel * (entry.outHigh - entry.outLow));
             continue;
         }

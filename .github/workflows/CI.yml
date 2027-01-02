@@ -321,6 +321,11 @@ jobs:
         shell: cmd
         run: install.bat test --coverage
 
+      - name: Publish coverage summary
+        if: always() && hashFiles('build/coverage/summary.md') != ''
+        shell: pwsh
+        run: Get-Content -Raw build/coverage/summary.md | Add-Content $env:GITHUB_STEP_SUMMARY
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4
@@ -329,6 +334,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
+            build/coverage/summary.md
             build/coverage/coverage.xml
             build/coverage/html/
 

@@ -56,8 +56,6 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
 
     _troubleshootingMenu.addItem(tr("Don't allow"), 1);
     _troubleshootingMenu.addItem(tr("Allow"), 2);
-    _troubleshootingMenu.setSelectedId(UiSettings::loadTroubleshootingSetting(),
-                                       juce::dontSendNotification);
     _troubleshootingMenu.onChange = [this]() {
         UiSettings::saveTroubleshootingSetting(_troubleshootingMenu.getSelectedId());
         Diagnostics::applySettings();
@@ -70,13 +68,16 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
 
     _hardwareInfoMenu.addItem(tr("Don't allow"), 1);
     _hardwareInfoMenu.addItem(tr("Allow"), 2);
-    _hardwareInfoMenu.setSelectedId(UiSettings::loadHardwareInfoSetting(),
-                                    juce::dontSendNotification);
     _hardwareInfoMenu.onChange = [this]() {
         UiSettings::saveHardwareInfoSetting(_hardwareInfoMenu.getSelectedId());
         Diagnostics::applySettings();
     };
     addAndMakeVisible(_hardwareInfoMenu);
+    _hardwareInfoHint.setText(tr("Changing this option starts a new log file."), juce::dontSendNotification);
+    _hardwareInfoHint.setColour(juce::Label::textColourId, ProfilerStyle::Colors::textMuted);
+    _hardwareInfoHint.setFont(ProfilerStyle::Fonts::regular(12.0f));
+    addAndMakeVisible(_hardwareInfoHint);
+    refreshLoggingSettings();
 
     _logFilesLabel.setText(tr("Log files"), juce::dontSendNotification);
     _logFilesLabel.setColour(juce::Label::textColourId, ProfilerStyle::Colors::text);
@@ -103,6 +104,7 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
         const auto selected = _neuralQualityMenu.getSelectedId();
         UiSettings::saveNeuralQualitySetting(selected);
         _processor.setNeuralQuality(static_cast<SpectraAmp::Quality>(selected));
+        _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Neural quality: " + _neuralQualityMenu.getText());
     };
     addAndMakeVisible(_neuralQualityMenu);
 
@@ -121,6 +123,7 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
         UiSettings::saveLanguageSetting(static_cast<int>(selected));
         if (selected != Localisation::current()) {
             Localisation::apply(selected);
+            _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Ui, "Interface language changed.");
             if (onLanguageChanged) {
                 onLanguageChanged();
             }
@@ -152,6 +155,19 @@ SettingsView::SettingsView(ProfilerAudioProcessor& processor)
     addAndMakeVisible(_updateButton);
 }
 
+void SettingsView::refreshLoggingSettings() {
+    const auto revision = UiSettings::loggingRevision();
+    if (_loggingRevision == revision)
+        return;
+    _loggingRevision = revision;
+    _troubleshootingMenu.setSelectedId(UiSettings::loadTroubleshootingSetting(), juce::dontSendNotification);
+    _hardwareInfoMenu.setSelectedId(UiSettings::loadHardwareInfoSetting(), juce::dontSendNotification);
+    const bool enabled = _troubleshootingMenu.getSelectedId() == 2;
+    _hardwareInfoLabel.setEnabled(enabled);
+    _hardwareInfoMenu.setEnabled(enabled);
+    _hardwareInfoHint.setVisible(enabled && _page == Page::General);
+}
+
 void SettingsView::paint(juce::Graphics& g) {
     ProfilerStyle::Surfaces::fillPanel(g, getLocalBounds().toFloat());
 }
@@ -174,6 +190,7 @@ void SettingsView::resized() {
     _troubleshootingMenu.setVisible(showGeneral);
     _hardwareInfoLabel.setVisible(showGeneral);
     _hardwareInfoMenu.setVisible(showGeneral);
+    _hardwareInfoHint.setVisible(showGeneral && _hardwareInfoMenu.isEnabled());
     _logFilesLabel.setVisible(showGeneral);
     _openLogsButton.setVisible(showGeneral);
 #if JUCE_DEBUG
@@ -200,10 +217,9 @@ void SettingsView::resized() {
         }
     }
 
-    // Six lignes : elles se resserrent quand la fenêtre est à sa hauteur minimale.
     _titleLabel.setBounds(area.removeFromTop(juce::jmin(40, area.getHeight() / 8)));
 
-    const auto rowHeight = juce::jlimit(28, 40, area.getHeight() / 9);
+    const auto rowHeight = juce::jlimit(24, 40, (area.getHeight() - 22) / 9);
     const auto rowGap = juce::jlimit(6, 14, area.getHeight() / 30);
     area.removeFromTop(rowGap);
     const auto row = [&area, rowHeight, rowGap](juce::Component& label, juce::Component& control) {
@@ -216,6 +232,7 @@ void SettingsView::resized() {
     row(_languageLabel, _languageMenu);
     row(_troubleshootingLabel, _troubleshootingMenu);
     row(_hardwareInfoLabel, _hardwareInfoMenu);
+    _hardwareInfoHint.setBounds(area.removeFromTop(22));
     row(_logFilesLabel, _openLogsButton);
 #if JUCE_DEBUG
     _crashButton.setBounds(_openLogsButton.getBounds().translated(_openLogsButton.getWidth() + 20, 0));

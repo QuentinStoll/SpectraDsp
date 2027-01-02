@@ -21,6 +21,7 @@ class SettingsView : public juce::Component {
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void refreshLoggingSettings();
     bool isBusy() const noexcept { return _capturePanel.isBusy() || _ampPanel.isBusy() || _pedalPanel.isBusy(); }
 
    private:
@@ -37,6 +38,7 @@ class SettingsView : public juce::Component {
     juce::TextButton _ampTab{"Clone amp"};
     juce::TextButton _pedalTab{"Clone pedal"};
     Page _page = Page::General;
+    unsigned _loggingRevision = 0;
     IrCapturePanel _capturePanel;
     AmpCapturePanel _ampPanel;
     AmpCapturePanel _pedalPanel;
@@ -46,6 +48,7 @@ class SettingsView : public juce::Component {
     CustomComboBox _troubleshootingMenu;
     juce::Label _hardwareInfoLabel;
     CustomComboBox _hardwareInfoMenu;
+    juce::Label _hardwareInfoHint;
     juce::Label _logFilesLabel;
     CustomTextButton _openLogsButton{"Open log directory"};
 #if JUCE_DEBUG

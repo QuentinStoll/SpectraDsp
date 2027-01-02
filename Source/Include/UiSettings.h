@@ -13,6 +13,7 @@ void saveTroubleshootingSetting(int settingId);
 
 int loadHardwareInfoSetting();
 void saveHardwareInfoSetting(int settingId);
+unsigned loggingRevision() noexcept;
 
 // Neural amp quality: 1 Auto, 2 Full, 3 Light.
 int loadNeuralQualitySetting();

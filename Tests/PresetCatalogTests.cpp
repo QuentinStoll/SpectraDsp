@@ -340,6 +340,9 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(updated != nullptr && updated->description.startsWith("Lead"));
 
         expect(!manager.importPresetText("{\"format\":\"other\"}", {}, {}, nullptr, &error));
+        expect(!manager.importPresetText(R"({"format":"spectrapreset","chainLayoutLow":1e30})", {}, {}, nullptr, &error));
+        expect(manager.importPresetText(R"({"format":"spectrapreset","parameters":{"gain":1e100}})", {}, {}, &newId, &error));
+        expect(!manager.getPreset(manager.indexOfId(newId))->parameters.contains("gain"));
         expect(error.isNotEmpty());
         // Une valeur qui n'est pas un nombre n'entre pas dans les réglages.
         const auto hostile = text.replace("\"master\": 70.0", "\"master\": \"rm -rf\"").replace("\"master\":70.0", "\"master\":\"x\"");
@@ -475,6 +478,8 @@ class PresetCatalogTests : public juce::UnitTest {
             return;
         }
         master->setValueNotifyingHost(master->convertTo0to1(82.0f));
+        auto* rate = processor._apvts.getParameter("ensRate");
+        rate->setValueNotifyingHost(0.0f);
         processor.clearAllChainBlocks();
         processor.placeChainStage(SignalChain::Stage::Pedal, 3);
         processor.placeChainStage(SignalChain::Stage::Amp, 5);
@@ -483,15 +488,38 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(processor.saveCurrentPreset("Heavy", &error), error);
 
         master->setValueNotifyingHost(master->convertTo0to1(10.0f));
+        rate->setValueNotifyingHost(1.0f);
         processor.resetChainLayout();
 
         expect(processor.applyPreset(0, &error), error);
         expectWithinAbsoluteError(master->convertFrom0to1(master->getValue()), 82.0f, 0.01f);
+        expectEquals(rate->getValue(), 0.0f);
 
         const auto layout = processor.getChainLayout();
         expect(layout.atSlot(3) == SignalChain::Stage::Pedal);
         expect(layout.atSlot(5) == SignalChain::Stage::Amp);
         expect(layout.slotFor(SignalChain::Stage::Cab) < 0);
+
+        constexpr char model[] =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
+        expect(processor.loadAmpFromMemory(model, sizeof(model) - 1));
+        expect(processor.isAmpLoadedAt(5));
+        auto broken = *processor.getPresetManager().getPreset(0);
+        broken.blockPrograms = "a~5~1~3~1~0~0~broken-amp";
+        juce::MemoryBlock cipher(16, true);
+        expect(processor.getProfileCatalog().storeCipher("broken-amp", "Broken", ProfileCatalog::Kind::Amp,
+                                                         cipher, 0, 0.0f, false));
+        expect(processor.getPresetManager().savePreset(broken, &error), error);
+        expect(processor.missingCaptures(broken).empty());
+        expect(processor.applyPreset(0, &error));
+        expect(error.isNotEmpty(), "An unreadable capture must produce a warning.");
+        expect(!processor.isAmpLoadedAt(5), "The failed block must not play the previous amp.");
+        expectEquals(processor.getActiveAmpProfileId(), juce::String("broken-amp"),
+                     "The reference must survive so the preset can be repaired.");
+
+        if (!processor.isSpectraLoaded()) {
+            expect(error.containsIgnoreCase("engine"), error);
+        }
 
         const auto files = presets.findChildFiles(juce::File::findFiles, false, "*.spectrapreset");
         if (files.isEmpty()) {

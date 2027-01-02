@@ -1,6 +1,8 @@
 #include "PresetManager.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include "Localisation.h"
@@ -467,6 +469,10 @@ bool PresetManager::writePreset(const Preset& preset, juce::String* errorMessage
 }
 
 std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::String* errorMessage) const {
+    if (file.getSize() > 4 * 1024 * 1024) {
+        setError(errorMessage, tr("Unsupported preset file: {0}", {file.getFileName()}));
+        return std::nullopt;
+    }
     auto preset = parsePreset(file.loadFileAsString(), file.getFileName(), errorMessage);
     if (preset) {
         preset->file = file;
@@ -483,11 +489,32 @@ std::optional<Preset> PresetManager::readPreset(const juce::File& file, juce::St
 std::optional<Preset> PresetManager::parsePreset(const juce::String& text,
                                                  const juce::String& label,
                                                  juce::String* errorMessage) const {
+    if (text.getNumBytesAsUTF8() > 4 * 1024 * 1024) {
+        setError(errorMessage, tr("Unsupported preset file: {0}", {label}));
+        return std::nullopt;
+    }
     const auto parsed = juce::JSON::parse(text);
     auto* root = parsed.getDynamicObject();
     if (root == nullptr || root->getProperty(formatId).toString() != presetFormat) {
         setError(errorMessage, tr("Unsupported preset file: {0}", {label}));
         return std::nullopt;
+    }
+
+    for (const auto& key : {versionId, chainLayoutLowId, chainLayoutHighId, chainLayoutExtraId, chainBypassId,
+                            routeHeaderId, routePathBId, routeBypassId}) {
+        if (!root->hasProperty(key)) {
+            continue;
+        }
+        const auto value = root->getProperty(key);
+        if (!value.isInt() && !value.isInt64()) {
+            setError(errorMessage, tr("Unsupported preset file: {0}", {label}));
+            return std::nullopt;
+        }
+        const auto number = static_cast<juce::int64>(value);
+        if (number < std::numeric_limits<int>::min() || number > std::numeric_limits<int>::max()) {
+            setError(errorMessage, tr("Unsupported preset file: {0}", {label}));
+            return std::nullopt;
+        }
     }
 
     const auto version = root->getProperty(versionId);
@@ -540,7 +567,8 @@ std::optional<Preset> PresetManager::parsePreset(const juce::String& text,
         for (int index = 0; index < properties.size(); ++index) {
             const auto& value = properties.getValueAt(index);
             // Values are numbers. Anything else in a file from elsewhere is dropped.
-            if (value.isDouble() || value.isInt() || value.isInt64() || value.isBool()) {
+            if (value.isInt() || value.isInt64() || value.isBool() ||
+                (value.isDouble() && std::abs(static_cast<double>(value)) <= std::numeric_limits<float>::max())) {
                 preset.parameters.set(properties.getName(index), value);
             }
         }

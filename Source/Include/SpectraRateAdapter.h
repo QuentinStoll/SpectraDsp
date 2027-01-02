@@ -47,7 +47,6 @@ class SpectraRateAdapter {
     void exchange(Model&& model);
 
     void clearQueues();
-    void warm();
     int measureLatency();
     void enqueue(const float* samples, int count);
     int dequeue(float* output, int count);
@@ -65,8 +64,7 @@ class SpectraRateAdapter {
     int _latency = 0;
     int _dropped = 0;
     int _underruns = 0;
-    double _hostRate = 0.0;
-    double _modelRate = 0.0;
+    int _initialSilence = 0;
 };
 
 inline void SpectraRateAdapter::Stage::setup(double sourceRate, double destRate, int maxBlock) {
@@ -157,30 +155,33 @@ inline void SpectraRateAdapter::prepare(double hostRate, double modelRate, int m
     if (!(modelFrames <= kMaxStageBlock - 4)) {
         throw std::invalid_argument("Unsupported resampling rates or block size");
     }
-    _hostRate = hostRate;
-    _modelRate = modelRate;
+    // Both filters need future samples. Reserve one extra frame per stage for
+    // fractional rounding so the first callback can always return a full block.
+    const double silence = std::ceil((kRadius + 1) * hostRate / modelRate) + kRadius + 1;
+    if (silence > std::numeric_limits<int>::max() - hostBlock) {
+        throw std::invalid_argument("Unsupported resampling rates or block size");
+    }
+    _initialSilence = static_cast<int>(silence);
     _maxHost = hostBlock;
     _maxModelFrames = std::max(1, static_cast<int>(modelFrames) + 4);
     _up.setup(hostRate, modelRate, _maxHost);
     _down.setup(modelRate, hostRate, _maxModelFrames);
     _modelIn.assign(static_cast<std::size_t>(_maxModelFrames), 0.0f);
     _modelOut.assign(static_cast<std::size_t>(_maxModelFrames), 0.0f);
-    _pending.assign(static_cast<std::size_t>(_maxHost) * 8 + static_cast<std::size_t>(kRadius) * 4, 0.0f);
+    _pending.assign(static_cast<std::size_t>(_maxHost) + _initialSilence, 0.0f);
     clearQueues();
-    warm();
     _latency = measureLatency();
     clearQueues();
     _up.clear();
     _down.clear();
-    warm();
     _dropped = 0;
     _underruns = 0;
 }
 
 inline void SpectraRateAdapter::clearQueues() {
     _pendingRead = 0;
-    _pendingWrite = 0;
-    _pendingCount = 0;
+    _pendingWrite = _initialSilence;
+    _pendingCount = _initialSilence;
     std::fill(_pending.begin(), _pending.end(), 0.0f);
     std::fill(_modelIn.begin(), _modelIn.end(), 0.0f);
     std::fill(_modelOut.begin(), _modelOut.end(), 0.0f);
@@ -247,17 +248,6 @@ inline void SpectraRateAdapter::process(const float* hostIn, float* hostOut, int
             ++_underruns;
         }
         offset += count;
-    }
-}
-
-inline void SpectraRateAdapter::warm() {
-    const auto identity = [](const float* input, float* output, int frames) {
-        std::memcpy(output, input, sizeof(float) * static_cast<std::size_t>(frames));
-    };
-    std::vector<float> silence(static_cast<std::size_t>(_maxHost), 0.0f);
-    std::vector<float> discard(static_cast<std::size_t>(_maxHost), 0.0f);
-    for (int block = 0; block < 6; ++block) {
-        process(silence.data(), discard.data(), _maxHost, identity);
     }
 }
 

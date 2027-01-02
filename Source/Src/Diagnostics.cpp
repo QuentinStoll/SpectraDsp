@@ -42,7 +42,8 @@ void closeLogger(State& current) {
 void openLogger(State& current) {
     Log::LogConfig config;
     config.name = "spectra";
-    config.logLevel = Log::LogLevel::Info;
+    config.logLevel = Log::LogConfig::applicationLevel();
+    config.includeHardwareInfo = current.identifiable;
     config.writeToFile = current.writesFile;
     if (current.writesFile) {
         const auto directory = logDirectory();
@@ -50,22 +51,38 @@ void openLogger(State& current) {
         config.logDirectory = directory;
         config.logFile = directory.getNonexistentChildFile(
             "spectra-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S"), ".log", false);
+        if (config.logFile.create().failed()) {
+            config.writeToFile = false;
+            config.logFile = juce::File{};
+            if (!kProfiling)
+                return;
+        } else {
+            keepPrivate(config.logFile);
+        }
     }
 
-    Log::logSystemInfoOnFileStart = current.identifiable;
     current.logger = std::make_unique<Log::Logger>(std::move(config));
-    current.logger->info(Log::LogCategory::Init, "Spectra " + AppUpdate::currentTag() + ", " + current.format + ", " +
-                                                     juce::SystemStats::getOperatingSystemName());
+    if (!kProfiling && !current.logger->getConfig().writeToFile) {
+        closeLogger(current);
+        return;
+    }
+    current.logger->info(Log::LogCategory::Init, "Spectra " + AppUpdate::currentTag() + ", " + current.format);
+}
+}  // namespace
+
+Log::LogLevel level() {
+    auto& current = state();
+    const juce::ScopedLock guard(current.lock);
+    return current.logger ? current.logger->getConfig().logLevel : Log::LogLevel::Other;
 }
 
 void write(Log::LogLevel level, Log::LogCategory category, const juce::String& message) {
     auto& current = state();
     const juce::ScopedLock guard(current.lock);
-    if (current.logger != nullptr) {
+    if (current.logger != nullptr && level >= current.logger->getConfig().logLevel) {
         current.logger->log(level, category, current.identifiable ? message : withoutHomeFolder(message));
     }
 }
-}  // namespace
 
 juce::File logDirectory() {
     const auto directory = getFileInSettingsFolder("Logs");
@@ -81,7 +98,7 @@ void applySettings() {
     auto& current = state();
     const juce::ScopedLock guard(current.lock);
     const auto writesFile = UiSettings::loadTroubleshootingSetting() == kAllowed;
-    const auto identifiable = UiSettings::loadHardwareInfoSetting() == kAllowed;
+    const auto identifiable = writesFile && UiSettings::loadHardwareInfoSetting() == kAllowed;
     const auto wanted = current.sessions > 0 && (writesFile || kProfiling);
     if (wanted == (current.logger != nullptr) && writesFile == current.writesFile && identifiable == current.identifiable) {
         return;
@@ -148,7 +165,7 @@ void pruneFiles(const juce::File& directory, const juce::String& pattern, int ke
 juce::File currentLogFile() {
     auto& current = state();
     const juce::ScopedLock guard(current.lock);
-    return current.logger != nullptr ? current.logger->getConfig().logFile : juce::File();
+    return current.logger && current.logger->getConfig().writeToFile ? current.logger->getConfig().logFile : juce::File();
 }
 
 }  // namespace Diagnostics

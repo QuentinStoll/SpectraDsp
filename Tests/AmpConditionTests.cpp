@@ -1,6 +1,8 @@
 #include <JuceHeader.h>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "AmpCondition.h"
@@ -42,6 +44,10 @@ class AmpConditionUnitTests : public juce::UnitTest {
         runCase("raw floor is hum plus hiss", [this] { testRawFloor(); });
         runCase("death sag yields on a loud note", [this] { testDeathSag(); });
         runCase("condition copies do not share a seed", [this] { testSeeds(); });
+        runCase("condition stays transparent before preparation", [this] { testUnprepared(); });
+        runCase("condition preparation resets the seeded signal", [this] { testRepeatable(); });
+        runCase("condition clamps profile and amount", [this] { testLimits(); });
+        runCase("condition recovers from nonfinite input", [this] { testNonFinite(); });
     }
 
    private:
@@ -52,6 +58,60 @@ class AmpConditionUnitTests : public juce::UnitTest {
         }
         beginTest(name);
         function();
+    }
+
+    void testUnprepared() {
+        AmpCondition condition;
+        condition.set(AmpCondition::kRaw, 1.0f);
+        std::vector<float> audio(256, 0.25f);
+        const auto dry = audio;
+        render(condition, audio.data(), 256, 64);
+        expect(audio == dry);
+    }
+
+    void testRepeatable() {
+        AmpCondition condition;
+        condition.set(AmpCondition::kBlack, 0.7f);
+        condition.prepare(44100.0, 17);
+        std::vector<float> first(4096, 0.0f);
+        std::vector<float> second(first.size(), 0.0f);
+        render(condition, first.data(), 4096, 128);
+        condition.prepare(44100.0, 17);
+        render(condition, second.data(), 4096, 128);
+        expect(first == second);
+        expect(std::any_of(first.begin(), first.end(), [](float value) { return value != 0.0f; }));
+    }
+
+    void testLimits() {
+        AmpCondition limited;
+        AmpCondition reference;
+        limited.prepare(48000.0, 5);
+        reference.prepare(48000.0, 5);
+        limited.set(99, 2.0f);
+        reference.set(AmpCondition::kRaw, 1.0f);
+        std::vector<float> actual(1024, 0.1f);
+        auto expected = actual;
+        render(limited, actual.data(), 1024, 128);
+        render(reference, expected.data(), 1024, 128);
+        expect(actual == expected);
+        AmpCondition dry;
+        dry.prepare(48000.0, 5);
+        dry.set(AmpCondition::kRaw, -1.0f);
+        render(dry, expected.data(), 1024, 128);
+        expect(expected == actual);
+    }
+
+    void testNonFinite() {
+        AmpCondition condition;
+        condition.prepare(48000.0, 0);
+        condition.set(AmpCondition::kDeath, 1.0f);
+        std::vector<float> audio(1024, 0.2f);
+        audio[0] = std::numeric_limits<float>::quiet_NaN();
+        audio[1] = std::numeric_limits<float>::infinity();
+        audio[2] = -std::numeric_limits<float>::infinity();
+        render(condition, audio.data(), 1024, 128);
+        expect(std::all_of(audio.begin(), audio.end(), [](float value) { return std::isfinite(value); }));
+        expect(std::abs(audio.back()) > 0.01f);
     }
 
     void testOff() {

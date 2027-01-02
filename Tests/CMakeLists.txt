@@ -12,6 +12,7 @@ set(PROFILER_TEST_SOURCES
     MarketplaceClientTests.cpp
     AppUpdateTests.cpp
     SpectraEngineTests.cpp
+    RateAdapterTests.cpp
     FxQualityTests.cpp
     FxSmoothingTests.cpp
     FxTunerTests.cpp
@@ -120,6 +121,12 @@ target_compile_definitions(SpectraEngineWrongAbi PRIVATE FIXTURE_WRONG_ABI)
 
 if(PROFILER_ENABLE_COVERAGE)
     set(PROFILER_COVERAGE_DIR "${CMAKE_BINARY_DIR}/coverage")
+    set(coverage_summary
+        "${CMAKE_COMMAND}"
+        "-DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}"
+        "-DPROFILER_COVERAGE_CONFIG=$<CONFIG>"
+        "-DPROFILER_COVERAGE_SUMMARY=${PROFILER_COVERAGE_DIR}/summary.md"
+    )
 
     target_compile_definitions(ProfilerTests PRIVATE
         PROFILER_ENABLE_COVERAGE=1
@@ -138,28 +145,29 @@ if(PROFILER_ENABLE_COVERAGE)
     endif()
 
     if(WIN32)
+        # Include cases without individual CTest registrations in the same capture.
+        add_test(NAME ProfilerTests.FullSuite COMMAND ProfilerTests --quiet)
         file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/Source" PROFILER_COVERAGE_SOURCE_DIR)
         file(TO_NATIVE_PATH "${PROFILER_COVERAGE_DIR}/html" PROFILER_COVERAGE_HTML_DIR)
         file(TO_NATIVE_PATH "${PROFILER_COVERAGE_DIR}/coverage.xml" PROFILER_COVERAGE_XML)
 
         add_custom_target(ProfilerCoverage
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${PROFILER_COVERAGE_DIR}"
-            COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>" --output-on-failure
             COMMAND "${PROFILER_OPENCPPCOVERAGE_EXE}"
                 --quiet
+                --cover_children
                 --modules "*ProfilerTests.exe"
                 --sources "${PROFILER_COVERAGE_SOURCE_DIR}"
                 --export_type "html:${PROFILER_COVERAGE_HTML_DIR}"
                 --export_type "cobertura:${PROFILER_COVERAGE_XML}"
-                -- "$<TARGET_FILE:ProfilerTests>" --quiet
-            COMMAND "${CMAKE_COMMAND}"
-                -DPROFILER_COVERAGE_XML="${PROFILER_COVERAGE_DIR}/coverage.xml"
-                -DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}
+                -- "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>" --output-on-failure
+            COMMAND ${coverage_summary} "-DPROFILER_COVERAGE_XML=${PROFILER_COVERAGE_DIR}/coverage.xml"
                 -P "${CMAKE_SOURCE_DIR}/cmake/PrintCoverageSummary.cmake"
             COMMAND "${CMAKE_COMMAND}" -E echo "Coverage report: ${PROFILER_COVERAGE_DIR}/html/index.html"
             DEPENDS ProfilerTests
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
             USES_TERMINAL
+            VERBATIM
         )
     else()
         add_custom_target(ProfilerCoverage
@@ -168,22 +176,18 @@ if(PROFILER_ENABLE_COVERAGE)
             COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" --output-on-failure
             COMMAND "$<TARGET_FILE:ProfilerTests>" --quiet
             COMMAND "${PROFILER_LCOV_EXE}" --directory "${CMAKE_BINARY_DIR}" --capture --output-file "${PROFILER_COVERAGE_DIR}/coverage.info"
-            COMMAND "${PROFILER_LCOV_EXE}" --remove "${PROFILER_COVERAGE_DIR}/coverage.info"
-                "*/Tests/*"
-                "*/build/*"
-                "*/_deps/*"
-                "*/JuceLibraryCode/*"
+            COMMAND "${PROFILER_LCOV_EXE}" --extract "${PROFILER_COVERAGE_DIR}/coverage.info"
+                "${CMAKE_SOURCE_DIR}/Source/*"
                 --output-file "${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
             COMMAND "${PROFILER_LCOV_EXE}" --summary "${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
             COMMAND "${PROFILER_GENHTML_EXE}" "${PROFILER_COVERAGE_DIR}/coverage.filtered.info" --output-directory "${PROFILER_COVERAGE_DIR}/html"
-            COMMAND "${CMAKE_COMMAND}"
-                -DPROFILER_COVERAGE_LCOV="${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
-                -DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}
+            COMMAND ${coverage_summary} "-DPROFILER_COVERAGE_LCOV=${PROFILER_COVERAGE_DIR}/coverage.filtered.info"
                 -P "${CMAKE_SOURCE_DIR}/cmake/PrintCoverageSummary.cmake"
             COMMAND "${CMAKE_COMMAND}" -E echo "Coverage report: ${PROFILER_COVERAGE_DIR}/html/index.html"
             DEPENDS ProfilerTests
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
             USES_TERMINAL
+            VERBATIM
         )
     endif()
 endif()
@@ -247,6 +251,8 @@ add_profiler_audio_processor_test(ReleaseAndReprepare "audio processor release a
 add_profiler_audio_processor_test(RejectMissingAssetFiles "audio processor rejects missing asset files")
 add_profiler_audio_processor_test(AmpModelResidualAndBypass "audio processor amp model residual and bypass")
 add_profiler_audio_processor_test(SpectraNeuralAmp "audio processor spectra neural amp")
+add_profiler_audio_processor_test(InvalidInputs "reject invalid audio models and host parameters")
+add_profiler_audio_processor_test(InvalidModelReplacement "invalid model replacement keeps the active amp")
 add_profiler_audio_processor_test(PedalCloneLevel "audio processor pedal clone follows the level knob")
 add_profiler_audio_processor_test(ChainBlocks "audio processor chain blocks stay independent")
 add_profiler_audio_processor_test(AmpLevelMatch "audio processor amp level match")
@@ -255,7 +261,74 @@ add_profiler_audio_processor_test(NamA2Realtime "audio processor nam a2 realtime
 add_profiler_audio_processor_test(NamCloneQuality "audio processor nam clone quality")
 add_profiler_audio_processor_test(CabinetIrReachesSignal "audio processor cabinet ir reaches the signal")
 add_profiler_audio_processor_test(EffectChain "audio processor effect chain")
+add_profiler_audio_processor_test(AmpCondition "audio processor condition stays on the amp")
 add_profiler_audio_processor_test(ParallelRoute "audio processor parallel route")
+add_profiler_audio_processor_test(ForkGraph "fork graph keeps bifurcations apart")
+add_profiler_audio_processor_test(InvalidPayload "amp rejects empty and oversized model payloads")
+add_profiler_audio_processor_test(LegacyModel "amp distinguishes legacy models from invalid neural models")
+add_profiler_audio_processor_test(UnknownArchitecture "amp rejects unknown neural architectures")
+add_profiler_audio_processor_test(LoadBeforePrepare "amp waits for preparation before rendering")
+add_profiler_audio_processor_test(ReplaceModel "amp switches to a new valid model")
+add_profiler_audio_processor_test(RecoverModel "amp recovers after a failed initial load")
+add_profiler_audio_processor_test(Instances "amp renders independent instances and rejects invalid indices")
+add_profiler_audio_processor_test(OversizedRender "amp renders a partial final block")
+add_profiler_audio_processor_test(InvalidRender "amp rejects invalid render buffers")
+add_profiler_audio_processor_test(ModelFile "audio processor loads and unloads a local nam file")
+
+function(add_profiler_rate_adapter_test test_name case_name)
+    add_test(NAME ProfilerTests.RateAdapter.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_rate_adapter_test(InvalidRates "rate adapter rejects invalid sample rates")
+add_profiler_rate_adapter_test(InvalidSizes "rate adapter rejects overflowing block sizes")
+add_profiler_rate_adapter_test(Silence "rate adapter preserves silence across rate changes")
+add_profiler_rate_adapter_test(Impulse "rate adapter reports the impulse latency")
+add_profiler_rate_adapter_test(Partitions "rate adapter preserves irregular block boundaries")
+add_profiler_rate_adapter_test(Reprepare "rate adapter clears history when reconfigured")
+add_profiler_rate_adapter_test(Callback "rate adapter bounds callbacks and applies model gain")
+add_profiler_rate_adapter_test(InvalidBuffers "rate adapter ignores invalid buffers and empty blocks")
+
+add_test(NAME ProfilerTests.SpectraEngine.Session
+    COMMAND ProfilerTests --case "spectra engine decrypts only after unlock")
+add_test(NAME ProfilerTests.SpectraEngine.ProtectedAssets
+    COMMAND ProfilerTests --case "protected assets load from memory")
+
+function(add_profiler_amp_condition_test test_name case_name)
+    add_test(NAME ProfilerTests.AmpCondition.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_amp_condition_test(Off "condition off stays transparent")
+add_profiler_amp_condition_test(RawFloor "raw floor is hum plus hiss")
+add_profiler_amp_condition_test(DeathSag "death sag yields on a loud note")
+add_profiler_amp_condition_test(IndependentSeeds "condition copies do not share a seed")
+add_profiler_amp_condition_test(Unprepared "condition stays transparent before preparation")
+add_profiler_amp_condition_test(Repeatable "condition preparation resets the seeded signal")
+add_profiler_amp_condition_test(Limits "condition clamps profile and amount")
+add_profiler_amp_condition_test(NonFinite "condition recovers from nonfinite input")
+
+function(add_profiler_fx_quality_test test_name case_name)
+    add_test(NAME ProfilerTests.FxQuality.${test_name}
+        COMMAND ProfilerTests --case "${case_name}")
+endfunction()
+
+add_profiler_fx_quality_test(Screamer "drive screamer harmonics and alias floor")
+add_profiler_fx_quality_test(DriveLatency "drive latency stays live")
+add_profiler_fx_quality_test(DelayDry "delay mix keeps dry unity")
+add_profiler_fx_quality_test(PlateOnset "plate holds the onset")
+add_profiler_fx_quality_test(ReverseLevel "reverse sine stays level")
+add_profiler_fx_quality_test(Harmonizer "harmonizer octave accuracy")
+add_profiler_fx_quality_test(DropChord "drop chord stays a chord")
+add_profiler_fx_quality_test(PingPong "ping pong holds a whole note")
+add_profiler_fx_quality_test(HallStereo "hall tail is stereo")
+add_profiler_fx_quality_test(DynamicEq "dynamic eq leaves the highs")
+add_profiler_fx_quality_test(DriveUnprepared "drive leaves audio untouched before preparation")
+add_profiler_fx_quality_test(DriveReset "drive reset clears the previous signal")
+add_profiler_fx_quality_test(DriveLimits "drive clamps controls at both ends")
+add_profiler_fx_quality_test(DriveBlocks "drive handles oversized blocks without changing the sound")
+add_profiler_fx_quality_test(DriveTone "drive tone attenuates high frequencies")
+add_profiler_fx_quality_test(DriveLevel "drive level follows decibels")
 
 function(add_profiler_audio_contract_test test_name case_name)
     add_test(NAME ProfilerTests.AudioContract.${test_name}
@@ -281,13 +354,32 @@ function(add_profiler_amp_capture_test test_name case_name)
 endfunction()
 
 add_profiler_amp_capture_test(FindsLatency "amp capture finds the blip latency")
+add_profiler_amp_capture_test(LaterBurst "amp capture keeps the click when a later burst is louder")
+add_profiler_amp_capture_test(RaggedEdge "amp capture follows the click peak past a ragged edge")
+add_profiler_amp_capture_test(ClickPlateau "amp capture ignores a slightly louder sample later in the click")
 add_profiler_amp_capture_test(SilentReturn "amp capture rejects a silent return")
+add_profiler_amp_capture_test(CaptureLimits "amp capture handles length and clipping limits")
+add_profiler_amp_capture_test(NoisyPedal "amp capture finds a click buried in pedal hiss")
 add_profiler_amp_capture_test(ReplicateAndOutput "amp capture checks the replicate and writes a nam output")
 add_profiler_amp_capture_test(EndDrift "amp capture separates a clock slip from a tone change")
 add_profiler_amp_capture_test(BundledSignalHash "amp capture hashes the bundled signal")
 add_profiler_amp_capture_test(HissResidual "amp capture accepts a hiss residual and rejects a tone change")
 add_profiler_amp_capture_test(UnavailableDevice "amp capture retries after the audio device becomes available")
 add_profiler_amp_capture_test(StandaloneLoopback "amp capture records a standalone loopback")
+add_profiler_amp_capture_test(ZeroLatency "amp capture accepts zero latency")
+add_profiler_amp_capture_test(MissingClick "amp capture rejects a missing second click")
+add_profiler_amp_capture_test(AlignTail "amp capture pads a shifted recording with silence")
+add_profiler_amp_capture_test(AlignNegative "amp capture clamps negative shifts")
+add_profiler_amp_capture_test(AlignEmpty "amp capture handles empty and exhausted recordings")
+add_profiler_amp_capture_test(Esr "amp capture measures relative squared error")
+add_profiler_amp_capture_test(SilentEsr "amp capture handles zero reference energy")
+add_profiler_amp_capture_test(Normalize "amp capture normalizes a negative peak without changing polarity")
+add_profiler_amp_capture_test(PreserveExtremes "amp capture preserves clipped and nearly silent takes")
+add_profiler_amp_capture_test(Unreadable "amp capture rejects unreadable wav files")
+add_profiler_amp_capture_test(WrongRate "amp capture rejects an incorrect wav sample rate")
+add_profiler_amp_capture_test(ShortWav "amp capture rejects a wav one frame too short")
+add_profiler_amp_capture_test(MinimumWav "amp capture loads a minimum length wav")
+add_profiler_amp_capture_test(WriteFailure "amp capture reports an unwritable destination")
 
 function(add_profiler_profile_processor_integration_test test_name case_name)
     add_test(NAME ProfilerTests.ProfileProcessorIntegration.${test_name}
@@ -309,10 +401,15 @@ add_profiler_logging_test(DuplicateCreateThrows "duplicate create throws")
 add_profiler_logging_test(GetMissingThrows "get non-existent throws")
 add_profiler_logging_test(FormatLabels "format log labels")
 add_profiler_logging_test(ConfigAndFileOutput "parse config and write log file")
+add_profiler_logging_test(Application "application logging and audio isolation")
+add_profiler_logging_test(Actions "application actions and parameter gestures")
+set_tests_properties(ProfilerTests.Logging.Application ProfilerTests.Logging.Actions PROPERTIES RUN_SERIAL TRUE)
 
 function(add_profiler_ui_settings_test test_name case_name)
     add_test(NAME ProfilerTests.UiSettings.${test_name}
         COMMAND ProfilerTests --case "${case_name}")
+    # These cases temporarily change the settings read by every processor.
+    set_tests_properties(ProfilerTests.UiSettings.${test_name} PROPERTIES RUN_SERIAL TRUE)
 endfunction()
 
 add_profiler_ui_settings_test(DefaultsAndNormalisation "ui settings defaults and normalisation")
@@ -329,13 +426,8 @@ add_profiler_diagnostics_test(PruneFiles "diagnostics keeps the newest files")
 add_profiler_diagnostics_test(CrashCommandLine "crash report opens only our own files")
 add_profiler_diagnostics_test(CrashIssue "crash issue is filled in and fits an address")
 
-# These cases rewrite the same settings file.
-set_tests_properties(
-    ProfilerTests.UiSettings.DefaultsAndNormalisation
-    ProfilerTests.UiSettings.Persistence
-    ProfilerTests.UiSettings.InvalidJson
-    ProfilerTests.Diagnostics.LogFollowsSettings
-    PROPERTIES RESOURCE_LOCK ui_settings)
+# Processors read these preferences at startup, so the settings tests need exclusive access.
+set_tests_properties(ProfilerTests.Diagnostics.LogFollowsSettings PROPERTIES RUN_SERIAL TRUE)
 
 function(add_profiler_notification_banner_test test_name case_name)
     add_test(NAME ProfilerTests.NotificationBanner.${test_name}
@@ -350,24 +442,23 @@ function(add_profiler_marketplace_test test_name case_name)
         COMMAND ProfilerTests --case "${case_name}")
 endfunction()
 
+add_profiler_marketplace_test(InvalidResponses "marketplace rejects malformed responses")
 add_profiler_marketplace_test(Login "marketplace login")
 add_profiler_marketplace_test(Mfa "marketplace mfa")
 add_profiler_marketplace_test(Library "marketplace library")
 add_profiler_marketplace_test(SessionRecovery "marketplace session recovery")
-add_profiler_marketplace_test(InvalidResponses "marketplace invalid responses")
+add_profiler_marketplace_test(InvalidPayloads "marketplace invalid responses")
 add_profiler_marketplace_test(Session "marketplace session file")
 add_profiler_marketplace_test(IrCapture "marketplace ir capture")
 add_profiler_marketplace_test(AmpTraining "marketplace amp training")
-add_profiler_marketplace_test(TrainingCredits "marketplace training credits")
 add_profiler_marketplace_test(Factory "marketplace factory content")
 add_profiler_marketplace_test(SharedPresets "marketplace shared presets")
 add_profiler_marketplace_test(FactoryDownload "marketplace factory download")
+add_profiler_marketplace_test(TrainingCredits "marketplace training credits")
 
 add_test(NAME ProfilerTests.SpectraEngine.Runtime COMMAND ProfilerTests --case "spectra engine runtime contract")
 add_test(NAME ProfilerTests.SpectraEngine.IrCapture COMMAND ProfilerTests --case "spectra engine IR capture")
 add_test(NAME ProfilerTests.SpectraEngine.Unavailable COMMAND ProfilerTests --case "spectra engine clears stale output")
-add_test(NAME ProfilerTests.SpectraEngine.Session COMMAND ProfilerTests --case "spectra engine decrypts only after unlock")
-add_test(NAME ProfilerTests.SpectraEngine.Assets COMMAND ProfilerTests --case "protected assets load from memory")
 
 function(add_profiler_app_update_test test_name case_name)
     add_test(NAME ProfilerTests.AppUpdate.${test_name}

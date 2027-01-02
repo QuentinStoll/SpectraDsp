@@ -11,6 +11,7 @@
 #include "EqBandLayout.h"
 #include "Fx/FxRack.h"
 #include "Fx/PedalDrive.h"
+#include "Logging.h"
 #include "PresetManager.h"
 #include "ProfileCatalog.h"
 #include "ProfileManager.h"
@@ -188,6 +189,8 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     bool loadProgram(int program);
     StageControl::MidiMap& getMidiMap() noexcept { return _midiMap; }
     void saveMidiMap() const;
+    void logAction(Log::LogLevel level, Log::LogCategory category, const juce::String& message) const;
+    void logBlockMove(SignalChain::Stage stage, SignalChain::BlockRef from, SignalChain::BlockRef to, bool swapped);
     // 0: stereo; 1: processed mono on the left, the dry guitar (DI) on the right;
     // 2: mono on the left, the FX send on the right, the return on input 2;
     // 3: stereo, the FX send on outputs 3-4, the return on input 2.
@@ -327,6 +330,9 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     std::vector<float> _sendRight;
     double _stageSampleRate = 48000.0;
     bool _captureRendering = false;
+    Log::ApplicationLog _applicationLog{_apvts};
+    void logSlotChange(int slot, SignalChain::Stage before, SignalChain::Stage after);
+    void stageParameter(int index) noexcept override;
     void stageLooper(StageControl::Action action) override;
     void stageTap(double seconds) override;
     void timerCallback() override;
@@ -412,7 +418,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
 
     void updateEqCoefficients();
     void updateCabLowCutCoefficients();
-    void applyProfileFileValues(const juce::NamedValueSet& values);
+    void applyProfileFileValues(const juce::NamedValueSet& values, juce::String* warning = nullptr);
     Preset capturePreset(const juce::String& name) const;
     juce::StringArray describeChain(const Preset& preset) const;
     void applyPresetDocument(const Preset& preset);
@@ -482,7 +488,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     void stopBranchWorker();
     void syncAmpCopies(bool force = false);
     void setEqBypassed(bool bypassed);
-    bool loadIrIntoConvolvers(const void* data, size_t size);
+    static constexpr size_t kMaxIrBytes = 64u * 1024u * 1024u;
     void updateReportedLatency();
     struct AmpModelMetadata {
         int inputSkip = 0;
@@ -538,7 +544,7 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     float stageKnob(SignalChain::Stage stage, int slot, const std::atomic<float>* live, const std::atomic<float>& stored) const noexcept;
     void reloadSlotIrs();
     juce::String encodeBlockPrograms() const;
-    void readBlockPrograms(const juce::String& encoded);
+    void readBlockPrograms(const juce::String& encoded, juce::String* warning = nullptr);
 
     //==============================================================================
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -566,7 +572,6 @@ class ProfilerAudioProcessor : public juce::AudioProcessor,
     // You can adjust the type according to your model architecture (LSTM, Dense, Conv, etc.)
     std::unique_ptr<RTNeural::Model<float>> _neuralAmp;
     std::vector<std::unique_ptr<RTNeural::Model<float>>> _ampCopies;
-    juce::MemoryBlock _ampModelBytes;
     SpectraAmp _spectraAmp;
     SpectraAmp _spectraPedal;
     juce::String _ampFidelity;
