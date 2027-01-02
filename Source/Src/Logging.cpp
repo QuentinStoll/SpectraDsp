@@ -236,12 +236,10 @@ void Logger::initialise() {
     if (config_.writeToFile) {
         if (!config_.logFile.existsAsFile())
             config_.logFile.create();
-        if (config_.logFile.hasWriteAccess()) {
-            fileStream_ = std::make_unique<juce::FileOutputStream>(config_.logFile);
-            if (fileStream_->failedToOpen()) {
-                fileStream_.reset();
-                config_.writeToFile = false;
-            }
+        fileStream_ = std::make_unique<juce::FileOutputStream>(config_.logFile);
+        if (fileStream_->failedToOpen()) {
+            fileStream_.reset();
+            config_.writeToFile = false;
         }
     }
 

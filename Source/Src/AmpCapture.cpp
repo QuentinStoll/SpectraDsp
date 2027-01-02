@@ -220,7 +220,7 @@ Analysis analyse(const std::vector<float>& sent, const std::vector<float>& recor
         if (onset < 0) {
             onset = clickOnsetEnergy(recorded, kBlips[blip], noiseWindowEnergy);
         }
-        analysis.blipLatency[blip] = onset;
+        analysis.blipLatency[blip] = onset < 0 ? -1 : onset;
     }
     if (analysis.blipLatency[0] < 0 || analysis.blipLatency[1] < 0) {
         return analysis;
