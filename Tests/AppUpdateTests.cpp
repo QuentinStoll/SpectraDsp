@@ -64,6 +64,9 @@ class AppUpdateTests : public juce::UnitTest {
 
         const auto unsafe = json.replace("https://github.com/QuentinStoll/SpectraDsp/releases/download/v2026.11.06-178/Spectra-windows-x64.exe", "file:///tmp/installer.exe");
         expect(!AppUpdate::parseLatestJson(unsafe, "Spectra-windows-x64.exe", "v2026.11.06-100").available);
+        juce::String error;
+        expect(!AppUpdate::downloadInstaller("file:///tmp/installer.exe", juce::File{}, &error));
+        expect(error.containsIgnoreCase("check"), error);
 
         const auto current = AppUpdate::parseLatestJson(json, "Spectra-windows-x64.exe", "v2026.11.06-178");
         expect(!current.available);

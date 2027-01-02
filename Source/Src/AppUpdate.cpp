@@ -251,7 +251,7 @@ Offer checkLatest() {
         Offer offer;
         offer.currentTag = currentTag();
         offer.installerName = expectedInstallerName();
-        offer.message = tr("Could not reach GitHub for updates.");
+        offer.message = tr("Could not reach GitHub. Check your connection and try again.");
         return offer;
     }
     return parseLatestJson(body, expectedInstallerName(), currentTag());
@@ -275,11 +275,14 @@ bool downloadInstaller(const juce::String& url,
                        const juce::File& destination,
                        juce::String* error,
                        const std::function<void(float)>& onProgress) {
-    if (!validInstallerUrl(url, expectedInstallerName())) {
+    const auto fail = [error](const juce::String& message) {
         if (error != nullptr) {
-            *error = tr("Could not download the installer.");
+            *error = message;
         }
         return false;
+    };
+    if (!validInstallerUrl(url, expectedInstallerName())) {
+        return fail(tr("Invalid installer link. Check for updates again."));
     }
     int status = 0;
     juce::URL request(url);
@@ -290,20 +293,17 @@ bool downloadInstaller(const juce::String& url,
                              .withStatusCode(&status);
     auto stream = request.createInputStream(options);
     if (stream == nullptr || status != 200) {
-        if (error != nullptr) {
-            *error = tr("Could not download the installer.");
-        }
-        return false;
+        return fail(tr("Could not download the installer. Check your connection and try again."));
     }
 
-    destination.getParentDirectory().createDirectory();
+    const auto diskError = tr("Could not save the installer. Check disk space and write permissions.");
+    if (!destination.getParentDirectory().createDirectory().wasOk()) {
+        return fail(diskError);
+    }
     juce::TemporaryFile temporary(destination);
     auto out = temporary.getFile().createOutputStream();
     if (out == nullptr) {
-        if (error != nullptr) {
-            *error = tr("Could not write the installer to disk.");
-        }
-        return false;
+        return fail(diskError);
     }
 
     const auto total = stream->getTotalLength();
@@ -314,11 +314,11 @@ bool downloadInstaller(const juce::String& url,
         if (read <= 0) {
             break;
         }
-        if (written + read > 512 * 1024 * 1024 || !out->write(buffer, static_cast<size_t>(read))) {
-            if (error != nullptr) {
-                *error = tr("Could not write the installer to disk.");
-            }
-            return false;
+        if (written + read > 512 * 1024 * 1024) {
+            return fail(tr("The installer is too large. Check for updates again."));
+        }
+        if (!out->write(buffer, static_cast<size_t>(read))) {
+            return fail(diskError);
         }
         written += read;
         if (onProgress != nullptr && total > 0) {
@@ -328,12 +328,14 @@ bool downloadInstaller(const juce::String& url,
     out->flush();
     const bool success = out->getStatus().wasOk();
     out.reset();
-    if (!success || written <= 0 || (total >= 0 && written != total) ||
-        !temporary.overwriteTargetFileWithTemporary()) {
-        if (error != nullptr) {
-            *error = tr("The downloaded installer was empty.");
-        }
-        return false;
+    if (!success) {
+        return fail(diskError);
+    }
+    if (written <= 0 || (total >= 0 && written != total)) {
+        return fail(tr("The installer download was incomplete. Try again."));
+    }
+    if (!temporary.overwriteTargetFileWithTemporary()) {
+        return fail(diskError);
     }
     if (onProgress != nullptr) {
         onProgress(1.0f);
@@ -344,7 +346,7 @@ bool downloadInstaller(const juce::String& url,
 bool launchInstaller(const juce::File& installer, juce::String* error) {
     if (!installer.existsAsFile()) {
         if (error != nullptr) {
-            *error = tr("The installer file is missing.");
+            *error = tr("The installer file is missing. Download it again.");
         }
         return false;
     }
@@ -360,7 +362,7 @@ bool launchInstaller(const juce::File& installer, juce::String* error) {
     if (!installer.startAsProcess()) {
         installer.revealToUser();
         if (error != nullptr) {
-            *error = tr("Could not open the installer.");
+            *error = tr("Could not open the installer. Check your permissions and try again.");
         }
         return false;
     }

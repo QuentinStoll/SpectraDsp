@@ -126,15 +126,14 @@ void IrCapturePanel::sealAndUpload() {
     Marketplace::Session session;
     if (!Marketplace::loadSession(Marketplace::defaultSessionFile(), session) || session.accessToken.isEmpty()) {
         _busy = false;
-        _status.setText(tr("Sign in on the Library page to clone an IR."), juce::dontSendNotification);
         refreshAccountState();
         return;
     }
 
     if (!_processor.unlockSpectraSession(session.accessToken)) {
         _busy = false;
-        _status.setText(tr("Could not open a capture session."), juce::dontSendNotification);
         refreshAccountState();
+        _status.setText(tr("Could not open a capture session. Sign in again on the Library page."), juce::dontSendNotification);
         return;
     }
 
@@ -149,8 +148,8 @@ void IrCapturePanel::sealAndUpload() {
         wipeKey(key);
         sealed.fillWith(0);
         _busy = false;
-        _status.setText(error, juce::dontSendNotification);
         refreshAccountState();
+        _status.setText(error, juce::dontSendNotification);
         return;
     }
 
@@ -169,8 +168,8 @@ void IrCapturePanel::sealAndUpload() {
                 return;
             }
             safeThis->_busy = false;
-            safeThis->_status.setText(localMessage + result.message, juce::dontSendNotification);
             safeThis->refreshAccountState();
+            safeThis->_status.setText(localMessage + result.message, juce::dontSendNotification);
         });
     });
     wipeKey(key);

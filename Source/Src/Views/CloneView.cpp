@@ -1,5 +1,6 @@
 #include "Views/CloneView.h"
 
+#include "Localisation.h"
 #include "PluginProcessor.h"
 #include "Stylesheet.h"
 
@@ -13,6 +14,7 @@ std::vector<FileAssetsModule::FileSlot> createCloneFileSlots(ProfilerAudioProces
     irSlot.cardOptions.loadButtonTheme = ProfilerStyle::Theme::Orange;
     irSlot.chooserTitle = "Select an IR file";
     irSlot.filePattern = "*.wav;*.aiff;*.aif;*.flac";
+    irSlot.failureMessage = tr("Could not load the IR. Choose a valid WAV, AIFF or FLAC file.");
     irSlot.loadFile = [&processor](const juce::File& file) {
         return processor.loadIRFile(file);
     };
@@ -46,7 +48,7 @@ std::vector<FileAssetsModule::FileSlot> createCloneFileSlots(ProfilerAudioProces
         return processor.getCurrentAmpFile();
     };
     ampSlot.successMessage = "Amp loaded";
-    ampSlot.failureMessage = "error loading amp";
+    ampSlot.failureMessage = tr("Could not load the amp. Choose a valid NAM or RTNeural model.");
     std::vector<FileAssetsModule::FileSlot> slots;
     slots.push_back(std::move(irSlot));
     slots.push_back(std::move(ampSlot));

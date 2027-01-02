@@ -214,6 +214,17 @@ class ProfileProcessorIntegrationTests : public juce::UnitTest {
                "Processor should still track the profile IR path for the UI.");
         expect(processor.getCurrentAmpFile() == missingAmp,
                "Processor should still track the profile amp path for the UI.");
+        expect(errorMessage.contains("missing-ir.wav") && errorMessage.contains("missing-amp.json"), errorMessage);
+
+        constexpr char model[] =
+            R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5],"sample_rate":48000})";
+        expect(processor.loadAmpFromMemory(model, sizeof(model) - 1));
+        expect(missingAmp.replaceWithText("invalid"));
+        errorMessage.clear();
+        expect(processor.applyProfile(0, &errorMessage));
+        expect(!processor.isAmpModelLoaded(), "A failed recall must not play the previous amp.");
+        expect(processor.getCurrentAmpFile() == missingAmp);
+        expect(errorMessage.contains("missing-amp.json"), errorMessage);
     }
 
     void testAppliedProfileAffectsAudioProcessing() {
