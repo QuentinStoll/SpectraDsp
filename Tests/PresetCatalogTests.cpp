@@ -414,6 +414,8 @@ class PresetCatalogTests : public juce::UnitTest {
             return;
         }
         master->setValueNotifyingHost(master->convertTo0to1(82.0f));
+        auto* rate = processor._apvts.getParameter("ensRate");
+        rate->setValueNotifyingHost(0.0f);
         processor.clearAllChainBlocks();
         processor.placeChainStage(SignalChain::Stage::Pedal, 3);
         processor.placeChainStage(SignalChain::Stage::Amp, 5);
@@ -422,10 +424,12 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(processor.saveCurrentPreset("Heavy", &error), error);
 
         master->setValueNotifyingHost(master->convertTo0to1(10.0f));
+        rate->setValueNotifyingHost(1.0f);
         processor.resetChainLayout();
 
         expect(processor.applyPreset(0, &error), error);
         expectWithinAbsoluteError(master->convertFrom0to1(master->getValue()), 82.0f, 0.01f);
+        expectEquals(rate->getValue(), 0.0f);
 
         const auto layout = processor.getChainLayout();
         expect(layout.atSlot(3) == SignalChain::Stage::Pedal);
