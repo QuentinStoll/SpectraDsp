@@ -775,14 +775,19 @@ void CabinetIrPanel::importWavIr() {
                                     return;
                                 }
                                 const auto file = chooser.getResult();
-                                if (file.existsAsFile()) {
+                                if (file != juce::File{}) {
                                     const auto loaded = safeThis->_processor.loadIRFile(file);
                                     if (safeThis->onStatusMessage) {
-                                        safeThis->onStatusMessage(loaded ? tr("IR loaded") : tr("Could not load IR file"), loaded);
+                                        const auto message = loaded                 ? tr("IR loaded")
+                                                             : !file.existsAsFile() ? tr("File missing: {0}. Select it again.", {file.getFileName()})
+                                                                                    : tr("Could not load the IR. Choose a valid WAV, AIFF or FLAC file.");
+                                        safeThis->onStatusMessage(message, loaded);
                                     }
-                                    safeThis->refreshAssets();
-                                    if (safeThis->onAssetsChanged) {
-                                        safeThis->onAssetsChanged();
+                                    if (loaded) {
+                                        safeThis->refreshAssets();
+                                        if (safeThis->onAssetsChanged) {
+                                            safeThis->onAssetsChanged();
+                                        }
                                     }
                                 }
                                 safeThis->_irChooser.reset();

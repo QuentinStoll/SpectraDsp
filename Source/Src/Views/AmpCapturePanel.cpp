@@ -39,6 +39,15 @@ juce::String signInBeforeClone(const juce::String& device) {
                            : tr("Sign in on the Library page before cloning an amp.");
 }
 
+juce::String captureSessionError(const Marketplace::LibraryResult& library, const juce::String& device) {
+    return library.status == Marketplace::Status::Unauthorized ? signInBeforeClone(device) : library.message;
+}
+
+juce::String trainingMessage(bool pedal) {
+    return pedal ? tr("Training on the GPU. You can leave this page. The pedal appears in the library when it is ready.")
+                 : tr("Training on the GPU. You can leave this page. The amp appears in the library when it is ready.");
+}
+
 juce::String returnLevelKnob(const juce::String& device) {
     if (isPedal(device)) {
         return tr("Turn the pedal level, or the input that receives the pedal. Leave the drive alone.");
@@ -102,17 +111,19 @@ SentJob sendCaptureFolder(const juce::File& folder,
     Marketplace::Session session;
     Marketplace::Client client;
     auto library = client.loadSavedSession(session);
-    if (library.status != Marketplace::Status::Success || session.accessToken.isEmpty()) {
-        sent.error = signInBeforeClone(device);
+    if (library.status != Marketplace::Status::Success) {
+        sent.error = captureSessionError(library, device);
         return sent;
     }
 
     auto job = client.createAmpJob(session.accessToken, name, kind);
     if (job.status == Marketplace::Status::Unauthorized) {
         library = client.loadSavedSession(session);
-        if (library.status == Marketplace::Status::Success) {
-            job = client.createAmpJob(session.accessToken, name, kind);
+        if (library.status != Marketplace::Status::Success) {
+            sent.error = captureSessionError(library, device);
+            return sent;
         }
+        job = client.createAmpJob(session.accessToken, name, kind);
     }
     if (job.status != Marketplace::Status::Success) {
         sent.error = job.status == Marketplace::Status::Unauthorized || job.message.contains("token")
@@ -131,8 +142,12 @@ SentJob sendCaptureFolder(const juce::File& folder,
     }
 
     auto train = client.startAmpTrain(session.accessToken, job.id);
-    if (train.status == Marketplace::Status::Unauthorized &&
-        client.loadSavedSession(session).status == Marketplace::Status::Success) {
+    if (train.status == Marketplace::Status::Unauthorized) {
+        library = client.loadSavedSession(session);
+        if (library.status != Marketplace::Status::Success) {
+            sent.error = captureSessionError(library, device);
+            return sent;
+        }
         train = client.startAmpTrain(session.accessToken, job.id);
     }
     if (train.status != Marketplace::Status::Success) {
@@ -469,15 +484,15 @@ void AmpCapturePanel::cloneAmp() {
         Marketplace::Session session;
         Marketplace::Client client;
         const auto library = client.loadSavedSession(session);
-        const auto signedIn = library.status == Marketplace::Status::Success && session.accessToken.isNotEmpty();
-        juce::MessageManager::callAsync([safeThis, signedIn, device]() {
+        const auto signedIn = library.status == Marketplace::Status::Success;
+        juce::MessageManager::callAsync([safeThis, signedIn, error = captureSessionError(library, device)]() {
             if (safeThis == nullptr) {
                 return;
             }
             safeThis->_busy = false;
             safeThis->refreshButtons();
             if (!signedIn) {
-                safeThis->setStatus(signInBeforeClone(device));
+                safeThis->setStatus(error);
                 return;
             }
             safeThis->_auto = true;
@@ -690,9 +705,7 @@ void AmpCapturePanel::trainingStarted(const juce::String& jobId, const juce::Str
     if (_hissNote) {
         hiss = " " + tr("The leftover matches the noise floor, so this take was kept. If the clone sounds noisy, raise the return level and capture again.");
     }
-    setStatus((_target == Target::Pedal ? tr("Training on the GPU. You can leave this page. The pedal appears in the library when it is ready.")
-                                        : tr("Training on the GPU. You can leave this page. The amp appears in the library when it is ready.")) +
-              hiss);
+    setStatus(trainingMessage(_target == Target::Pedal) + hiss);
     startTimerHz(1);
 }
 
@@ -806,7 +819,10 @@ void AmpCapturePanel::pollCloud() {
         juce::MemoryBlock cipher;
         juce::MemoryBlock key;
         bool ready = false;
-        if (client.loadSavedSession(session).status == Marketplace::Status::Success && session.accessToken.isNotEmpty()) {
+        const auto library = client.loadSavedSession(session);
+        if (library.status != Marketplace::Status::Success) {
+            message = captureSessionError(library, device);
+        } else {
             const auto status = client.ampStatus(session.accessToken, jobId);
             state = status.state;
             message = status.message;
@@ -870,6 +886,10 @@ void AmpCapturePanel::pollCloud() {
                 safeThis->_polling = false;
                 safeThis->stopTimer();
                 safeThis->setStatus(message.isNotEmpty() ? message : tr("Training failed."));
+            } else if (state.isEmpty() && message.isNotEmpty()) {
+                safeThis->setStatus(message + " " + tr("Retrying automatically."));
+            } else if (state == "training") {
+                safeThis->setStatus(trainingMessage(pedal));
             }
         });
     });
