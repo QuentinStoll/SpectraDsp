@@ -99,10 +99,8 @@ double goertzel(const std::vector<float>& samples, double hz, size_t from) {
 
 // Peak above 10 kHz in 64-sample windows between two times.
 double highBandPeak(const std::vector<float>& samples, double from, double to) {
-    juce::dsp::IIR::Filter<float> a;
-    juce::dsp::IIR::Filter<float> b;
-    a.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass(kRate, 10000.0f, 0.5412f);
-    b.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass(kRate, 10000.0f, 1.3066f);
+    juce::dsp::IIR::Filter<float> a(juce::dsp::IIR::Coefficients<float>::makeHighPass(kRate, 10000.0f, 0.5412f));
+    juce::dsp::IIR::Filter<float> b(juce::dsp::IIR::Coefficients<float>::makeHighPass(kRate, 10000.0f, 1.3066f));
     double peak = 0.0;
     double window = 0.0;
     for (size_t index = 0; index < samples.size(); ++index) {
@@ -130,6 +128,7 @@ class FxPedalUnitTests : public juce::UnitTest {
         runCase("drive knobs and model changes do not click", [this] { testClicks(); });
         runCase("each drive keeps its character", [this] { testCharacter(); });
         runCase("drives survive a hot signal", [this] { testHotInput(); });
+        runCase("drive model indices stay in range", [this] { testModelBounds(); });
     }
 
    private:
@@ -140,6 +139,19 @@ class FxPedalUnitTests : public juce::UnitTest {
         }
         beginTest(name);
         function();
+    }
+
+    void testModelBounds() {
+        const auto input = sine(440.0, 0.05, 0.25f);
+        const auto render = [&](int model) {
+            PedalDrive pedal;
+            pedal.prepare(kRate, 128);
+            auto output = input;
+            pedal.process(output.data(), static_cast<int>(output.size()), model, 5.0f, 65.0f, 0.0f);
+            return output;
+        };
+        expect(render(-1) == render(0), "Negative indices select the first pedal.");
+        expect(render(PedalDrive::kModelCount) == render(PedalDrive::kModelCount - 1), "Excessive indices select the last pedal.");
     }
 
     void testLevels() {

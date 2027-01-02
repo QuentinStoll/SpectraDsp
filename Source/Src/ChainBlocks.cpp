@@ -819,7 +819,7 @@ bool ProfilerAudioProcessor::loadIrAtSlot(int slot, const void* data, size_t siz
         return false;
     }
 
-    constexpr juce::int64 kMaxIrSamples = 48000 * 30;
+    constexpr juce::int64 kMaxIrSamples = 48000LL * 30;
     if (reader->lengthInSamples > kMaxIrSamples) {
         return false;
     }

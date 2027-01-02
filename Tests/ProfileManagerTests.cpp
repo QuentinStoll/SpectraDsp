@@ -124,6 +124,7 @@ class ProfileManagerUnitTests : public juce::UnitTest {
         runCase("create profile", [this] {
             testCreateProfile();
         });
+        runCase("profile recovery after invalid imports", [this] { testImportRecovery(); });
 
         runCase("update profile", [this] {
             testUpdateProfile();
@@ -222,6 +223,50 @@ class ProfileManagerUnitTests : public juce::UnitTest {
         if (parameter != nullptr) {
             parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
         }
+    }
+
+    void testImportRecovery() {
+        auto folder = makeTestFolder();
+        TestAudioProcessor processor;
+        auto manager = makeProfileManager(processor, folder.folder);
+        juce::String error;
+        expect(!manager.applyCurrentProfile(&error));
+        expect(!manager.applyProfileAndSaveAsCurrent(-1, &error));
+        expect(!manager.deleteProfile(0, &error));
+        expect(!manager.updateProfile(0, {}, &error));
+        expect(manager.getProfileValues(0).size() == 0);
+        const auto source = folder.folder.getChildFile("Legacy.profilerprofile");
+        expect(!manager.importProfile(source, &error));
+        expect(!manager.exportProfile({}, {}, &error));
+        expect(!manager.exportProfile({}, folder.folder.getChildFile("missing/file.profilerprofile"), &error));
+
+        expect(manager.createProfile(makeValidProfileValues("Lead"), &error), error);
+        expect(manager.applyProfileAndSaveAsCurrent(0, &error), error);
+        const auto selected = manager.getCurrentProfileId();
+        expect(selected.isNotEmpty());
+        manager.setCurrentProfileId("unknown");
+        expectEquals(manager.getCurrentProfileId(), selected);
+        expectEquals(manager.getCurrentProfileValues()["profileName"].toString(), juce::String("Lead"));
+        for (const auto* invalid : {R"({"format":"profilerprofile","version":99})",
+                                    R"({"format":"profilerprofile","parameters":[]})",
+                                    R"({"format":"profilerprofile","parameters":{"gain":"bad"}})"}) {
+            expect(source.replaceWithText(invalid));
+            error.clear();
+            expect(!manager.importProfile(source, &error));
+            expect(error.isNotEmpty());
+            expectEquals(manager.getProfileCount(), 1);
+            expectEquals(manager.getCurrentProfileId(), selected);
+        }
+        expect(source.replaceWithText(R"({"format":"profilerprofile","parameters":{"gain":3.0}})"));
+        expect(manager.importProfile(source, &error), error);
+        expect(manager.getProfileNames().contains("Legacy"));
+        expectEquals(static_cast<int>(manager.getProfiles().size()), 2);
+        setParameterValue(processor.apvts, "master", 10.0f);
+        expect(manager.applyCurrentProfile(&error), error);
+        expectClose(getParameterValue(processor.apvts, "master"), 72.0f, "Recalled master");
+        expect(manager.deleteProfile(manager.getCurrentProfileIndex(), &error), error);
+        expect(manager.getCurrentProfileId().isEmpty());
+        expectEquals(manager.getProfileCount(), 1);
     }
 
     void testCreateProfile() {

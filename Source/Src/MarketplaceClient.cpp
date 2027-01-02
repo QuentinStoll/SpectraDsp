@@ -365,6 +365,10 @@ LoginResult Client::refresh(const juce::String& refreshToken) const {
         if (result.status == Status::Unauthorized || result.status == Status::MfaRequired) {
             result.status = Status::Unauthorized;
             result.message = tr("Your session has expired. Sign in again.");
+        } else if (result.status == Status::Unexpected) {
+            result.message = tr("Could not load your marketplace library. Refresh the library to try again.");
+        } else {
+            result.message = messageFor(result.status, false);
         }
     }
     return result;
@@ -451,14 +455,18 @@ LibraryResult Client::loadSavedSession(Session& session) const {
     static std::mutex fileLock;
     const std::lock_guard<std::mutex> lock(fileLock);
 
+    const auto file = defaultSessionFile();
     Session saved;
-    if (loadSession(defaultSessionFile(), saved) && saved.accessToken.isNotEmpty()) {
+    if (loadSession(file, saved) && saved.accessToken.isNotEmpty()) {
         session = saved;
     }
 
+    const auto previousAccess = session.accessToken;
+    const auto previousRefresh = session.refreshToken;
     auto result = loadLibrary(session);
-    if (result.status == Status::Success) {
-        saveSession(defaultSessionFile(), session);
+    // A successful refresh can rotate the tokens even when the subsequent request fails.
+    if (result.status == Status::Success || session.accessToken != previousAccess || session.refreshToken != previousRefresh) {
+        saveSession(file, session);
     }
     return result;
 }
@@ -596,7 +604,9 @@ AmpStatusResult statusFrom(const HttpResponse& response, bool keyCall) {
     result.state = jsonString(parsed, "status");
     result.fileUrl = jsonString(parsed, "fileUrl");
     result.message = jsonString(parsed, keyCall ? "key" : "message");
-    if (keyCall ? result.message.isEmpty() : result.state.isEmpty() || (result.state == "ready" && result.fileUrl.isEmpty())) {
+    const bool incomplete = keyCall ? result.message.trim().isEmpty()
+                                    : result.state.trim().isEmpty() || (result.state == "ready" && result.fileUrl.trim().isEmpty());
+    if (incomplete) {
         result.status = Status::Unexpected;
         result.message = tr("Could not read the amp clone.");
         return result;
@@ -1000,7 +1010,8 @@ WindowsHttpResult windowsExchange(const juce::String& method,
     size_t sent = 0;
     while (sent < size) {
         DWORD written = 0;
-        const auto chunk = (DWORD)std::min<size_t>(64 * 1024, size - sent);
+        constexpr size_t chunkBytes = size_t{64} * 1024;
+        const auto chunk = static_cast<DWORD>(std::min<size_t>(chunkBytes, size - sent));
         if (!InternetWriteFile(request.handle, bytes + sent, chunk, &written) || written == 0) {
             result.failure = tr("The storage transfer was interrupted.");
             HttpEndRequestW(request.handle, nullptr, 0, 0);

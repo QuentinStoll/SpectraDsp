@@ -34,7 +34,7 @@ juce::File thisModuleFile() {
 
     wchar_t path[MAX_PATH] = {};
     const auto length = GetModuleFileNameW(module, path, MAX_PATH);
-    if (length == 0) {
+    if (length == 0 || length >= MAX_PATH) {
         return {};
     }
     return juce::File(juce::String(path));
@@ -141,12 +141,13 @@ bool SpectraEngine::open(const juce::File& libraryFile) {
                           functions->captureBegin != nullptr && functions->capturePush != nullptr &&
                           functions->captureFinish != nullptr && functions->irPrepare != nullptr &&
                           functions->irSeal != nullptr && functions->irOpen != nullptr;
-    if (!complete || functions->abiVersion() != SPECTRA_ABI_VERSION) {
+    const auto version = complete ? functions->abiVersion() : 0;
+    if (version != SPECTRA_ABI_VERSION) {
         close();
         return false;
     }
 
-    _abiVersion = functions->abiVersion();
+    _abiVersion = version;
     _functions = std::move(functions);
     return true;
 }
@@ -206,7 +207,7 @@ bool decryptWith(int (*function)(const uint8_t*, size_t, SpectraBuffer*),
         return false;
     }
 
-    plain.replaceWith(buffer.data, buffer.size);
+    plain.replaceAll(buffer.data, buffer.size);
     if (freeBuffer != nullptr) {
         freeBuffer(&buffer);
     }
@@ -216,6 +217,7 @@ bool decryptWith(int (*function)(const uint8_t*, size_t, SpectraBuffer*),
 
 bool SpectraEngine::decryptModel(const void* cipher, size_t size, juce::MemoryBlock& plain) const {
     if (!isLoaded()) {
+        plain.reset();
         return false;
     }
     return decryptWith(_functions->decryptModel, _functions->bufferFree, cipher, size, plain);
@@ -223,15 +225,18 @@ bool SpectraEngine::decryptModel(const void* cipher, size_t size, juce::MemoryBl
 
 bool SpectraEngine::decryptIr(const void* cipher, size_t size, juce::MemoryBlock& plain) const {
     if (!isLoaded()) {
+        plain.reset();
         return false;
     }
     return decryptWith(_functions->decryptIr, _functions->bufferFree, cipher, size, plain);
 }
 
 bool SpectraEngine::prepareIrSweep(double sampleRate, std::vector<float>& sweep, std::size_t& recordFrames) {
+    recordFrames = 0;
     std::size_t sweepFrames = 0;
     std::size_t frames = 0;
     if (!isLoaded()) {
+        sweep.clear();
         return false;
     }
 
@@ -239,7 +244,6 @@ bool SpectraEngine::prepareIrSweep(double sampleRate, std::vector<float>& sweep,
     if (_functions->irPrepare(sampleRate, sweep.data(), sweep.size(), &sweepFrames, &frames) != SPECTRA_OK ||
         sweepFrames == 0 || sweepFrames > sweep.size() || frames < sweepFrames) {
         sweep.clear();
-        recordFrames = 0;
         return false;
     }
 
@@ -269,7 +273,7 @@ bool SpectraEngine::sealIr(const float* recorded,
         return false;
     }
 
-    sealed.replaceWith(buffer.data, buffer.size);
+    sealed.replaceAll(buffer.data, buffer.size);
     _functions->bufferFree(&buffer);
     return sealed.getSize() > 0;
 }
@@ -293,7 +297,7 @@ bool SpectraEngine::openIr(const uint8_t* key,
         return false;
     }
 
-    plain.replaceWith(buffer.data, buffer.size);
+    plain.replaceAll(buffer.data, buffer.size);
     _functions->bufferFree(&buffer);
     return plain.getSize() > 0;
 }
@@ -321,7 +325,7 @@ bool SpectraEngine::openModel(const uint8_t* key,
         return false;
     }
 
-    plain.replaceWith(buffer.data, buffer.size);
+    plain.replaceAll(buffer.data, buffer.size);
     _functions->bufferFree(&buffer);
     return plain.getSize() > 0;
 }

@@ -93,6 +93,10 @@ class AmpCaptureUnitTests : public juce::UnitTest {
             testHissResidual();
         });
 
+        runCase("amp capture retries after the audio device becomes available", [this] {
+            testUnavailableDevice();
+        });
+
         runCase("amp capture records a standalone loopback", [this] {
             testStandaloneLoopback();
         });
@@ -493,6 +497,36 @@ class AmpCaptureUnitTests : public juce::UnitTest {
         expect(analysis.issue == AmpCapture::TakeIssue::Changed,
                "A different waveform at the end is not hiss.");
         expect(!analysis.hissWarning, "A real tone change is not a hiss warning.");
+    }
+
+    void testUnavailableDevice() {
+        juce::AudioProcessor::setTypeOfNextNewPlugin(juce::AudioProcessor::wrapperType_Standalone);
+        ProfilerAudioProcessor processor;
+        juce::AudioProcessor::setTypeOfNextNewPlugin(juce::AudioProcessor::wrapperType_Undefined);
+
+        // Before the first device callback, JUCE has no sample rate.
+        expect(processor.getSampleRate() == 0.0);
+        const auto reamp = makeReamp(AmpCapture::kRoundTripFrames);
+        juce::String error;
+        expect(!processor.beginAmpCapture(reamp, &error), "Capture should wait for an audio device.");
+        expect(error.contains("48 kHz"), "The error should specify the required rate: " + error);
+        expect(!processor.isAmpCaptureRunning(), "A failed start should leave the session idle.");
+        expect(!processor.ampCaptureFinished(), "A failed start should not produce a take.");
+
+        constexpr int blockSize = 512;
+        processor.setRateAndBufferSizeDetails(AmpCapture::kSampleRate, blockSize);
+        processor.prepareToPlay(AmpCapture::kSampleRate, blockSize);
+        error.clear();
+        expect(processor.beginAmpCapture(reamp, &error), error);
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        buffer.clear();
+        juce::MidiBuffer midi;
+        processor.processBlock(buffer, midi);
+        expect(processor.getAmpCaptureProgress() > 0.0f, "The first audio block should advance the capture.");
+        processor.stopAmpCapture();
+        processor.processBlock(buffer, midi);
+        expect(processor.releaseStoppedAmpCapture());
+        expect(!processor.isAmpCaptureRunning());
     }
 
     void testStandaloneLoopback() {

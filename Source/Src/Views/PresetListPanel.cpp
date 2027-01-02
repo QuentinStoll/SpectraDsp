@@ -1,5 +1,7 @@
 #include "Views/PresetListPanel.h"
 
+#include <utility>
+
 #include "Localisation.h"
 #include "MarketplaceClient.h"
 #include "PluginProcessor.h"
@@ -612,7 +614,7 @@ void PresetListPanel::sharePreset(const juce::String& presetId) {
     }
 
     // Une capture faite sur cet ordinateur n'est pas en ligne : les autres ne l'auraient pas.
-    const auto annotated = _processor.annotatePreset(*preset);
+    auto annotated = _processor.annotatePreset(*preset);
     for (const auto& capture : annotated.captures) {
         const auto* entry = _processor.getProfileCatalog().find(capture.id, ProfileCatalog::kindFromName(capture.kind));
         if (entry != nullptr && entry->local) {
@@ -641,7 +643,7 @@ void PresetListPanel::sharePreset(const juce::String& presetId) {
 
     const juce::Component::SafePointer<PresetListPanel> safeThis(this);
     window->enterModalState(true,
-                            juce::ModalCallbackFunction::create([safeThis, window, annotated](int result) {
+                            juce::ModalCallbackFunction::create([safeThis, window, document = std::move(annotated)](int result) mutable {
                                 if (safeThis == nullptr || result != 1) {
                                     return;
                                 }
@@ -655,7 +657,6 @@ void PresetListPanel::sharePreset(const juce::String& presetId) {
                                 while (tags.size() > 8) {
                                     tags.remove(tags.size() - 1);
                                 }
-                                auto document = annotated;
                                 document.name = title;
                                 document.description = description;
                                 document.tags = tags;

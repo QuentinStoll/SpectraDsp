@@ -648,7 +648,7 @@ void Looper::allocate() {
         storage->undo[(size_t)channel].assign((size_t)storage->capacity, 0.0f);
     }
     storage->stamp.assign((size_t)storage->capacity, 0);
-    storage->peaks.assign((size_t)(storage->capacity / kPeakBlock + 2), 0.0f);
+    storage->peaks.assign(static_cast<size_t>(storage->capacity) / kPeakBlock + 2, 0.0f);
     if (owned != nullptr) {
         retired.push_back(std::move(owned));
     }
@@ -879,10 +879,10 @@ void Looper::process(float* left, float* right, int numSamples, const LooperSett
     {
         const auto scope = fifo.read(fifo.getNumReady());
         for (int index = 0; index < scope.blockSize1; ++index) {
-            apply((LooperCommand)pending[(size_t)(scope.startIndex1 + index)]);
+            apply((LooperCommand)pending[static_cast<size_t>(scope.startIndex1) + index]);
         }
         for (int index = 0; index < scope.blockSize2; ++index) {
-            apply((LooperCommand)pending[(size_t)(scope.startIndex2 + index)]);
+            apply((LooperCommand)pending[static_cast<size_t>(scope.startIndex2) + index]);
         }
     }
     if (store == nullptr || left == nullptr || right == nullptr) {

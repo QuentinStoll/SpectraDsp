@@ -395,7 +395,8 @@ void PedalDrive::processChunk(float* mono, int numSamples, int model, float driv
             controls.tone = smoothTone * 0.01f;
             updateFilters(activeModel, controls);
         }
-        const float shaped = renderSample(activeModel, data[sample], controls) * kTrim[activeModel] * smoothLevel * switchGain;
+        const int modelIndex = juce::jlimit(0, kModelCount - 1, activeModel);
+        const float shaped = renderSample(modelIndex, data[sample], controls) * kTrim[modelIndex] * smoothLevel * switchGain;
         const float blocked = shaped - dcX + dcCoef * dcY;
         dcX = shaped;
         dcY = blocked;

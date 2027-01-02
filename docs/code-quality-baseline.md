@@ -1,6 +1,6 @@
 # Initial code quality baseline (QA-05)
 
-The latest measurement at `0d75c22` (18 December 2026, after critical fixes) records **49,360 warnings, 0 errors and 87 analyzed translation units**. The initial measurement at `5a0aaad` and the post-merge measurement at `dd98876` provide the historical and remediation baselines.
+The December measurement at `0d75c22` (18 December 2026, after critical fixes) records **49,360 warnings, 0 errors and 87 analyzed translation units**. The initial measurement at `5a0aaad` and the post-merge measurement at `dd98876` provide the historical and remediation baselines. See the [January Windows comparison](#windows-analysis-on-2-january-2027) for the later local run.
 
 ## Initial measurement on 18 December 2026 (before Main merge)
 
@@ -168,6 +168,35 @@ The extracted `clang-tidy.log` has SHA-256 `76b1f02766231b13afcccdc7b869fd78bfd9
 Twelve occurrences from the targeted checks disappeared. Four new occurrences were reported, comprising the two bounded multiplication diagnostics above and one each for trailing return type and magic numbers. The net reduction is eight warnings. The critical fixes also validate resampling rates and representable buffer capacities, clamp frame counts before integer conversion and disable neural instances when reconfiguration fails.
 
 The 87 local CTest cases passed in Windows x64 Release before publication, including the new assertions for excessive block sizes and invalid sample rates. The complete CI workflow also passed formatting, tests on all three platforms, coverage and all four build jobs. The analysis retains the remaining checked diagnostics for subsequent remediation.
+
+## Windows analysis on 2 January 2027
+
+The local working tree was based on `761c04c` with the uncommitted QA changes, including the test engine fixture. The analysis used clang-tidy 23.1.8, the repository's `.clang-tidy` configuration, MSVC 19.51 and a Windows x64 Release C++20 compilation database generated with CMake and NMake. The configuration check passed. The Windows headers require compiler features unavailable in clang-tidy 18. The Linux CI baseline used clang-tidy 18.1.3.
+
+| Measurement | C++ files | Warning occurrences | Distinct warning lines | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| Initial Linux CI, `5a0aaad` | 80 | 42,014 | 11,360 | 0 |
+| Windows before remediation | 105 | 79,458 | 21,205 | 0 |
+| Windows after remediation | 105 | 79,428 | 21,176 | 0 |
+
+The Windows run covered all 81 production and 24 test C++ files, with 133 compilation entries including shared sources built for multiple targets. The initial report covered 65 production and 15 test files. The January count exceeds the initial count by 37,414 occurrences. The tool version, platform, source set and repeated header diagnostics all affect that difference. The two Windows measurements use the same compilation database and show a net reduction of 30 occurrences and 29 distinct lines.
+
+The first pass covered all 105 files. The second pass rechecked the 15 affected files, including both users of `SpectraRateAdapter.h`. The combined report retains the original results for the other 90 files. Local logs are under `build/qa-tidy/` in `before.log` and `combined.log`. Counts use the CI severity patterns above.
+
+| Check | Before | After | Finding |
+| --- | ---: | ---: | --- |
+| `clang-analyzer-core.NullDereference` | 5 | 4 | The developer crash button now calls `std::abort()`. The installed handlers already support SIGABRT. |
+| `clang-analyzer-security.ArrayBound` | 1 | 0 | The pedal now bounds the model index at the trim lookup. The new test compares both out-of-range inputs with the corresponding boundary models. |
+| `bugprone-exception-escape` | 3 | 1 | FX lookups use views of static catalog IDs. The preset sharing callback takes ownership of the annotated preset. The remaining warning points to stream output in the test runner. |
+| `bugprone-implicit-widening-of-multiplication-result` | 18 | 2 | Audio buffers, resampling, file limits and transfer sizes use the destination width before multiplication. The remaining expressions are bounded by a 16-word block and a fixed 3 MiB limit. |
+| `bugprone-misplaced-widening-cast` | 89 | 84 | The DSP and looper now widen indices before offset arithmetic. |
+| `bugprone-narrowing-conversions` | 23 | 22 | The effect panel checks the module and parameter pointers and uses the rack's 0.5 threshold. |
+
+The four remaining null-pointer diagnostics originate in JUCE. Three paths start in tests that construct two-channel buffers. JUCE's constructor calls `allocateData()` before use. The fourth path starts in the pedal test, where the IIR filter constructor calls `reset()` to allocate its state. The analyzer traces stop at the null member initializers. These paths appear to be false positives. The dependency headers were left intact.
+
+Windows x64 Release passed all 136 CTest cases and the full runner passed 90,078 checks across 176 cases. The changed UI translation units compiled separately. The diagnostic tests covered report paths and issue URLs. The developer crash button was checked by inspecting the signal handlers without deliberately terminating the application.
+
+The [QA-15 technical debt register](technical-debt.md) records the remaining risks, effort estimates and reasons for deferral.
 
 ## Reproduce and compare
 

@@ -35,6 +35,7 @@ class PresetCatalogTests : public juce::UnitTest {
 
     void runTest() override {
         runCase("preset restores the chain", [this] { testPresetRestoresChain(); });
+        runCase("preset lifecycle preserves the selected identity", [this] { testPresetLifecycle(); });
         runCase("catalog keeps profiles encrypted", [this] { testCatalogKeepsProfilesEncrypted(); });
         runCase("catalog groups pack sounds", [this] { testCatalogGroupsPackSounds(); });
         runCase("key vault seals a key for this computer", [this] { testKeyVault(); });
@@ -205,9 +206,15 @@ class PresetCatalogTests : public juce::UnitTest {
         ProfileCatalog catalog(root.folder);
         const auto groups = SoundGroups::group(catalog.entries(ProfileCatalog::Kind::Pedal));
         expectEquals(static_cast<int>(groups.size()), 2);
+        if (groups.size() != 2) {
+            return;
+        }
         const auto& pack = groups.front();
         expectEquals(pack.title, juce::String("Modern Cut"));
         expectEquals(static_cast<int>(pack.sounds.size()), 4);
+        if (pack.sounds.size() != 4) {
+            return;
+        }
         expectEquals(pack.sounds[0].id, juce::String("12h-low"));
         expectEquals(pack.sounds[3].id, juce::String("chug-ultra"));
         expectEquals(pack.downloaded(), 0);
@@ -220,6 +227,10 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(grid.isValid());
         expectEquals(grid.gains.size(), 4);
         expectEquals(static_cast<int>(grid.rows.size()), 2);
+        if (grid.rows.size() != 2 || grid.rows[0].cells.size() < 3 || grid.rows[1].cells.size() < 4) {
+            expect(false, "The grid must contain the expected gain columns.");
+            return;
+        }
         expectEquals(grid.rows[0].cells[2], -1);
         expectEquals(grid.rows[1].cells[3], 3);
         expect(!SoundGroups::grid(groups.back()).isValid());
@@ -239,6 +250,41 @@ class PresetCatalogTests : public juce::UnitTest {
         expectEquals(SoundGroups::clockLabel(2.5f), juce::String("2:30"));
     }
 
+    void testPresetLifecycle() {
+        auto root = makeTestFolder();
+        const auto folder = root.folder.getChildFile("presets");
+        PresetManager manager(folder);
+        juce::String error;
+        Preset preset;
+        preset.name = "Clean";
+        expect(manager.savePreset(preset, &error), error);
+        manager.setCurrentPresetId(preset.id);
+        manager.setCurrentPresetId("unknown");
+        expectEquals(manager.getCurrentId(), preset.id);
+        expect(!manager.renamePreset(-1, "New", &error));
+        expect(!manager.renamePreset(0, "  ", &error));
+        expect(!manager.deletePreset(1, &error));
+        expect(!manager.duplicatePreset(1, nullptr, &error));
+        expect(!manager.exportPreset(-1, root.folder.getChildFile("export.spectrapreset"), &error));
+        expect(!manager.importPresetFile(root.folder.getChildFile("absent.spectrapreset"), nullptr, &error));
+        expect(!manager.importPresetText(R"({"format":"spectrapreset","version":99})", {}, {}, nullptr, &error));
+        expect(manager.duplicatePreset(0, nullptr, &error), error);
+        expect(manager.duplicatePreset(manager.indexOfId(preset.id), nullptr, &error), error);
+        expect(manager.getNames().contains("Clean copy 2"));
+        expect(!manager.renamePreset(manager.getCurrentIndex(), " CLEAN COPY ", &error));
+        expect(manager.renamePreset(manager.getCurrentIndex(), " Lead ", &error), error);
+        expectEquals(manager.getCurrentId(), preset.id);
+        PresetManager reloaded(folder);
+        expectEquals(reloaded.getCurrentId(), preset.id);
+        expect(reloaded.getNames().contains("Lead"));
+        expect(reloaded.deletePreset(reloaded.getCurrentIndex(), &error), error);
+        expect(reloaded.getCurrentId().isEmpty());
+        expectEquals(reloaded.getUserCount(), 2);
+        PresetManager afterRemoval(folder);
+        expectEquals(afterRemoval.getCurrentIndex(), -1);
+        expect(!preset.file.existsAsFile());
+    }
+
     void testSharedPresetFile() {
         auto root = makeTestFolder();
         PresetManager manager(root.folder.getChildFile("presets"));
@@ -256,6 +302,9 @@ class PresetCatalogTests : public juce::UnitTest {
 
         const auto required = PresetManager::referencedCaptures(preset);
         expectEquals(static_cast<int>(required.size()), 4);
+        if (required.size() != 4) {
+            return;
+        }
         expectEquals(required[0].id, juce::String("amp-2"));
         expectEquals(required[1].kind, juce::String("ir"));
         expectEquals(required[2].kind, juce::String("pedal"));
@@ -273,6 +322,9 @@ class PresetCatalogTests : public juce::UnitTest {
         expectEquals(manager.getUserCount(), 2);
         const auto* imported = manager.getPreset(manager.indexOfId(newId));
         expect(imported != nullptr);
+        if (imported == nullptr) {
+            return;
+        }
         expectEquals(imported->name, juce::String("Crunch (2)"));
         expectEquals(imported->description, preset.description);
         expect(imported->tags.contains("metal"));
@@ -284,7 +336,8 @@ class PresetCatalogTests : public juce::UnitTest {
         expect(manager.importPresetText(text.replace("Rythmique", "Lead"), "marketplace", "site-1", &newId, &error), error);
         expectEquals(newId, firstId);
         expectEquals(manager.getUserCount(), 3);
-        expect(manager.getPreset(manager.indexOfId(newId))->description.startsWith("Lead"));
+        const auto* updated = manager.getPreset(manager.indexOfId(newId));
+        expect(updated != nullptr && updated->description.startsWith("Lead"));
 
         expect(!manager.importPresetText("{\"format\":\"other\"}", {}, {}, nullptr, &error));
         expect(!manager.importPresetText(R"({"format":"spectrapreset","chainLayoutLow":1e30})", {}, {}, nullptr, &error));
@@ -294,7 +347,8 @@ class PresetCatalogTests : public juce::UnitTest {
         // Une valeur qui n'est pas un nombre n'entre pas dans les réglages.
         const auto hostile = text.replace("\"master\": 70.0", "\"master\": \"rm -rf\"").replace("\"master\":70.0", "\"master\":\"x\"");
         expect(manager.importPresetText(hostile, {}, {}, &newId, &error), error);
-        expect(!manager.getPreset(manager.indexOfId(newId))->parameters.contains("master"));
+        const auto* sanitised = manager.getPreset(manager.indexOfId(newId));
+        expect(sanitised != nullptr && !sanitised->parameters.contains("master"));
     }
 
     void testFactoryPresets() {
@@ -315,21 +369,31 @@ class PresetCatalogTests : public juce::UnitTest {
         expectEquals(manager.installFactoryPresets({{"b-2", other}, {"a-1", document}, {"bad/../id", "not json"}}), 2);
         expectEquals(manager.getCount(), 3);
         expectEquals(manager.getUserCount(), 1);
-        expectEquals(manager.getPreset(0)->name, juce::String("Clean"));
-        expect(!manager.getPreset(0)->readOnly);
-        expectEquals(manager.getPreset(1)->name, juce::String("Ambient"), "Factory presets keep the order the site gave.");
-        expect(manager.getPreset(2)->readOnly);
-        expectEquals(manager.getPreset(2)->id, juce::String("factory-a-1"));
+        const auto* user = manager.getPreset(0);
+        const auto* ambient = manager.getPreset(1);
+        const auto* factory = manager.getPreset(2);
+        if (user == nullptr || ambient == nullptr || factory == nullptr) {
+            expect(false, "The user preset and both factory presets must be available.");
+            return;
+        }
+        expectEquals(user->name, juce::String("Clean"));
+        expect(!user->readOnly);
+        expectEquals(ambient->name, juce::String("Ambient"), "Factory presets keep the order the site gave.");
+        expect(factory->readOnly);
+        expectEquals(factory->id, juce::String("factory-a-1"));
+        auto copy = *factory;
 
         expect(!manager.renamePreset(2, "Other", &error));
         expect(!manager.deletePreset(2, &error));
-        auto copy = *manager.getPreset(2);
         expect(!manager.savePreset(copy, &error), "A factory preset is never written over.");
 
         juce::String copyId;
         expect(manager.duplicatePreset(2, &copyId, &error), error);
         const auto* taken = manager.getPreset(manager.indexOfId(copyId));
         expect(taken != nullptr && !taken->readOnly);
+        if (taken == nullptr) {
+            return;
+        }
         expectEquals(taken->name, juce::String("Clean copy"), "The user's own Clean keeps its name.");
         expect(taken->sourceKind.isEmpty());
 
@@ -457,7 +521,12 @@ class PresetCatalogTests : public juce::UnitTest {
             expect(error.containsIgnoreCase("engine"), error);
         }
 
-        const auto savedFile = presets.findChildFiles(juce::File::findFiles, false, "*.spectrapreset")[0];
+        const auto files = presets.findChildFiles(juce::File::findFiles, false, "*.spectrapreset");
+        if (files.isEmpty()) {
+            expect(false, "Saving the chain must create a preset file.");
+            return;
+        }
+        const auto savedFile = files[0];
         const auto json = savedFile.loadFileAsString();
         expect(json.contains("ampProfileId"));
         expect(json.contains("pedalProfileId"));
@@ -479,7 +548,7 @@ class PresetCatalogTests : public juce::UnitTest {
         cipher.fillWith(0x11);
         juce::MemoryBlock key;
         key.setSize(32);
-        key.fillWith(static_cast<char>(0xAB));
+        key.fillWith(0xAB);
 
         juce::String error;
         expect(catalog.storeCipher("amp-1", "Clean", ProfileCatalog::Kind::Amp, cipher, 1, 40.0f, false, &error), error);

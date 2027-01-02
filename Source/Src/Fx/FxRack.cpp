@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
 #include <unordered_map>
 
 #include "Fx/FxCatalog.h"
@@ -48,6 +49,7 @@ struct FxRack::Impl {
     static constexpr int kFineStep = 4;
     static constexpr float kGlideSeconds = 0.03f;
     static constexpr int kStages = 48;
+    static constexpr size_t kStageVoices = static_cast<size_t>(kStages) * FxDsp::kVoices;
 
     struct Slot {
         std::atomic<float>* raw = nullptr;
@@ -189,7 +191,7 @@ struct FxRack::Impl {
 
     // Host-facing reads (latency, tail, bypass) use the parameter as the user set it.
     float get(const char* id, float fallback) const {
-        const auto it = values.find(std::string(id));
+        const auto it = values.find(id);
         if (it == values.end() || it->second == nullptr) {
             return fallback;
         }
@@ -209,22 +211,23 @@ struct FxRack::Impl {
     }
 
     juce::AudioProcessorValueTreeState& apvts;
-    std::unordered_map<std::string, std::atomic<float>*> values;
+    // Both maps refer to parameter IDs in the static FX catalog.
+    std::unordered_map<std::string_view, std::atomic<float>*> values;
     std::vector<Slot> slots;
-    std::unordered_map<std::string, int> lookup;
+    std::unordered_map<std::string_view, int> lookup;
     std::array<std::vector<int>, kStages> moduleSlots;
     std::array<std::vector<float>, FxDsp::kVoices> live;
     std::array<std::vector<char>, FxDsp::kVoices> primed;
     std::array<std::vector<float>, FxDsp::kVoices> switchSeen;
     std::array<std::vector<int>, FxDsp::kVoices> switchStable;
-    std::array<bool, kStages * FxDsp::kVoices> switching{};
+    std::array<bool, kStageVoices> switching{};
     std::array<float, FxDsp::kVoices> tunerGain{1.0f, 1.0f, 1.0f, 1.0f};
     std::array<std::atomic<float>, kStages> meterLevel{};
     std::array<std::atomic<float>, kStages> meterReduction{};
     // Delays and reverbs keep ringing when switched off: their input fades, their tail plays out.
-    std::array<float, kStages * FxDsp::kVoices> trailFeed{};
-    std::array<float, kStages * FxDsp::kVoices> trailDry{};
-    std::array<int, kStages * FxDsp::kVoices> trailQuiet{};
+    std::array<float, kStageVoices> trailFeed{};
+    std::array<float, kStageVoices> trailDry{};
+    std::array<int, kStageVoices> trailQuiet{};
 
     static const char* trailMixId(SignalChain::Stage stage) noexcept {
         switch (stage) {
@@ -304,7 +307,7 @@ struct FxRack::Impl {
         std::vector<float> feed;
     };
 
-    std::array<float, kStages * FxDsp::kVoices> wetMix{};
+    std::array<float, kStageVoices> wetMix{};
     std::array<Lane, 2> lanes{};
     double sampleRate = 48000.0;
     double bpm = 120.0;
