@@ -66,8 +66,11 @@ class MarketplaceClientTests : public juce::UnitTest {
         runCase("marketplace login", [this] { testLogin(); });
         runCase("marketplace mfa", [this] { testMfa(); });
         runCase("marketplace library", [this] { testLibrary(); });
+        runCase("marketplace session recovery", [this] { testSessionRecovery(); });
+        runCase("marketplace invalid responses", [this] { testInvalidResponses(); });
         runCase("marketplace session file", [this] { testSessionFile(); });
         runCase("marketplace ir capture", [this] { testIrCapture(); });
+        runCase("marketplace amp training", [this] { testAmpTraining(); });
         runCase("marketplace training credits", [this] { testTrainingCredits(); });
         runCase("marketplace factory content", [this] { testFactory(); });
         runCase("marketplace shared presets", [this] { testSharedPresets(); });
@@ -98,6 +101,9 @@ class MarketplaceClientTests : public juce::UnitTest {
                                 {404, "{}"}};
         const auto result = FactoryContent::downloadSounds(client, {amp, ir, empty}, "device");
         expectEquals(static_cast<int>(result.sounds.size()), 2);
+        if (result.sounds.size() != 2) {
+            return;
+        }
         expect(result.sounds[0].kind == ProfileCatalog::Kind::Amp);
         expectEquals(static_cast<int>(result.sounds[0].key.getSize()), 132);
         expect(result.sounds[0].cab.getSize() == 3, "A separate cabinet comes with its amp.");
@@ -156,7 +162,10 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(list.status == Marketplace::Status::Success);
         expect(transport->url.contains("scope=community") && transport->url.contains("q=dj"));
         expect(list.presets.size() == 1);
-        expectEquals(list.presets[0].captureTitles[0], juce::String("5150"));
+        if (list.presets.size() != 1) {
+            return;
+        }
+        expect(list.presets[0].captureTitles.size() == 1 && list.presets[0].captureTitles[0] == "5150");
         expect(list.presets[0].packs.size() == 1 && list.presets[0].packs[0].free);
         expectEquals(list.presets[0].downloads, 4);
 
@@ -185,12 +194,12 @@ class MarketplaceClientTests : public juce::UnitTest {
 
    private:
     template <typename Fn>
-    void runCase(const juce::String& name, Fn&& fn) {
-        if (requestedTestCase.isNotEmpty() && requestedTestCase != name) {
+    void runCase(const juce::String& caseName, Fn&& fn) {
+        if (requestedTestCase.isNotEmpty() && requestedTestCase != caseName) {
             return;
         }
 
-        beginTest(name);
+        beginTest(caseName);
         fn();
     }
 
@@ -288,6 +297,9 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(transport->url == "https://spectradsp.com/api/v1/plugin/library");
         expectEquals(transport->bearerToken, juce::String("access-secret"));
         expectEquals(static_cast<int>(library.items.size()), 2);
+        if (library.items.size() != 2) {
+            return;
+        }
         expectEquals(library.items[0].source, juce::String("purchase"));
         expectEquals(library.items[0].coverUrl, juce::String("https://cdn.example/clean.jpg"));
         expect(library.items[1].coverUrl.isEmpty());
@@ -306,12 +318,15 @@ class MarketplaceClientTests : public juce::UnitTest {
         transport->responseBody = R"({"user":{"id":"user-1"},"library":[{"id":"file-1","title":"Modern Cut - High","packId":"pack-9","packTitle":"Modern Cut","profileTitle":"High - Chug","gainLevel":"high","variant":"Chug","settings":[{"name":"Gain","value":2},{"name":"","value":1},{"name":"Tone","value":40}],"kind":"pedal"}]})";
         const auto pack = client.fetchLibrary("access-secret");
         expectEquals(static_cast<int>(pack.items.size()), 1);
+        if (pack.items.size() != 1) {
+            return;
+        }
         expectEquals(pack.items[0].packId, juce::String("pack-9"));
         expectEquals(pack.items[0].packTitle, juce::String("Modern Cut"));
         expectEquals(pack.items[0].gainLevel, juce::String("high"));
         expectEquals(pack.items[0].variant, juce::String("Chug"));
         expectEquals(static_cast<int>(pack.items[0].settings.size()), 2);
-        expect(pack.items[0].settings[1].value == 5.0f);
+        expect(pack.items[0].settings.size() == 2 && pack.items[0].settings[1].value == 5.0f);
 
         transport->statusCode = 401;
         auto expired = client.fetchLibrary("access-secret");
@@ -368,8 +383,11 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(renewed.status == Marketplace::Status::Success);
         expectEquals(session.accessToken, juce::String("new-access"));
         expectEquals(session.refreshToken, juce::String("new-refresh"));
-        expectEquals(renewed.items[0].fileUrl, juce::String("https://cdn.example/pack.model?token=now"));
+        expect(renewed.items.size() == 1 && renewed.items[0].fileUrl == "https://cdn.example/pack.model?token=now");
         expect(transport->calls.size() == 3);
+        if (transport->calls.size() != 3) {
+            return;
+        }
         expect(transport->calls[0].method == "GET");
         expect(transport->calls[1].method == "POST");
         expect(transport->calls[1].url.endsWith("/api/v1/plugin/refresh"));
@@ -379,10 +397,95 @@ class MarketplaceClientTests : public juce::UnitTest {
         expect(!renewed.message.contains("password"));
     }
 
+    void testInvalidResponses() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://example.test");
+        using Marketplace::Status;
+        expect(client.refresh({}).status == Status::Unauthorized);
+        expect(client.download("null", "session").status == Status::BadRequest);
+        expect(client.downloadPreset({}).status == Status::BadRequest);
+        expect(transport->calls.empty());
+        juce::String error;
+        expect(Marketplace::uploadSigned({}, nullptr, 0, &error) == Status::BadRequest);
+        expect(error.isNotEmpty());
+
+        transport->statusCode = 403;
+        transport->responseBody = R"({"factorId":"factor"})";
+        const auto challenge = client.login("user@example.test", "password");
+        expect(challenge.status == Status::Unexpected && challenge.challenge.factorId.isEmpty());
+        transport->statusCode = 200;
+        transport->responseBody = R"({"accessToken":false})";
+        const auto login = client.login("user@example.test", "password");
+        expect(login.status == Status::Unexpected && login.session.accessToken.isEmpty());
+        for (const auto* invalid : {"{", R"({"library":{}})"}) {
+            transport->responseBody = invalid;
+            const auto library = client.fetchLibrary("session");
+            expect(library.status == Status::Unexpected && library.items.empty() && library.message.isNotEmpty());
+        }
+        expect(client.fetchFactory().status == Status::Unexpected);
+        expect(client.listPresets({}, {}).status == Status::Unexpected);
+        const std::array<uint8_t, 32> key{};
+        const juce::MemoryBlock sealed(36, true);
+        expect(client.submitIrCapture("session", "Cab", key, {}).status == Status::BadRequest);
+        expect(client.submitIrCapture("session", "Cab", key, sealed).status == Status::Unexpected);
+        for (const int code : {401, 0, 503}) {
+            transport->statusCode = code;
+            transport->responseBody = "{}";
+            const auto download = client.download("https://example.test/asset", "session");
+            expect(download.status != Status::Success && download.body.isEmpty() && download.message.isNotEmpty());
+            expect(client.downloadPreset("preset").status == download.status);
+            expect(client.submitIrCapture("session", "Cab", key, sealed).status == download.status);
+            expect(client.listPresets({}, {}).status == download.status);
+        }
+    }
+
+    void testSessionRecovery() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://example.test");
+        Marketplace::Session session;
+        session.accessToken = "expired";
+        session.refreshToken = "refresh";
+
+        const auto checkFailure = [&](int code, Marketplace::Status expected) {
+            transport->calls.clear();
+            transport->responses = {{401, {}}, {code, "{}"}};
+            const auto result = client.loadLibrary(session);
+            expect(result.status == expected, result.message);
+            expect(result.items.empty());
+            expect(result.message.isNotEmpty());
+            expectEquals(session.accessToken, juce::String("expired"));
+            expectEquals(session.refreshToken, juce::String("refresh"));
+            expectEquals(static_cast<int>(transport->calls.size()), 2);
+        };
+        checkFailure(0, Marketplace::Status::TransportError);
+        checkFailure(503, Marketplace::Status::Unavailable);
+        checkFailure(200, Marketplace::Status::Unexpected);
+        checkFailure(401, Marketplace::Status::Unauthorized);
+
+        transport->responses = {{401, {}}, {503, R"({"error":"refresh failed for token refresh-secret"})"}};
+        const auto outage = client.loadLibrary(session);
+        expect(outage.status == Marketplace::Status::Unavailable);
+        expect(!outage.message.contains("refresh-secret"));
+
+        const auto file = Marketplace::defaultSessionFile();
+        if (!Marketplace::saveSession(file, session)) {
+            expect(false, "The test session must be writable.");
+            return;
+        }
+        transport->responses = {{401, {}}, {200, R"({"accessToken":"new","refreshToken":"rotated"})"}, {503, {}}};
+        expect(client.loadSavedSession(session).status == Marketplace::Status::Unavailable);
+        expectEquals(session.refreshToken, juce::String("rotated"));
+        transport->responses = {{200, R"({"library":[]})"}};
+        Marketplace::Session restarted;
+        expect(client.loadSavedSession(restarted).status == Marketplace::Status::Success);
+        expectEquals(restarted.refreshToken, juce::String("rotated"));
+        expectEquals(transport->bearerToken, juce::String("new"));
+        expect(transport->responses.empty());
+        Marketplace::clearSession(file);
+    }
+
     void testSessionFile() {
-        const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                              .getChildFile("profiler-marketplace-session-test.json");
-        file.deleteFile();
+        const auto file = juce::File(PROFILER_TEST_TEMP_ROOT).getChildFile(juce::Uuid().toDashedString() + ".json");
 
         Marketplace::Session session;
         session.accessToken = "access-secret";
@@ -442,6 +545,61 @@ class MarketplaceClientTests : public juce::UnitTest {
         expectEquals(transport->bearerToken, juce::String("access-secret"));
         expect(transport->jsonBody.contains("Cab"));
         expect(!transport->jsonBody.contains("access-secret"));
+    }
+
+    void testAmpTraining() {
+        auto transport = std::make_shared<FakeTransport>();
+        Marketplace::Client client(transport, "https://example.test");
+        using Marketplace::Status;
+        expect(client.createAmpJob({}, "Clean", "amp").status == Status::Unauthorized);
+        expect(client.startAmpTrain("session", {}).status == Status::BadRequest);
+        expect(client.ampStatus({}, "job").status == Status::Unauthorized);
+        expect(client.ampKey("session", {}, "device").status == Status::Unauthorized);
+        expect(transport->calls.empty());
+
+        transport->responseBody = R"({"id":"job","inputUploadUrl":"https://cdn.test/in","outputUploadUrl":"https://cdn.test/out"})";
+        const auto job = client.createAmpJob("session", " Clean ", "pedal");
+        expect(job.status == Status::Success);
+        expectEquals(job.id, juce::String("job"));
+        expectEquals(job.inputUploadUrl, juce::String("https://cdn.test/in"));
+        expectEquals(job.outputUploadUrl, juce::String("https://cdn.test/out"));
+        expectEquals(transport->bearerToken, juce::String("session"));
+        const auto payload = juce::JSON::parse(transport->jsonBody);
+        expectEquals(payload.getProperty("kind", {}).toString(), juce::String("pedal"));
+        expectEquals(payload.getProperty("title", {}).toString(), juce::String("Clean"));
+
+        transport->responseBody = R"({"status":"training"})";
+        expect(client.startAmpTrain("session", job.id).status == Status::Success);
+        expect(client.ampStatus("session", job.id).state == "training");
+        expectEquals(transport->method, juce::String("GET"));
+        expect(transport->url.endsWith("/api/v1/plugin/captures/amp/job"));
+        transport->responseBody = R"({"status":"ready","fileUrl":"https://cdn.test/model","conditionProfile":"raw","conditionAmount":120})";
+        const auto ready = client.ampStatus("session", job.id);
+        expect(ready.status == Status::Success && ready.hasCondition);
+        expectEquals(ready.fileUrl, juce::String("https://cdn.test/model"));
+        expectEquals(ready.conditionProfile, juce::String("raw"));
+        expectWithinAbsoluteError(ready.conditionAmount, 100.0f, 0.001f);
+
+        transport->responseBody = R"({"status":"ready"})";
+        const auto missingFile = client.ampStatus("session", job.id);
+        expect(missingFile.status == Status::Unexpected);
+        expect(missingFile.message.isNotEmpty());
+        expect(missingFile.fileUrl.isEmpty());
+        expect(client.startAmpTrain("session", job.id).status == Status::Unexpected);
+        transport->responseBody = "{}";
+        expect(client.ampStatus("session", job.id).status == Status::Unexpected);
+        expect(client.ampKey("session", job.id, "device").status == Status::Unexpected);
+        expect(client.createAmpJob("session", "Clean", "amp").status == Status::Unexpected);
+        transport->responseBody = R"({"status":42,"key":false})";
+        expect(client.ampStatus("session", job.id).status == Status::Unexpected);
+        expect(client.ampKey("session", job.id, "device").status == Status::Unexpected);
+        transport->responseBody = R"({"status":"ready","fileUrl":"  "})";
+        expect(client.ampStatus("session", job.id).status == Status::Unexpected);
+        transport->statusCode = 503;
+        expect(client.ampStatus("session", job.id).status == Status::Unavailable);
+        expect(client.startAmpTrain("session", job.id).status == Status::Unavailable);
+        expect(client.createAmpJob("session", "Clean", "amp").status == Status::Unavailable);
+        expect(client.fetchTrainingCredits("session").status == Status::Unavailable);
     }
 
     void testTrainingCredits() {

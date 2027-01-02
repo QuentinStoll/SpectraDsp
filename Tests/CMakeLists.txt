@@ -107,6 +107,17 @@ apply_compiler_options(ProfilerTests)
 profiler_link_nam_engine(ProfilerTests)
 profiler_attach_spectra_dsp(ProfilerTests)
 
+# Explicit paths keep the fixtures separate from the optional production runtime.
+foreach(fixture IN ITEMS SpectraEngineFixture SpectraEngineWrongAbi)
+    add_library(${fixture} MODULE EXCLUDE_FROM_ALL Support/SpectraEngineFixture.cpp)
+    target_include_directories(${fixture} PRIVATE ../Source/Include)
+    target_compile_definitions(${fixture} PRIVATE SPECTRA_DSP_BUILD)
+    add_dependencies(ProfilerTests ${fixture})
+    set_property(SOURCE SpectraEngineTests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        ${fixture}_PATH="$<TARGET_FILE:${fixture}>")
+endforeach()
+target_compile_definitions(SpectraEngineWrongAbi PRIVATE FIXTURE_WRONG_ABI)
+
 if(PROFILER_ENABLE_COVERAGE)
     set(PROFILER_COVERAGE_DIR "${CMAKE_BINARY_DIR}/coverage")
 
@@ -133,15 +144,14 @@ if(PROFILER_ENABLE_COVERAGE)
 
         add_custom_target(ProfilerCoverage
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${PROFILER_COVERAGE_DIR}"
+            COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>" --output-on-failure
             COMMAND "${PROFILER_OPENCPPCOVERAGE_EXE}"
                 --quiet
-                --cover_children
                 --modules "*ProfilerTests.exe"
                 --sources "${PROFILER_COVERAGE_SOURCE_DIR}"
                 --export_type "html:${PROFILER_COVERAGE_HTML_DIR}"
                 --export_type "cobertura:${PROFILER_COVERAGE_XML}"
-                -- "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>" --output-on-failure
-            COMMAND "$<TARGET_FILE:ProfilerTests>" --quiet
+                -- "$<TARGET_FILE:ProfilerTests>" --quiet
             COMMAND "${CMAKE_COMMAND}"
                 -DPROFILER_COVERAGE_XML="${PROFILER_COVERAGE_DIR}/coverage.xml"
                 -DPROFILER_COVERAGE_MINIMUM=${PROFILER_COVERAGE_MINIMUM}
@@ -184,6 +194,7 @@ function(add_profiler_profile_manager_test test_name case_name)
 endfunction()
 
 add_profiler_profile_manager_test(CreateProfile "create profile")
+add_profiler_profile_manager_test(ImportRecovery "profile recovery after invalid imports")
 add_profiler_profile_manager_test(UpdateProfile "update profile")
 add_profiler_profile_manager_test(DeleteProfile "delete profile")
 add_profiler_profile_manager_test(ExportProfile "export profile")
@@ -203,6 +214,7 @@ function(add_profiler_preset_test test_name case_name)
 endfunction()
 
 add_profiler_preset_test(RestoreChain "preset restores the chain")
+add_profiler_preset_test(Lifecycle "preset lifecycle preserves the selected identity")
 add_profiler_preset_test(EncryptedCatalog "catalog keeps profiles encrypted")
 add_profiler_preset_test(PackSounds "catalog groups pack sounds")
 add_profiler_preset_test(KeyVault "key vault seals a key for this computer")
@@ -341,11 +353,21 @@ endfunction()
 add_profiler_marketplace_test(Login "marketplace login")
 add_profiler_marketplace_test(Mfa "marketplace mfa")
 add_profiler_marketplace_test(Library "marketplace library")
+add_profiler_marketplace_test(SessionRecovery "marketplace session recovery")
+add_profiler_marketplace_test(InvalidResponses "marketplace invalid responses")
 add_profiler_marketplace_test(Session "marketplace session file")
 add_profiler_marketplace_test(IrCapture "marketplace ir capture")
+add_profiler_marketplace_test(AmpTraining "marketplace amp training")
+add_profiler_marketplace_test(TrainingCredits "marketplace training credits")
 add_profiler_marketplace_test(Factory "marketplace factory content")
 add_profiler_marketplace_test(SharedPresets "marketplace shared presets")
 add_profiler_marketplace_test(FactoryDownload "marketplace factory download")
+
+add_test(NAME ProfilerTests.SpectraEngine.Runtime COMMAND ProfilerTests --case "spectra engine runtime contract")
+add_test(NAME ProfilerTests.SpectraEngine.IrCapture COMMAND ProfilerTests --case "spectra engine IR capture")
+add_test(NAME ProfilerTests.SpectraEngine.Unavailable COMMAND ProfilerTests --case "spectra engine clears stale output")
+add_test(NAME ProfilerTests.SpectraEngine.Session COMMAND ProfilerTests --case "spectra engine decrypts only after unlock")
+add_test(NAME ProfilerTests.SpectraEngine.Assets COMMAND ProfilerTests --case "protected assets load from memory")
 
 function(add_profiler_app_update_test test_name case_name)
     add_test(NAME ProfilerTests.AppUpdate.${test_name}

@@ -132,19 +132,21 @@ class LoggingUnitTests : public juce::UnitTest {
         logger.info(Log::LogCategory::Init, "Test message 1");
         logger.error(Log::LogCategory::Init, "Error message");
 
-        // Read the log file and check contents
+        logger.shutdown();
+        // Read after closing the writer so Windows can open the file for reading.
         juce::String contents = cfg.logFile.loadFileAsString();
         expect(contents.isNotEmpty(), "Log file should contain text");
-        expect(contents.contains("Test message 1") || contents.contains("Error message"), "Log file should contain logged messages");
+        expect(contents.contains("Test message 1") && contents.contains("Error message"), "Both messages are logged");
 
         // Test log level filtering: set high threshold so info is filtered
-        logger.shutdown();
         cfg.logLevel = Log::LogLevel::Error;
         auto& logger2 = Log::LogRegistry::create("file_logger2", cfg);
         logger2.info(Log::LogCategory::Init, "Should be filtered");
         logger2.error(Log::LogCategory::Init, "Should appear");
+        logger2.shutdown();
         juce::String contents2 = cfg.logFile.loadFileAsString();
         expect(contents2.contains("Should appear"), "Error message should appear in file");
+        expect(!contents2.contains("Should be filtered"), "Info is filtered at error level");
 
         // Cleanup
         Log::LogRegistry::shutdownAll();

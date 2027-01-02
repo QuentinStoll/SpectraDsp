@@ -21,7 +21,11 @@ inline void keepPrivate(const juce::File& file) {
  * Path: [AppData]/[PluginName]
  */
 static juce::File getSettingsFolder() {
+#if defined(PROFILER_HEADLESS_TESTS) && PROFILER_HEADLESS_TESTS
+    juce::File rootDir(PROFILER_TEST_TEMP_ROOT);
+#else
     juce::File rootDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+#endif
     juce::File subFolder = rootDir.getChildFile(ProjectInfo::projectName);
     if (!subFolder.exists())
         subFolder.createDirectory();

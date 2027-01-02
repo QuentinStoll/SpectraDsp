@@ -88,7 +88,7 @@ juce::String jsonString(const juce::var& object, const juce::Identifier& key) {
     if (auto* dynamicObject = object.getDynamicObject()) {
         if (dynamicObject->hasProperty(key)) {
             const auto value = dynamicObject->getProperty(key);
-            if (!value.isVoid()) {
+            if (value.isString()) {
                 return value.toString();
             }
         }
@@ -334,6 +334,8 @@ LoginResult Client::refresh(const juce::String& refreshToken) const {
         if (result.status == Status::Unauthorized || result.status == Status::MfaRequired) {
             result.status = Status::Unauthorized;
             result.message = tr("Your session has expired. Sign in again.");
+        } else {
+            result.message = messageFor(result.status, false);
         }
     }
     return result;
@@ -395,9 +397,9 @@ LibraryResult Client::loadLibrary(Session& session) const {
 
     const auto refreshed = refresh(session.refreshToken);
     if (refreshed.status != Status::Success) {
-        result.status = Status::Unauthorized;
+        result.status = refreshed.status;
         result.items.clear();
-        result.message = tr("Your session has expired. Sign in again.");
+        result.message = refreshed.message;
         return result;
     }
 
@@ -413,14 +415,18 @@ LibraryResult Client::loadSavedSession(Session& session) const {
     static std::mutex fileLock;
     const std::lock_guard<std::mutex> lock(fileLock);
 
+    const auto file = defaultSessionFile();
     Session saved;
-    if (loadSession(defaultSessionFile(), saved) && saved.accessToken.isNotEmpty()) {
+    if (loadSession(file, saved) && saved.accessToken.isNotEmpty()) {
         session = saved;
     }
 
+    const auto previousAccess = session.accessToken;
+    const auto previousRefresh = session.refreshToken;
     auto result = loadLibrary(session);
-    if (result.status == Status::Success) {
-        saveSession(defaultSessionFile(), session);
+    // A successful refresh can rotate the tokens even when the subsequent request fails.
+    if (result.status == Status::Success || session.accessToken != previousAccess || session.refreshToken != previousRefresh) {
+        saveSession(file, session);
     }
     return result;
 }
@@ -552,8 +558,12 @@ AmpStatusResult statusFrom(const HttpResponse& response, bool keyCall) {
     result.state = jsonString(parsed, "status");
     result.fileUrl = jsonString(parsed, "fileUrl");
     result.message = jsonString(parsed, keyCall ? "key" : "message");
-    if (keyCall) {
-        result.message = jsonString(parsed, "key");
+    const bool incomplete = keyCall ? result.message.trim().isEmpty()
+                                    : result.state.trim().isEmpty() || (result.state == "ready" && result.fileUrl.trim().isEmpty());
+    if (incomplete) {
+        result.status = Status::Unexpected;
+        result.message = tr("Could not read the amp clone.");
+        return result;
     }
     if (auto* object = parsed.getDynamicObject()) {
         if (object->hasProperty("conditionProfile")) {

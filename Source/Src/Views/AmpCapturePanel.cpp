@@ -808,7 +808,7 @@ void AmpCapturePanel::pollCloud() {
         bool ready = false;
         if (client.loadSavedSession(session).status == Marketplace::Status::Success && session.accessToken.isNotEmpty()) {
             const auto status = client.ampStatus(session.accessToken, jobId);
-            state = status.state;
+            state = status.status == Marketplace::Status::Unexpected ? "error" : status.state;
             message = status.message;
             if (status.status == Marketplace::Status::Success && status.state == "ready" && status.fileUrl.isNotEmpty()) {
                 const auto downloaded = client.download(status.fileUrl, session.accessToken);
