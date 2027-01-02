@@ -125,12 +125,14 @@ void IrCapturePanel::timerCallback() {
 void IrCapturePanel::sealAndUpload() {
     Marketplace::Session session;
     if (!Marketplace::loadSession(Marketplace::defaultSessionFile(), session) || session.accessToken.isEmpty()) {
+        _processor.logAction(Log::LogLevel::Warning, Log::LogCategory::Io, "IR upload requires a Library session.");
         _busy = false;
         refreshAccountState();
         return;
     }
 
     if (!_processor.unlockSpectraSession(session.accessToken)) {
+        _processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "IR capture session could not be opened.");
         _busy = false;
         refreshAccountState();
         _status.setText(tr("Could not open a capture session. Sign in again on the Library page."), juce::dontSendNotification);
@@ -154,6 +156,7 @@ void IrCapturePanel::sealAndUpload() {
     }
 
     const auto title = _nameEditor.getText().trim();
+    _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Uploading IR capture.");
     const auto token = session.accessToken;
     const auto localMessage = storedLocally ? tr("Profile \"{0}\" added. Open Library to use it.", {title}) + " "
                                             : localError + " ";
@@ -168,6 +171,9 @@ void IrCapturePanel::sealAndUpload() {
                 return;
             }
             safeThis->_busy = false;
+            const auto uploaded = result.status == Marketplace::Status::Success;
+            safeThis->_processor.logAction(uploaded ? Log::LogLevel::Info : Log::LogLevel::Error, Log::LogCategory::Io,
+                                           uploaded ? "IR capture uploaded." : "IR upload failed.");
             safeThis->refreshAccountState();
             safeThis->_status.setText(localMessage + result.message, juce::dontSendNotification);
         });

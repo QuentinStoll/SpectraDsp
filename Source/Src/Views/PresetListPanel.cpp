@@ -527,8 +527,10 @@ void PresetListPanel::deletePreset(const juce::String& presetId) {
                 auto& presets = safeThis->_processor.getPresetManager();
                 juce::String error;
                 if (presets.deletePreset(presets.indexOfId(presetId), &error)) {
+                    safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset deleted.");
                     safeThis->report(tr("Preset deleted"), true);
                 } else {
+                    safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset deletion failed.");
                     safeThis->report(error.isNotEmpty() ? error : tr("Could not delete the preset."), false);
                 }
             });
@@ -568,9 +570,11 @@ void PresetListPanel::exportPreset(const juce::String& presetId) {
                               }
                               const auto annotated = safeThis->_processor.annotatePreset(*stored);
                               if (target.replaceWithText(manager.toSharedText(annotated))) {
+                                  safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset exported.");
                                   safeThis->report(tr("Preset exported"), true);
                               } else {
                                   safeThis->report(tr("Could not write the preset."), false);
+                                  safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset export failed.");
                               }
                           });
 }
@@ -588,11 +592,13 @@ void PresetListPanel::importPresetFile() {
                               juce::String newId;
                               juce::String error;
                               if (!safeThis->_processor.getPresetManager().importPresetFile(chooser.getResult(), &newId, &error)) {
+                                  safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset import failed.");
                                   safeThis->report(error.isNotEmpty() ? error : tr("Could not import the preset."), false);
                                   return;
                               }
                               safeThis->_focusedId = newId;
                               safeThis->report(tr("Preset imported"), true);
+                              safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset imported.");
                               safeThis->loadPreset(newId);
                           });
 }
@@ -672,11 +678,13 @@ void PresetListPanel::sharePreset(const juce::String& presetId) {
                                             return;
                                         }
                                         if (published.status == Marketplace::Status::Success) {
+                                            safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset shared.");
                                             safeThis->report(tr("Preset shared. It is on spectradsp.com/presets."), true);
                                             if (published.id.isNotEmpty()) {
                                                 juce::URL(presetsPage + "/" + published.id).launchInDefaultBrowser();
                                             }
                                         } else {
+                                            safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset sharing failed.");
                                             safeThis->report(published.message.isNotEmpty() ? published.message
                                                                                             : tr("Could not share the preset."),
                                                              false);
@@ -766,6 +774,7 @@ void PresetListPanel::takeSharedPreset(const Marketplace::SharedPreset& shared) 
                 return;
             }
             if (download->status != Marketplace::Status::Success) {
+                safeThis->_processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset download failed.");
                 safeThis->report(download->message.isNotEmpty() ? download->message : tr("Could not download this preset."), false);
                 return;
             }
@@ -777,6 +786,7 @@ void PresetListPanel::takeSharedPreset(const Marketplace::SharedPreset& shared) 
                 return;
             }
             safeThis->_focusedId = newId;
+            safeThis->_processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset downloaded and imported.");
             safeThis->loadPreset(newId);
         });
     });
@@ -811,12 +821,14 @@ void PresetListPanel::commitRename() {
 
     juce::String error;
     if (!presets.renamePreset(index, newName, &error)) {
+        _processor.logAction(Log::LogLevel::Error, Log::LogCategory::Io, "Preset rename failed.");
         report(error.isNotEmpty() ? error : tr("Could not rename the preset."), false);
         _renameEditor.grabKeyboardFocus();
         return;
     }
     cancelRename();
     report(tr("Preset renamed"), true);
+    _processor.logAction(Log::LogLevel::Info, Log::LogCategory::Io, "Preset renamed.");
 }
 
 void PresetListPanel::cancelRename(bool refocusList) {

@@ -387,10 +387,15 @@ add_profiler_logging_test(DuplicateCreateThrows "duplicate create throws")
 add_profiler_logging_test(GetMissingThrows "get non-existent throws")
 add_profiler_logging_test(FormatLabels "format log labels")
 add_profiler_logging_test(ConfigAndFileOutput "parse config and write log file")
+add_profiler_logging_test(Application "application logging and audio isolation")
+add_profiler_logging_test(Actions "application actions and parameter gestures")
+set_tests_properties(ProfilerTests.Logging.Application ProfilerTests.Logging.Actions PROPERTIES RUN_SERIAL TRUE)
 
 function(add_profiler_ui_settings_test test_name case_name)
     add_test(NAME ProfilerTests.UiSettings.${test_name}
         COMMAND ProfilerTests --case "${case_name}")
+    # These cases temporarily change the settings read by every processor.
+    set_tests_properties(ProfilerTests.UiSettings.${test_name} PROPERTIES RUN_SERIAL TRUE)
 endfunction()
 
 add_profiler_ui_settings_test(DefaultsAndNormalisation "ui settings defaults and normalisation")
@@ -407,13 +412,8 @@ add_profiler_diagnostics_test(PruneFiles "diagnostics keeps the newest files")
 add_profiler_diagnostics_test(CrashCommandLine "crash report opens only our own files")
 add_profiler_diagnostics_test(CrashIssue "crash issue is filled in and fits an address")
 
-# These cases rewrite the same settings file.
-set_tests_properties(
-    ProfilerTests.UiSettings.DefaultsAndNormalisation
-    ProfilerTests.UiSettings.Persistence
-    ProfilerTests.UiSettings.InvalidJson
-    ProfilerTests.Diagnostics.LogFollowsSettings
-    PROPERTIES RESOURCE_LOCK ui_settings)
+# Processors read these preferences at startup, so the settings tests need exclusive access.
+set_tests_properties(ProfilerTests.Diagnostics.LogFollowsSettings PROPERTIES RUN_SERIAL TRUE)
 
 function(add_profiler_notification_banner_test test_name case_name)
     add_test(NAME ProfilerTests.NotificationBanner.${test_name}

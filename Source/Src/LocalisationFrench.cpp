@@ -587,6 +587,8 @@ const std::vector<std::pair<const char*, const char*>>& frenchPairs() {
          "Refuser"},
         {"Allow",
          "Autoriser"},
+        {"Changing this option starts a new log file.",
+         "Modifier cette option ouvre un nouveau fichier journal."},
         {"Identifiable data in logs",
          "Données identifiables dans les journaux"},
         {"Log files",
