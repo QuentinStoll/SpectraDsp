@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 // Host <-> model rate conversion. NeuralAmpModelerCore 0.6.0 has no resampler;
@@ -100,8 +102,8 @@ inline int SpectraRateAdapter::Stage::available(int limit) const {
     if (!(latest > read) || !(step > 0.0)) {
         return 0;
     }
-    const int ready = static_cast<int>(std::floor((latest - read) / step));
-    return std::clamp(ready, 0, std::max(0, limit));
+    const double ready = std::floor((latest - read) / step);
+    return static_cast<int>(std::min(ready, static_cast<double>(std::max(0, limit))));
 }
 
 inline void SpectraRateAdapter::Stage::pull(float* output, int count) {
@@ -143,15 +145,27 @@ inline float SpectraRateAdapter::Stage::interpolate(double position) const {
 }
 
 inline void SpectraRateAdapter::prepare(double hostRate, double modelRate, int maxHostBlock) {
+    constexpr int kMaxRingSize = std::numeric_limits<int>::max() / 2 + 1;
+    constexpr int kMaxStageBlock = kMaxRingSize - kRadius * 8;
+    constexpr int kMaxHostBlock = (std::numeric_limits<int>::max() - kRadius * 4) / 8;
+    const int hostBlock = std::max(1, maxHostBlock);
+    if (!(hostRate > 0.0) || !(modelRate > 0.0) || !std::isfinite(hostRate) || !std::isfinite(modelRate) ||
+        hostBlock > kMaxHostBlock) {
+        throw std::invalid_argument("Unsupported resampling rates or block size");
+    }
+    const double modelFrames = std::ceil(static_cast<double>(hostBlock) * modelRate / hostRate);
+    if (!(modelFrames <= kMaxStageBlock - 4)) {
+        throw std::invalid_argument("Unsupported resampling rates or block size");
+    }
     _hostRate = hostRate;
     _modelRate = modelRate;
-    _maxHost = std::max(1, maxHostBlock);
-    _maxModelFrames = std::max(1, static_cast<int>(std::ceil(static_cast<double>(_maxHost) * modelRate / hostRate)) + 4);
+    _maxHost = hostBlock;
+    _maxModelFrames = std::max(1, static_cast<int>(modelFrames) + 4);
     _up.setup(hostRate, modelRate, _maxHost);
     _down.setup(modelRate, hostRate, _maxModelFrames);
     _modelIn.assign(static_cast<std::size_t>(_maxModelFrames), 0.0f);
     _modelOut.assign(static_cast<std::size_t>(_maxModelFrames), 0.0f);
-    _pending.assign(static_cast<std::size_t>(_maxHost * 8 + kRadius * 4), 0.0f);
+    _pending.assign(static_cast<std::size_t>(_maxHost) * 8 + kRadius * 4, 0.0f);
     clearQueues();
     warm();
     _latency = measureLatency();
