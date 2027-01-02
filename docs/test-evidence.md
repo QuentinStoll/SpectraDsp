@@ -48,7 +48,31 @@ Packaged-build checks with a DAW, a real audio device, and a live Marketplace ac
 
 ## Regression evidence
 
-The guide asks for three regressions caught by tests. For each, save the date, symptoms, failing test and run, and the passing run after the fix. The historical fixes below have targeted regression tests. Collect a failing pre-fix run or reproduce the failure on the old behavior before counting them as observed detections for [QA-09](https://github.com/QuentinStoll/SpectraDsp/issues/205).
+### Automated detections for [QA-09](https://github.com/QuentinStoll/SpectraDsp/issues/205)
+
+[PR #258](https://github.com/QuentinStoll/SpectraDsp/pull/258) reports two defects found by new tests on 28 December 2026. The QA-09 assignee confirmed that an automated test also exposed the pedal capture defect during development. For the noise gate, feedback first flagged the unexpected behavior and automated tests confirmed the regression during development.
+
+On 30 December 2026 (Windows x64, Release), each test ran against the earlier behavior and again at `857571e`. The [Windows CI job](https://github.com/QuentinStoll/SpectraDsp/actions/runs/52368557076/job/161978695221) also passed the three capture and resampling cases on 28 December. The before results come from local runs of `ProfilerTests --case` with the test code held fixed.
+
+| Detection and affected functionality | CTest case | Before the fix | Implemented fix and passing result |
+| --- | --- | --- | --- |
+| 28 December 2026. A missing second calibration click left an invalid latency in the capture diagnostics. | `ProfilerTests.AmpCapture.MissingClick` | At `9d04c90`, the first click arrived at 300 samples. Check 3 expected `-1` for the absent click and received `-1001`. 3 of 4 checks passed. | [`cd39507`](https://github.com/QuentinStoll/SpectraDsp/commit/cd395078fa4fcb0c41956feb08fcf6dd4d19cd58) maps every negative onset to `-1`. All 4 checks passed, including rejection of the incomplete capture. |
+| 28 December 2026. Resampling between the host and the model could leave the output short and change the impulse response with block size. | `ProfilerTests.RateAdapter.Impulse` | At `9d04c90`, a 32 kHz host and a 48 kHz model produced 35 underruns with one-sample blocks. The test expected zero and identical output for blocks of 1 and 128 samples. 28 of 40 checks passed across five rates. | [`cd39507`](https://github.com/QuentinStoll/SpectraDsp/commit/cd395078fa4fcb0c41956feb08fcf6dd4d19cd58) replaced the warm-up loop with an initial buffer of silence sized for both filters and fractional rounding. All 40 checks passed. |
+| Detected by 15 December 2026. [PR #245](https://github.com/QuentinStoll/SpectraDsp/pull/245) documented that pedal hiss masked the calibration clicks, preventing latency measurement. The exact date of the first failing run is unknown. | `ProfilerTests.AmpCapture.NoisyPedal` | At `36b96d5`, detection failed and both clicks returned `-1001` instead of 777 samples within a tolerance of 8. Only the hiss-only rejection passed (1 of 4 checks). | [`c4b17bb`](https://github.com/QuentinStoll/SpectraDsp/commit/c4b17bbac3f6a63069f2bf0a293a693353577c5e) added a 1 ms energy check when peak detection fails. All 4 checks passed, including both click positions and rejection of hiss alone. |
+| [PR #223](https://github.com/QuentinStoll/SpectraDsp/pull/223) addressed excessive noise gate attenuation on 27 November 2026. The fixed gate shortened sustained notes and softened the pick attack. The exact date of the initial test confirmation is unknown. | `ProfilerTests.AudioProcessor.NoiseGateDepthAndDecay` | In the 30 December replay, restoring the fixed settings from `36181fd` in `857571e` produced 0.000000 RMS for a quiet 440 Hz tone at both 2:1 and 10:1. Checks 127 and 128 failed because the shallow setting should pass some signal and the deep setting should attenuate it further. 253 of 255 checks passed. | [`b7576e7`](https://github.com/QuentinStoll/SpectraDsp/commit/b7576e7f27126af6559ebecfc9c0215c6e48b65c) made depth and decay adjustable, with defaults of 3:1 and 250 ms, and reduced attack from 5 to 1 ms. The [27 November Windows job](https://github.com/QuentinStoll/SpectraDsp/actions/runs/46016232813/job/140564081060) passed the case. All 255 checks passed locally. |
+
+To reproduce the failures, use a temporary copy of `857571e` and rebuild `ProfilerTests` in Release after each substitution. Keep the tests from `857571e`.
+
+- For `MissingClick` and `Impulse`, use `Source/Src/AmpCapture.cpp` and `Source/Include/SpectraRateAdapter.h` from `9d04c90`.
+- For `NoisyPedal`, restore the rate adapter from `857571e` and use `Source/Src/AmpCapture.cpp` from `36b96d5`.
+- For `NoiseGateDepthAndDecay`, start from `857571e`. In `Source/Src/PluginProcessor.cpp`, restore the gate settings from `36181fd` in `prepareToPlay` (5 ms attack, 100 ms release and 10:1 ratio). Remove the two per-block updates to release and ratio in `processMain`. Keep the parameter definitions so the test can exercise both settings.
+- For the passing run, restore the changed files from `857571e`. Run the relevant cases after each build.
+
+```powershell
+ctest --test-dir build -C Release --output-on-failure -R '^ProfilerTests\.(AmpCapture\.(MissingClick|NoisyPedal)|RateAdapter\.Impulse|AudioProcessor\.NoiseGateDepthAndDecay)$'
+```
+
+### Other historical fixes
 
 | Date and symptom | Regression test | Trace |
 | --- | --- | --- |
