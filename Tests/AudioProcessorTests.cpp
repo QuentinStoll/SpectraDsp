@@ -348,6 +348,21 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         expectClose(getParameterValue(restored, "midFreq"), 750.0f, "restored midFreq");
         expectClose(getParameterValue(restored, "isMute"), 1.0f, "restored isMute");
         expectClose(getParameterValue(restored, "isEqEnabled"), 0.0f, "restored isEqEnabled");
+
+        for (const float endpoint : {0.0f, 1.0f}) {
+            for (auto* parameter : source.getParameters()) {
+                parameter->setValueNotifyingHost(endpoint);
+            }
+            source.getStateInformation(state);
+            restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+            for (auto* parameter : source.getParameters()) {
+                const auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
+                if (ranged != nullptr) {
+                    const auto id = ranged->getParameterID();
+                    expectClose(getParameterValue(restored, id), getParameterValue(source, id), "restored " + id);
+                }
+            }
+        }
     }
 
     void testChainLayoutRoundTrip() {
@@ -1805,10 +1820,14 @@ class AudioProcessorUnitTests : public juce::UnitTest {
         setParameterValue(processor, "gain", 4.0f);
         auto state = processor._apvts.copyState();
         state.getChildWithProperty("id", "gain").setProperty("value", "1e100", nullptr);
+        state.getChildWithProperty("id", "tempo").setProperty("value", "999", nullptr);
+        state.getChildWithProperty("id", "master").setProperty("value", "25", nullptr);
         juce::MemoryBlock bytes;
         juce::AudioProcessor::copyXmlToBinary(*state.createXml(), bytes);
         processor.setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
-        expectClose(getParameterValue(processor, "gain"), 4.0f, "Invalid state must preserve gain");
+        expectClose(getParameterValue(processor, "gain"), 4.0f, "Invalid value must preserve gain");
+        expectClose(getParameterValue(processor, "tempo"), 300.0f, "Out-of-range tempo must be clamped");
+        expectClose(getParameterValue(processor, "master"), 25.0f, "Valid parameters must still be restored");
         processor.storeScene(0);
         auto scene = processor._apvts.state.getChildWithName("Scenes").getChild(0);
         scene.setProperty("gain", 2.0, nullptr);
@@ -1817,6 +1836,15 @@ class AudioProcessorUnitTests : public juce::UnitTest {
 
         const char invalidGain[] = R"({"in_shape":[null,null,1],"in_gain":1e100,"layers":[{"type":"dense","activation":"","shape":[null,null,1],"weights":[[[1.0]],[0.0]]}]})";
         expect(!processor.loadAmpFromMemory(invalidGain, sizeof(invalidGain) - 1));
+
+        const char activationModel[] =
+            R"({"in_shape":[null,null,1],"layers":[)"
+            R"({"type":"dense","activation":"","shape":[null,null,1],"weights":[[[1.0]],[0.0]]},)"
+            R"({"type":"activation","activation":"tanh","shape":[null,null,1],"weights":[]}]})";
+        expect(processor.loadAmpFromMemory(activationModel, sizeof(activationModel) - 1),
+               "A standalone activation has no weights");
+        const auto emptyDense = juce::String(activationModel).replace("[[[1.0]],[0.0]]", "[]");
+        expect(!processor.loadAmpFromMemory(emptyDense.toRawUTF8(), emptyDense.getNumBytesAsUTF8()));
     }
 
     void testInvalidModelReplacement() {

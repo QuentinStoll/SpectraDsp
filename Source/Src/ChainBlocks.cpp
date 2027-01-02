@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "PluginProcessor.h"
@@ -939,10 +940,13 @@ void ProfilerAudioProcessor::readBlockPrograms(const juce::String& encoded) {
             const auto text = fields[index].trim();
             auto cursor = text.getCharPointer();
             const auto value = juce::CharacterFunctions::readDoubleValue(cursor);
-            if (text.isEmpty() || !cursor.isEmpty() || !(value >= range.start && value <= range.end)) {
-                return parameter->convertFrom0to1(parameter->getDefaultValue());
+            if (!text.isEmpty() && cursor.isEmpty() && std::abs(value) <= std::numeric_limits<float>::max()) {
+                const auto physical = static_cast<float>(value);
+                if (physical >= range.start && physical <= range.end) {
+                    return range.snapToLegalValue(physical);
+                }
             }
-            return range.snapToLegalValue(static_cast<float>(value));
+            return parameter->convertFrom0to1(parameter->getDefaultValue());
         };
         auto& audio = _slotAudio[static_cast<size_t>(slot)];
         if (kind == "p" && stageAtSlot(slot) == SignalChain::Stage::Pedal && fields.size() >= 8) {
